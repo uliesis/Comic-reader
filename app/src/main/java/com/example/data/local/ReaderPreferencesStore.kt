@@ -37,7 +37,9 @@ data class ReaderPreferences(
     val volumeKeysNavigate: Boolean = true,
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
     val pageTurnAnimation: com.example.model.PageTurnAnimation = com.example.model.PageTurnAnimation.BOOK_FLIP,
-    val panelTransitionAnimated: Boolean = true
+    val panelTransitionAnimated: Boolean = true,
+    val eInkMode: Boolean = false,
+    val keepScreenOn: Boolean = true
 )
 
 class ReaderPreferencesStore(private val context: Context) {
@@ -54,6 +56,8 @@ class ReaderPreferencesStore(private val context: Context) {
         val DOUBLE_TAP_ZOOM_SCALE = floatPreferencesKey("double_tap_zoom_scale")
         val PAGE_TURN_ANIMATION = stringPreferencesKey("page_turn_animation")
         val PANEL_TRANSITION_ANIMATED = booleanPreferencesKey("panel_transition_animated")
+        val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -88,7 +92,9 @@ class ReaderPreferencesStore(private val context: Context) {
             volumeKeysNavigate = prefs[Keys.VOLUME_KEYS_NAVIGATE] ?: true,
             doubleTapZoomScale = doubleTapZoom,
             pageTurnAnimation = pageTurnAnim,
-            panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true
+            panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true,
+            eInkMode = prefs[Keys.E_INK_MODE] ?: false,
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true
         )
     }
 
@@ -134,5 +140,13 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setPanelTransitionAnimated(animated: Boolean) {
         context.dataStore.edit { it[Keys.PANEL_TRANSITION_ANIMATED] = animated }
+    }
+
+    suspend fun setEInkMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.E_INK_MODE] = enabled }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
     }
 }

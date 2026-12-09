@@ -42,10 +42,12 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightNavigationBars = !darkTheme
             }
 
+            val isEInk = state.preferences.eInkMode
             CompositionLocalProvider(LocalVolumeKeyController provides volumeKeyController) {
                 PanelFlowTheme(
                     darkTheme = darkTheme,
-                    dynamicColor = true
+                    dynamicColor = !isEInk,
+                    eInkMode = isEInk
                 ) {
                     PanelFlowNavHost(libraryViewModel = libraryViewModel)
                 }

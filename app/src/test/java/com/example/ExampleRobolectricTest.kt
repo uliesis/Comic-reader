@@ -194,6 +194,8 @@ class ExampleRobolectricTest {
         assertEquals(com.example.model.ReadingMode.FULL_PAGE, defaults.defaultReadingMode)
         assertEquals(com.example.model.PageTurnAnimation.BOOK_FLIP, defaults.pageTurnAnimation)
         assertTrue(defaults.panelTransitionAnimated)
+        assertEquals(false, defaults.eInkMode)
+        assertTrue(defaults.keepScreenOn)
 
         val mangaUnread = com.example.data.local.ComicBookEntity(
             documentUri = "uri://1",

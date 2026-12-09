@@ -82,6 +82,8 @@ fun PanelFlowNavHost(
                 onDoubleTapZoomChange = libraryViewModel::setDoubleTapZoomScale,
                 onPageTurnAnimationChange = libraryViewModel::setPageTurnAnimation,
                 onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
+                onEInkModeChange = libraryViewModel::setEInkMode,
+                onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -118,6 +120,8 @@ fun PanelFlowNavHost(
                 onDoubleTapZoomChange = readerViewModel::setDoubleTapZoomScale,
                 onPageTurnAnimationChange = readerViewModel::setPageTurnAnimation,
                 onPanelTransitionAnimatedChange = readerViewModel::setPanelTransitionAnimated,
+                onEInkModeChange = readerViewModel::setEInkMode,
+                onKeepScreenOnChange = readerViewModel::setKeepScreenOn,
                 onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
                 onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,

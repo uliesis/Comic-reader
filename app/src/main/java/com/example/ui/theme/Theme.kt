@@ -60,6 +60,52 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = Color(0xFFDAD2C5)
 )
 
+private val EInkDarkColorScheme = darkColorScheme(
+    primary = Color.White,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF262626),
+    onPrimaryContainer = Color.White,
+    secondary = Color.White,
+    onSecondary = Color.Black,
+    secondaryContainer = Color(0xFF1E1E1E),
+    onSecondaryContainer = Color.White,
+    tertiary = Color(0xFFE0E0E0),
+    onTertiary = Color.Black,
+    tertiaryContainer = Color(0xFF282828),
+    onTertiaryContainer = Color.White,
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color.Black,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF141414),
+    onSurfaceVariant = Color(0xFFD4D4D4),
+    outline = Color.White,
+    outlineVariant = Color(0xFF707070)
+)
+
+private val EInkLightColorScheme = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD8D8D8),
+    onPrimaryContainer = Color.Black,
+    secondary = Color.Black,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEDEDED),
+    onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF222222),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE0E0E0),
+    onTertiaryContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFF2F2F2),
+    onSurfaceVariant = Color(0xFF2A2A2A),
+    outline = Color.Black,
+    outlineVariant = Color(0xFF888888)
+)
+
 val PanelFlowShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
@@ -72,9 +118,12 @@ val PanelFlowShapes = Shapes(
 fun PanelFlowTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
+    eInkMode: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
+        eInkMode && darkTheme -> EInkDarkColorScheme
+        eInkMode && !darkTheme -> EInkLightColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

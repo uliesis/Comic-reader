@@ -56,6 +56,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -125,6 +126,8 @@ fun ReaderScreen(
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
+    onEInkModeChange: (Boolean) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onToggleGuidedMode: () -> Unit,
@@ -172,6 +175,14 @@ fun ReaderScreen(
             val window = view.context.findActivity()?.window
             val controller = window?.let { WindowCompat.getInsetsController(it, view) }
             controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Keep screen awake while reading if enabled (enabled by default)
+    DisposableEffect(view, state.keepScreenOn) {
+        view.keepScreenOn = state.keepScreenOn
+        onDispose {
+            view.keepScreenOn = false
         }
     }
 
@@ -269,6 +280,7 @@ fun ReaderScreen(
                     doubleTapZoomScale = state.doubleTapZoomScale,
                     pageTurnAnimation = state.pageTurnAnimation,
                     panelTransitionAnimated = state.panelTransitionAnimated,
+                    eInkMode = state.eInkMode,
                     isFullPagePeek = state.isFullPagePeek,
                     isBubbleDismissed = state.isBubbleDismissed,
                     accentColor = colorScheme.primary,
@@ -751,6 +763,46 @@ fun ReaderScreen(
                         checked = state.panelDragToPan,
                         onCheckedChange = { onTogglePanelDragToPan() },
                         modifier = Modifier.testTag("setting_panel_drag_to_pan")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("E-Ink Mode", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Monochrome interface, instant transitions, and anti-ghosting refresh flash",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.eInkMode,
+                        onCheckedChange = { onEInkModeChange(it) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Keep Screen On", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Keep the device display awake while reading (enabled by default)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.keepScreenOn,
+                        onCheckedChange = { onKeepScreenOnChange(it) }
                     )
                 }
             }

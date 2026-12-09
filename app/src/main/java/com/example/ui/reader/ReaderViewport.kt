@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -101,6 +102,7 @@ fun ReaderViewport(
     doubleTapZoomScale: Float = 2.5f,
     pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     panelTransitionAnimated: Boolean = true,
+    eInkMode: Boolean = false,
     isFullPagePeek: Boolean,
     isBubbleDismissed: Boolean,
     accentColor: Color,
@@ -149,7 +151,28 @@ fun ReaderViewport(
     var curlAnimationJob by remember { mutableStateOf<Job?>(null) }
     val pageTurnProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(bitmap, pageTurnAnimation) {
+    // E-ink anti-ghosting refresh waveform state
+    var eInkFlashPhase by remember { mutableIntStateOf(0) }
+    var isInitialPageOrStep by remember { mutableStateOf(true) }
+
+    LaunchedEffect(currentPage, currentStepIndex, eInkMode) {
+        if (isInitialPageOrStep) {
+            isInitialPageOrStep = false
+            return@LaunchedEffect
+        }
+        if (eInkMode) {
+            // E-ink refresh cycle: brief inverted flash (40ms) + clearing flash (40ms) to reset e-ink particles
+            eInkFlashPhase = 1
+            delay(40L)
+            eInkFlashPhase = 2
+            delay(40L)
+            eInkFlashPhase = 0
+        } else {
+            eInkFlashPhase = 0
+        }
+    }
+
+    LaunchedEffect(bitmap, pageTurnAnimation, eInkMode) {
         val previousBmp = lastSettledBitmap
         val previousPage = lastSettledPage
         lastSettledBitmap = bitmap
@@ -167,7 +190,8 @@ fun ReaderViewport(
         pendingCommitTargetPage = null
         interactiveDragProgress = null
 
-        if (previousBmp != null &&
+        if (!eInkMode &&
+            previousBmp != null &&
             previousBmp !== bitmap &&
             !previousBmp.isRecycled &&
             previousPage != currentPage &&
@@ -357,13 +381,13 @@ fun ReaderViewport(
             }
         }
 
-        val useInstantPanelSnap = !panelTransitionAnimated &&
+        val useInstantPanelSnap = eInkMode || (!panelTransitionAnimated &&
             !isNormalFullPageMode &&
             readingMode == ReadingMode.PANEL_BY_PANEL &&
             panelExtraScale <= 1.03f &&
-            !panelHasManualPan
+            !panelHasManualPan)
 
-        val cameraSpec = if (useInstantPanelSnap) {
+        val cameraSpec = if (useInstantPanelSnap || eInkMode) {
             snap<Float>()
         } else {
             spring<Float>(
@@ -634,7 +658,7 @@ fun ReaderViewport(
                                     if (abs(panChange.x) > 0.5f) {
                                         lastPanX = panChange.x
                                     }
-                                    if (latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && manualScale <= 1.03f) {
+                                    if (!eInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && manualScale <= 1.03f) {
                                         val movingRtoL = swipeX < 0f
                                         val requestedDelta = if (movingRtoL) {
                                             if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
@@ -1420,6 +1444,14 @@ fun ReaderViewport(
                             )
                         }
                     }
+                }
+            }
+
+            // E-ink Anti-Ghosting Screen Refresh Flash
+            if (eInkMode && eInkFlashPhase > 0) {
+                val flashColor = if (eInkFlashPhase == 1) Color.Black else Color.White
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(color = flashColor)
                 }
             }
         }

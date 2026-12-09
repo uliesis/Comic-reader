@@ -338,4 +338,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun setPanelTransitionAnimated(animated: Boolean) {
         viewModelScope.launch { repository.setPanelTransitionAnimated(animated) }
     }
+
+    fun setEInkMode(enabled: Boolean) {
+        viewModelScope.launch { repository.setEInkMode(enabled) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { repository.setKeepScreenOn(enabled) }
+    }
 }

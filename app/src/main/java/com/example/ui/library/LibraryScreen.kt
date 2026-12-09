@@ -150,16 +150,18 @@ fun LibraryScreen(
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
+    onEInkModeChange: (Boolean) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    var activeTab by rememberSaveable { mutableStateOf(LibraryTab.LIBRARY) }
+    var activeTab by rememberSaveable { mutableStateOf(LibraryTab.READING) }
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showPrefsSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<ComicBookEntity?>(null) }
 
-    BackHandler(enabled = activeTab != LibraryTab.LIBRARY) {
-        activeTab = LibraryTab.LIBRARY
+    BackHandler(enabled = activeTab != LibraryTab.READING) {
+        activeTab = LibraryTab.READING
     }
 
     val context = LocalContext.current
@@ -372,7 +374,9 @@ fun LibraryScreen(
             onThemeModeChange = onThemeModeChange,
             onDoubleTapZoomChange = onDoubleTapZoomChange,
             onPageTurnAnimationChange = onPageTurnAnimationChange,
-            onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange
+            onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
+            onEInkModeChange = onEInkModeChange,
+            onKeepScreenOnChange = onKeepScreenOnChange
         )
     }
 }

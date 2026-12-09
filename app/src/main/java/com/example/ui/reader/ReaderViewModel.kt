@@ -51,6 +51,8 @@ data class ReaderUiState(
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
+    val eInkMode: Boolean = false,
+    val keepScreenOn: Boolean = true,
     val isFullPagePeek: Boolean = false,
     val isBubbleDismissed: Boolean = false,
     val directionToastMessage: String? = null,
@@ -91,7 +93,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         panelDragToPan = prefs.panelDragToPan,
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
-                        panelTransitionAnimated = prefs.panelTransitionAnimated
+                        panelTransitionAnimated = prefs.panelTransitionAnimated,
+                        eInkMode = prefs.eInkMode,
+                        keepScreenOn = prefs.keepScreenOn
                     )
                 }
             }
@@ -153,7 +157,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         panelDragToPan = prefs.panelDragToPan,
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
-                        panelTransitionAnimated = prefs.panelTransitionAnimated
+                        panelTransitionAnimated = prefs.panelTransitionAnimated,
+                        eInkMode = prefs.eInkMode,
+                        keepScreenOn = prefs.keepScreenOn
                     )
                 }
 
@@ -586,6 +592,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setPanelTransitionAnimated(animated: Boolean) {
         _uiState.update { it.copy(panelTransitionAnimated = animated) }
         viewModelScope.launch { repository.setPanelTransitionAnimated(animated) }
+    }
+
+    fun setEInkMode(enabled: Boolean) {
+        _uiState.update { it.copy(eInkMode = enabled) }
+        viewModelScope.launch { repository.setEInkMode(enabled) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        _uiState.update { it.copy(keepScreenOn = enabled) }
+        viewModelScope.launch { repository.setKeepScreenOn(enabled) }
     }
 
     fun getCachedPageThumbnail(pageIndex: Int): Bitmap? {

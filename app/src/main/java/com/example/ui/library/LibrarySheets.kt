@@ -477,7 +477,9 @@ fun PreferencesBottomSheet(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
-    onPanelTransitionAnimatedChange: (Boolean) -> Unit
+    onPanelTransitionAnimatedChange: (Boolean) -> Unit,
+    onEInkModeChange: (Boolean) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -560,6 +562,22 @@ fun PreferencesBottomSheet(
                 subtitle = "On: drag moves the image freely • Off: drag changes panel",
                 checked = preferences.panelDragToPan,
                 onCheckedChange = onPanelDragToPanChange
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            PreferenceSwitchRow(
+                title = "E-Ink Mode",
+                subtitle = "High-contrast monochrome interface, instant transitions, and anti-ghosting refresh flash",
+                checked = preferences.eInkMode,
+                onCheckedChange = onEInkModeChange
+            )
+
+            PreferenceSwitchRow(
+                title = "Keep Screen On While Reading",
+                subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
+                checked = preferences.keepScreenOn,
+                onCheckedChange = onKeepScreenOnChange
             )
         }
     }
