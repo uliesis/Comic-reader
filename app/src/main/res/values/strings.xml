@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">PanelFlow</string>
+    <string name="library_title">PanelFlow</string>
+    <string name="library_subtitle">Personal CBZ &amp; CBR Reader</string>
+    <string name="action_link_folder">Link Folder</string>
+    <string name="action_add_folder">Add Folder</string>
+    <string name="action_rescan">Rescan</string>
+    <string name="action_manage_folders">Folders</string>
+    <string name="action_open_file">Open File</string>
+    <string name="empty_library_title">Link Your Comic Folder</string>
+    <string name="empty_library_body">Connect a folder on your device containing CBZ or CBR archives. PanelFlow remembers your reading progress, mode, and panel order for every volume.</string>
+    <string name="mode_panel_by_panel">Panel by Panel</string>
+    <string name="mode_bubble_zoom">Bubble Zoom</string>
+    <string name="type_comic">Comic (R→L)</string>
+    <string name="type_manga">Manga (L→R)</string>
+    <string name="type_comic_short">Comic</string>
+    <string name="type_manga_short">Manga</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_settings">Reader settings</string>
+    <string name="cd_prev_step">Previous panel or page</string>
+    <string name="cd_next_step">Next panel or page</string>
+    <string name="cd_toggle_overlay">Toggle panel guide overlay</string>
+    <string name="cd_link_folder">Link comic folder</string>
+    <string name="cd_rescan_folders">Rescan linked folders</string>
+    <string name="cd_book_cover">Comic cover art</string>
+    <string name="cd_empty_illustration">Comic studio desk illustration</string>
+</resources>

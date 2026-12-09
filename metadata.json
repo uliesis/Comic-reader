@@ -1,0 +1,6 @@
+{
+  "name": "PanelFlow",
+  "description": "Personal CBZ & CBR comic and manga reader with Guided View (panel-by-panel) and Bubble Zoom, supporting right-to-left comic and left-to-right manga panel ordering via linked device folders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
