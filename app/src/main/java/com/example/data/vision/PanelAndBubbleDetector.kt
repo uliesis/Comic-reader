@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -27,14 +28,20 @@ import java.nio.channels.FileChannel
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class PanelAndBubbleDetector(context: Context? = null) {
 
     private val appContext = context?.applicationContext
-    private val interpreterMutex = Mutex()
-    private var interpreter: Interpreter? = null
-    private var interpreterInitAttempted = false
+
+    private val panelInterpreterMutex = Mutex()
+    private var panelInterpreter: Interpreter? = null
+    private var panelInterpreterInitAttempted = false
+
+    private val bubbleInterpreterMutex = Mutex()
+    private var bubbleInterpreter: Interpreter? = null
+    private var bubbleInterpreterInitAttempted = false
 
     private data class DetectionBox(
         val rect: NormalizedRect,
@@ -42,30 +49,70 @@ class PanelAndBubbleDetector(context: Context? = null) {
         val classId: Int
     )
 
+    private data class PanelCropSlot(
+        val panelIndex: Int,
+        val panelBounds: NormalizedRect,
+        val realW: Float,
+        val realH: Float
+    )
+
     suspend fun analyzePage(
         bitmap: Bitmap,
         pageIndex: Int,
-        comicType: ComicType
+        comicType: ComicType,
+        customPanels: List<NormalizedRect>? = null,
+        forceAutoDetect: Boolean = false
     ): PageAnalysisResult = withContext(Dispatchers.Default) {
         val direction = comicType.readingDirection
         val origW = bitmap.width.coerceAtLeast(1)
         val origH = bitmap.height.coerceAtLeast(1)
 
-        // Primary: on-device YOLO26n TFLite panel & text-bubble detector (leoxs22/manga-panel-detector-yolo26n)
-        val yoloResult = runYoloInference(bitmap)
+        val validCustomPanels = if (!forceAutoDetect) {
+            customPanels
+                ?.map { it.clamped() }
+                ?.filter { it.width >= 0.02f && it.height >= 0.02f }
+                .orEmpty()
+        } else {
+            emptyList()
+        }
+        val usingCustomPanels = validCustomPanels.isNotEmpty()
 
         val panelRects: List<NormalizedRect>
-        val textRects: List<NormalizedRect>
+        val backupTextRects: List<NormalizedRect>
 
-        if (yoloResult != null && yoloResult.first.isNotEmpty()) {
-            panelRects = sortNormalizedRectsHierarchical(yoloResult.first, direction)
-                .map { it.padded(0.008f, 0.008f) }
-            textRects = yoloResult.second
+        if (usingCustomPanels) {
+            panelRects = validCustomPanels
+            backupTextRects = emptyList()
         } else {
-            // Heuristic fallback (used if TFLite native runtime is unavailable, e.g. JVM unit tests, or no boxes found)
-            val fallback = runHeuristicFallback(bitmap, direction)
-            panelRects = fallback.first
-            textRects = fallback.second
+            // 1. Detect panels first using YOLO26n TFLite (with dark-frame / inverted rescue passes if needed)
+            val yoloPanelResult = runYoloPanelInference(bitmap)
+
+            if (yoloPanelResult != null && yoloPanelResult.first.isNotEmpty()) {
+                val yoloPanels = yoloPanelResult.first
+                val yoloCoverage = estimateUnionCoverage(yoloPanels)
+                val resolvedPanels = if (yoloPanels.size <= 1 || yoloCoverage < 0.46f) {
+                    // Dark-framed or heavily stylized pages can cause YOLO to emit 0-1 panels; consult dark-aware heuristic
+                    val heuristic = runHeuristicFallback(bitmap, direction)
+                    val heuristicPanels = heuristic.first
+                    if (heuristicPanels.size >= 2 &&
+                        scorePanelRects(heuristicPanels) > scorePanelRects(yoloPanels) + 0.15f
+                    ) {
+                        heuristicPanels
+                    } else {
+                        yoloPanels
+                    }
+                } else {
+                    yoloPanels
+                }
+                panelRects = sortNormalizedRectsHierarchical(resolvedPanels, direction)
+                    .map { it.padded(0.008f, 0.008f) }
+                backupTextRects = yoloPanelResult.second
+            } else {
+                // Heuristic fallback (used if TFLite native runtime is unavailable, e.g. JVM unit tests)
+                val fallback = runHeuristicFallback(bitmap, direction)
+                panelRects = fallback.first
+                backupTextRects = fallback.second
+            }
         }
 
         val finalPanels = if (panelRects.isEmpty()) {
@@ -74,10 +121,15 @@ class PanelAndBubbleDetector(context: Context? = null) {
             panelRects
         }
 
-        val assignedBubblesByPanel = assignBubblesToPanels(finalPanels, textRects)
+        // 2. Detect speech bubbles inside each detected panel using YOLOv4-tiny (yolo_seeneva.tflite)
+        val yolov4BubblesByPanel = runYolov4TinyBubbleInferencePerPanel(bitmap, finalPanels)
+        val backupBubblesByPanel = assignBubblesToPanels(finalPanels, backupTextRects)
 
         val detectedPanels = finalPanels.mapIndexed { panelIdx, panelBounds ->
-            val rawBubbles = assignedBubblesByPanel[panelIdx].orEmpty()
+            val primaryBubbles = yolov4BubblesByPanel?.get(panelIdx).orEmpty()
+            val rawBubbles = primaryBubbles.ifEmpty {
+                backupBubblesByPanel[panelIdx].orEmpty()
+            }
             val bubbles = if (rawBubbles.isNotEmpty()) {
                 sortNormalizedRectsHierarchical(rawBubbles, direction).mapIndexed { bIdx, bRect ->
                     DetectedBubble(
@@ -105,7 +157,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
         }
 
         // Panel-by-Panel sequence: Full Page Overview -> Panel 1..N -> Full Page Overview
-        val panelSteps = buildPanelSteps(detectedPanels)
+        val panelSteps = buildPanelSteps(detectedPanels, hasCustomPanels = usingCustomPanels)
 
         // Bubble Zoom sequence: Full Page Overview -> Bubble 1..M -> Full Page Overview
         val bubbleSteps = buildBubbleSteps(detectedPanels)
@@ -121,12 +173,15 @@ class PanelAndBubbleDetector(context: Context? = null) {
         )
     }
 
-    private fun buildPanelSteps(panels: List<DetectedPanel>): List<PanelFocusStep> {
+    private fun buildPanelSteps(
+        panels: List<DetectedPanel>,
+        hasCustomPanels: Boolean = false
+    ): List<PanelFocusStep> {
         val fullPage = NormalizedRect(0f, 0f, 1f, 1f)
         if (panels.isEmpty()) {
             return listOf(PanelFocusStep(0, null, fullPage, isFullPageOverview = true))
         }
-        if (panels.size == 1 && panels[0].bounds.area > 0.85f) {
+        if (!hasCustomPanels && panels.size == 1 && panels[0].bounds.area > 0.85f) {
             return listOf(PanelFocusStep(0, null, fullPage, isFullPageOverview = true))
         }
 
@@ -227,108 +282,505 @@ class PanelAndBubbleDetector(context: Context? = null) {
         return steps
     }
 
-    private suspend fun runYoloInference(bitmap: Bitmap): Pair<List<NormalizedRect>, List<NormalizedRect>>? {
+    private data class PageLightingStats(
+        val borderMedianLuma: Float,
+        val meanLuma: Float,
+        val darkFraction: Float
+    ) {
+        val isDarkPage: Boolean
+            get() = borderMedianLuma < 95f || (meanLuma < 110f && darkFraction > 0.52f)
+    }
+
+    private fun inspectPageLighting(bitmap: Bitmap): PageLightingStats {
+        val w = 96
+        val h = ((bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)) * w).roundToInt().coerceIn(48, 160)
+        val small = Bitmap.createScaledBitmap(bitmap, w, h, false)
+        val px = IntArray(w * h)
+        small.getPixels(px, 0, w, 0, 0, w, h)
+        if (small !== bitmap) small.recycle()
+
+        var sumLuma = 0f
+        var darkCount = 0
+        val borderLumas = ArrayList<Float>(w * 4)
+        val ring = 3
+
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val c = px[rowOff + x]
+                val luma = 0.299f * ((c shr 16) and 0xFF) +
+                    0.587f * ((c shr 8) and 0xFF) +
+                    0.114f * (c and 0xFF)
+                sumLuma += luma
+                if (luma < 58f) darkCount++
+                if (y < ring || y >= h - ring || x < ring || x >= w - ring) {
+                    borderLumas.add(luma)
+                }
+            }
+        }
+        borderLumas.sort()
+        val borderMed = if (borderLumas.isNotEmpty()) borderLumas[borderLumas.size / 2] else 255f
+        val total = (w * h).toFloat().coerceAtLeast(1f)
+        return PageLightingStats(
+            borderMedianLuma = borderMed,
+            meanLuma = sumLuma / total,
+            darkFraction = darkCount / total
+        )
+    }
+
+    private suspend fun runYoloPanelInference(bitmap: Bitmap): Pair<List<NormalizedRect>, List<NormalizedRect>>? {
         val ctx = appContext ?: return null
-        return interpreterMutex.withLock {
-            val interp = getOrCreateInterpreter(ctx) ?: return@withLock null
+        return panelInterpreterMutex.withLock {
+            val interp = getOrCreatePanelInterpreter(ctx) ?: return@withLock null
             try {
-                val origW = bitmap.width.coerceAtLeast(1)
-                val origH = bitmap.height.coerceAtLeast(1)
+                val lighting = inspectPageLighting(bitmap)
+                val primary = runSingleYoloPass(interp, bitmap, invertColors = false, shadowLift = false)
+                val primaryPanels = primary.first
+                val primaryCoverage = estimateUnionCoverage(primaryPanels.map { it.rect })
 
-                val inputSize = YOLO_INPUT_SIZE
-                val scale = min(inputSize.toFloat() / origW.toFloat(), inputSize.toFloat() / origH.toFloat())
-                val newW = (origW * scale).roundToInt().coerceIn(1, inputSize)
-                val newH = (origH * scale).roundToInt().coerceIn(1, inputSize)
-                val padX = (inputSize - newW) * 0.5f
-                val padY = (inputSize - newH) * 0.5f
+                val candidates = mutableListOf(primary)
 
-                val letterbox = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(letterbox)
-                canvas.drawColor(Color.rgb(114, 114, 114))
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                canvas.drawBitmap(
-                    bitmap,
-                    null,
-                    RectF(padX, padY, padX + newW, padY + newH),
-                    paint
+                // Dark margins/gutters: invert colors so black gutters become white (matching training distribution)
+                val needsRescue = primaryPanels.size <= 1 ||
+                    primaryCoverage < 0.56f ||
+                    (lighting.isDarkPage && primaryPanels.size <= 2)
+
+                if (needsRescue && lighting.isDarkPage) {
+                    candidates.add(runSingleYoloPass(interp, bitmap, invertColors = true, shadowLift = false))
+                }
+
+                val bestAfterInvert = candidates.maxByOrNull { scoreDetectionBoxes(it.first) } ?: primary
+                val bestInvertCoverage = estimateUnionCoverage(bestAfterInvert.first.map { it.rect })
+
+                // Thick dark frames / dark panel interiors: shadow-lift pass if panels are still sparse
+                if (bestAfterInvert.first.size <= 1 || bestInvertCoverage < 0.48f) {
+                    candidates.add(runSingleYoloPass(interp, bitmap, invertColors = false, shadowLift = true))
+                }
+
+                val winner = candidates.maxByOrNull { scoreDetectionBoxes(it.first) } ?: primary
+                val mergedPanels = winner.first.toMutableList()
+                val winnerCoverage = estimateUnionCoverage(mergedPanels.map { it.rect })
+
+                // Rescue any missing strong panels found by another pass in uncovered page regions
+                if (winnerCoverage < 0.74f && candidates.size > 1) {
+                    for (other in candidates) {
+                        if (other === winner) continue
+                        for (box in other.first) {
+                            if (box.confidence < PANEL_CONF_THRESHOLD || box.rect.area < 0.045f) continue
+                            val overlapsExisting = mergedPanels.any { kept ->
+                                val iou = computeIoU(box.rect, kept.rect)
+                                val inter = intersectionArea(box.rect, kept.rect)
+                                val minA = min(box.rect.area, kept.rect.area).coerceAtLeast(1e-5f)
+                                iou > 0.16f || (inter / minA) > 0.25f
+                            }
+                            if (!overlapsExisting) {
+                                mergedPanels.add(box)
+                            }
+                        }
+                    }
+                }
+
+                val finalPanels = pruneOuterPageBorderBoxes(
+                    applyNmsAndContainmentFilter(
+                        boxes = mergedPanels,
+                        iouThreshold = 0.45f,
+                        preserveInsetSmallerThanRatio = 0.55f
+                    )
                 )
-
-                val pixels = IntArray(inputSize * inputSize)
-                letterbox.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
-                letterbox.recycle()
-
-                val inputBuffer = ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4)
-                    .order(ByteOrder.nativeOrder())
-                for (c in pixels) {
-                    inputBuffer.putFloat(((c shr 16) and 0xFF) / 255.0f)
-                    inputBuffer.putFloat(((c shr 8) and 0xFF) / 255.0f)
-                    inputBuffer.putFloat((c and 0xFF) / 255.0f)
-                }
-                inputBuffer.rewind()
-
-                val output = Array(1) { Array(YOLO_MAX_DETECTIONS) { FloatArray(6) } }
-                interp.run(inputBuffer, output)
-
-                val detections = output[0]
-                var maxCoord = 0f
-                for (det in detections) {
-                    if (det[4] >= 0.18f) {
-                        maxCoord = max(maxCoord, max(max(det[0], det[1]), max(det[2], det[3])))
-                    }
-                }
-                val coordScale = if (maxCoord > 1.5f) inputSize.toFloat() else 1f
-
-                val rawPanels = mutableListOf<DetectionBox>()
-                val rawTexts = mutableListOf<DetectionBox>()
-
-                for (det in detections) {
-                    val conf = det[4]
-                    val cls = det[5].roundToInt()
-                    if (cls == CLASS_PANEL && conf < PANEL_CONF_THRESHOLD) continue
-                    if (cls == CLASS_TEXT && conf < TEXT_CONF_THRESHOLD) continue
-                    if (cls != CLASS_PANEL && cls != CLASS_TEXT) continue
-
-                    val lx1 = (det[0] / coordScale) * inputSize
-                    val ly1 = (det[1] / coordScale) * inputSize
-                    val lx2 = (det[2] / coordScale) * inputSize
-                    val ly2 = (det[3] / coordScale) * inputSize
-
-                    val nx1 = ((lx1 - padX) / newW.toFloat()).coerceIn(0f, 1f)
-                    val ny1 = ((ly1 - padY) / newH.toFloat()).coerceIn(0f, 1f)
-                    val nx2 = ((lx2 - padX) / newW.toFloat()).coerceIn(0f, 1f)
-                    val ny2 = ((ly2 - padY) / newH.toFloat()).coerceIn(0f, 1f)
-
-                    val rect = NormalizedRect(nx1, ny1, nx2, ny2)
-                    if (cls == CLASS_PANEL) {
-                        if (rect.width >= 0.05f && rect.height >= 0.035f) {
-                            rawPanels.add(DetectionBox(rect, conf, cls))
-                        }
-                    } else {
-                        if (rect.width >= 0.018f && rect.height >= 0.015f) {
-                            rawTexts.add(DetectionBox(rect, conf, cls))
-                        }
-                    }
-                }
-
-                val nmsPanels = applyNmsAndContainmentFilter(rawPanels, iouThreshold = 0.45f)
-                val nmsTexts = applyNmsAndContainmentFilter(rawTexts, iouThreshold = 0.45f)
-                Pair(nmsPanels.map { it.rect }, nmsTexts.map { it.rect })
+                val bestTexts = if (winner.second.size >= primary.second.size) winner.second else primary.second
+                Pair(finalPanels.map { it.rect }, bestTexts.map { it.rect })
             } catch (_: Throwable) {
                 null
             }
         }
     }
 
-    private fun getOrCreateInterpreter(context: Context): Interpreter? {
-        if (interpreter != null) return interpreter
-        if (interpreterInitAttempted) return null
-        interpreterInitAttempted = true
+    private fun runSingleYoloPass(
+        interp: Interpreter,
+        bitmap: Bitmap,
+        invertColors: Boolean,
+        shadowLift: Boolean
+    ): Pair<List<DetectionBox>, List<DetectionBox>> {
+        val origW = bitmap.width.coerceAtLeast(1)
+        val origH = bitmap.height.coerceAtLeast(1)
+
+        val inputSize = YOLO_INPUT_SIZE
+        val scale = min(inputSize.toFloat() / origW.toFloat(), inputSize.toFloat() / origH.toFloat())
+        val newW = (origW * scale).roundToInt().coerceIn(1, inputSize)
+        val newH = (origH * scale).roundToInt().coerceIn(1, inputSize)
+        val padX = (inputSize - newW) * 0.5f
+        val padY = (inputSize - newH) * 0.5f
+
+        val letterbox = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(letterbox)
+        val padRgb = if (invertColors) 0 else 114
+        canvas.drawColor(Color.rgb(padRgb, padRgb, padRgb))
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            bitmap,
+            null,
+            RectF(padX, padY, padX + newW, padY + newH),
+            paint
+        )
+
+        val pixels = IntArray(inputSize * inputSize)
+        letterbox.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+        letterbox.recycle()
+
+        val lut = when {
+            invertColors -> INVERT_LUT
+            shadowLift -> SHADOW_LIFT_LUT
+            else -> IDENTITY_LUT
+        }
+
+        val inputBuffer = ByteBuffer.allocateDirect(inputSize * inputSize * 3 * 4)
+            .order(ByteOrder.nativeOrder())
+        for (c in pixels) {
+            inputBuffer.putFloat(lut[(c shr 16) and 0xFF])
+            inputBuffer.putFloat(lut[(c shr 8) and 0xFF])
+            inputBuffer.putFloat(lut[c and 0xFF])
+        }
+        inputBuffer.rewind()
+
+        val output = Array(1) { Array(YOLO_MAX_DETECTIONS) { FloatArray(6) } }
+        interp.run(inputBuffer, output)
+
+        val detections = output[0]
+        var maxCoord = 0f
+        for (det in detections) {
+            if (det[4] >= 0.16f) {
+                maxCoord = max(maxCoord, max(max(det[0], det[1]), max(det[2], det[3])))
+            }
+        }
+        val coordScale = if (maxCoord > 1.5f) inputSize.toFloat() else 1f
+
+        val primaryPanels = mutableListOf<DetectionBox>()
+        val rescuePanels = mutableListOf<DetectionBox>()
+        val rawTexts = mutableListOf<DetectionBox>()
+
+        for (det in detections) {
+            val conf = det[4]
+            val cls = det[5].roundToInt()
+            if (cls == CLASS_PANEL && conf < PANEL_RESCUE_CONF_THRESHOLD) continue
+            if (cls == CLASS_TEXT && conf < TEXT_CONF_THRESHOLD) continue
+            if (cls != CLASS_PANEL && cls != CLASS_TEXT) continue
+
+            val lx1 = (det[0] / coordScale) * inputSize
+            val ly1 = (det[1] / coordScale) * inputSize
+            val lx2 = (det[2] / coordScale) * inputSize
+            val ly2 = (det[3] / coordScale) * inputSize
+
+            val nx1 = ((lx1 - padX) / newW.toFloat()).coerceIn(0f, 1f)
+            val ny1 = ((ly1 - padY) / newH.toFloat()).coerceIn(0f, 1f)
+            val nx2 = ((lx2 - padX) / newW.toFloat()).coerceIn(0f, 1f)
+            val ny2 = ((ly2 - padY) / newH.toFloat()).coerceIn(0f, 1f)
+
+            val rect = NormalizedRect(nx1, ny1, nx2, ny2)
+            if (cls == CLASS_PANEL) {
+                if (rect.width >= 0.05f && rect.height >= 0.035f && rect.area >= 0.012f) {
+                    val box = DetectionBox(rect, conf, cls)
+                    if (conf >= PANEL_CONF_THRESHOLD) {
+                        primaryPanels.add(box)
+                    } else if (rect.area >= 0.03f) {
+                        rescuePanels.add(box)
+                    }
+                }
+            } else {
+                if (rect.width >= 0.018f && rect.height >= 0.015f) {
+                    rawTexts.add(DetectionBox(rect, conf, cls))
+                }
+            }
+        }
+
+        val combinedPanels = primaryPanels.toMutableList()
+        for (rescue in rescuePanels.sortedByDescending { it.confidence }) {
+            val overlapsPrimary = combinedPanels.any { kept ->
+                val iou = computeIoU(rescue.rect, kept.rect)
+                val inter = intersectionArea(rescue.rect, kept.rect)
+                val candA = rescue.rect.area.coerceAtLeast(1e-5f)
+                iou > 0.22f || (inter / candA) > 0.35f
+            }
+            if (!overlapsPrimary) {
+                combinedPanels.add(rescue)
+            }
+        }
+
+        val nmsPanels = pruneOuterPageBorderBoxes(
+            applyNmsAndContainmentFilter(
+                boxes = combinedPanels,
+                iouThreshold = 0.45f,
+                preserveInsetSmallerThanRatio = 0.55f
+            )
+        )
+        val nmsTexts = applyNmsAndContainmentFilter(rawTexts, iouThreshold = 0.45f)
+        return Pair(nmsPanels, nmsTexts)
+    }
+
+    private fun scoreDetectionBoxes(boxes: List<DetectionBox>): Float {
+        if (boxes.isEmpty()) return 0f
+        val rectScore = scorePanelRects(boxes.map { it.rect })
+        val meanConf = boxes.map { it.confidence }.average().toFloat()
+        return rectScore + meanConf * 0.25f
+    }
+
+    private fun scorePanelRects(rects: List<NormalizedRect>): Float {
+        if (rects.isEmpty()) return 0f
+        val coverage = estimateUnionCoverage(rects)
+        val multiBonus = when {
+            rects.size >= 3 -> 0.55f
+            rects.size == 2 -> 0.35f
+            else -> 0f
+        }
+        // Slight penalty if too many tiny noisy fragments
+        val overSplitPenalty = if (rects.size > 10) (rects.size - 10) * 0.08f else 0f
+        return coverage + multiBonus - overSplitPenalty
+    }
+
+    private fun estimateUnionCoverage(rects: List<NormalizedRect>): Float {
+        if (rects.isEmpty()) return 0f
+        if (rects.size == 1) return rects[0].area
+        var covered = 0
+        val cols = 24
+        val rows = 32
+        for (ry in 0 until rows) {
+            val py = (ry + 0.5f) / rows
+            for (rx in 0 until cols) {
+                val px = (rx + 0.5f) / cols
+                if (rects.any { it.contains(px, py) }) {
+                    covered++
+                }
+            }
+        }
+        return covered.toFloat() / (cols * rows).toFloat()
+    }
+
+    /**
+     * Runs YOLOv4-tiny Darknet TFLite model (yolo_seeneva.tflite) individually on each
+     * detected panel crop to locate speech balloons inside that panel.
+     */
+    private suspend fun runYolov4TinyBubbleInferencePerPanel(
+        bitmap: Bitmap,
+        panels: List<NormalizedRect>
+    ): Map<Int, List<NormalizedRect>>? {
+        val ctx = appContext ?: return null
+        if (panels.isEmpty()) return emptyMap()
+        return bubbleInterpreterMutex.withLock {
+            val interp = getOrCreateBubbleInterpreter(ctx) ?: return@withLock null
+            var tileBmp: Bitmap? = null
+            try {
+                val inTensor = interp.getInputTensor(0)
+                val inShape = inTensor.shape()
+                val batchSize = inShape.getOrElse(0) { 1 }.coerceAtLeast(1)
+                val inputH = inShape.getOrElse(1) { YOLOV4_DEFAULT_HEIGHT }.coerceAtLeast(1)
+                val inputW = inShape.getOrElse(2) { YOLOV4_DEFAULT_WIDTH }.coerceAtLeast(1)
+
+                // Identify output tensors dynamically by shape (boxes [B, N, 5], classes [B, N], valid [B])
+                var boxesIdx = -1
+                var classesIdx = -1
+                var validIdx = -1
+                var maxBoxes = 0
+                val outCount = interp.outputTensorCount
+                for (i in 0 until outCount) {
+                    val shape = interp.getOutputTensor(i).shape()
+                    val elems = shape.fold(1) { acc, d -> acc * d }
+                    when {
+                        shape.size >= 3 && shape.last() == 5 -> {
+                            boxesIdx = i
+                            maxBoxes = shape[1].coerceAtLeast(1)
+                        }
+                        elems == batchSize -> {
+                            validIdx = i
+                        }
+                        else -> {
+                            classesIdx = i
+                        }
+                    }
+                }
+                if (boxesIdx < 0 || classesIdx < 0 || validIdx < 0 || maxBoxes <= 0) {
+                    return@withLock null
+                }
+
+                val boxesType = interp.getOutputTensor(boxesIdx).dataType()
+                val classesType = interp.getOutputTensor(classesIdx).dataType()
+                val validType = interp.getOutputTensor(validIdx).dataType()
+
+                val boxesBufSize = interp.getOutputTensor(boxesIdx).numBytes()
+                val classesBufSize = interp.getOutputTensor(classesIdx).numBytes()
+                val validBufSize = interp.getOutputTensor(validIdx).numBytes()
+
+                val inputBuffer = ByteBuffer.allocateDirect(batchSize * inputH * inputW * 3 * 4)
+                    .order(ByteOrder.nativeOrder())
+                val boxesBuf = ByteBuffer.allocateDirect(boxesBufSize).order(ByteOrder.nativeOrder())
+                val classesBuf = ByteBuffer.allocateDirect(classesBufSize).order(ByteOrder.nativeOrder())
+                val validBuf = ByteBuffer.allocateDirect(validBufSize).order(ByteOrder.nativeOrder())
+
+                val bmpW = bitmap.width.coerceAtLeast(1)
+                val bmpH = bitmap.height.coerceAtLeast(1)
+                tileBmp = Bitmap.createBitmap(inputW, inputH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(tileBmp)
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                val pixels = IntArray(inputW * inputH)
+                val resultByPanel = mutableMapOf<Int, List<NormalizedRect>>()
+
+                var startIdx = 0
+                while (startIdx < panels.size) {
+                    inputBuffer.clear()
+                    val slots = mutableListOf<PanelCropSlot>()
+
+                    for (slot in 0 until batchSize) {
+                        val panelIdx = startIdx + slot
+                        if (panelIdx < panels.size) {
+                            val panelBounds = panels[panelIdx]
+                            val srcL = (panelBounds.left * bmpW).roundToInt().coerceIn(0, bmpW - 1)
+                            val srcT = (panelBounds.top * bmpH).roundToInt().coerceIn(0, bmpH - 1)
+                            val srcR = (panelBounds.right * bmpW).roundToInt().coerceIn(srcL + 1, bmpW)
+                            val srcB = (panelBounds.bottom * bmpH).roundToInt().coerceIn(srcT + 1, bmpH)
+                            val cropW = (srcR - srcL).coerceAtLeast(1)
+                            val cropH = (srcB - srcT).coerceAtLeast(1)
+
+                            val scale = min(
+                                inputW.toFloat() / cropW.toFloat(),
+                                inputH.toFloat() / cropH.toFloat()
+                            )
+                            val realW = (cropW * scale).coerceIn(1f, inputW.toFloat())
+                            val realH = (cropH * scale).coerceIn(1f, inputH.toFloat())
+
+                            canvas.drawColor(Color.BLACK)
+                            canvas.drawBitmap(
+                                bitmap,
+                                android.graphics.Rect(srcL, srcT, srcR, srcB),
+                                RectF(0f, 0f, realW, realH),
+                                paint
+                            )
+                            tileBmp.getPixels(pixels, 0, inputW, 0, 0, inputW, inputH)
+                            for (c in pixels) {
+                                inputBuffer.putFloat(((c shr 16) and 0xFF) / 255.0f)
+                                inputBuffer.putFloat(((c shr 8) and 0xFF) / 255.0f)
+                                inputBuffer.putFloat((c and 0xFF) / 255.0f)
+                            }
+                            slots.add(PanelCropSlot(panelIdx, panelBounds, realW, realH))
+                        } else {
+                            // Zero-pad remaining batch slots if batchSize > 1
+                            val zeroFloats = inputW * inputH * 3
+                            for (z in 0 until zeroFloats) {
+                                inputBuffer.putFloat(0f)
+                            }
+                        }
+                    }
+
+                    inputBuffer.rewind()
+                    boxesBuf.clear()
+                    classesBuf.clear()
+                    validBuf.clear()
+
+                    val outputsMap = hashMapOf<Int, Any>(
+                        boxesIdx to boxesBuf,
+                        classesIdx to classesBuf,
+                        validIdx to validBuf
+                    )
+                    interp.runForMultipleInputsOutputs(arrayOf(inputBuffer), outputsMap)
+
+                    boxesBuf.rewind()
+                    classesBuf.rewind()
+                    validBuf.rewind()
+
+                    for ((slotIdx, slotInfo) in slots.withIndex()) {
+                        val validCount = readIntAt(validBuf, validType, slotIdx).coerceIn(0, maxBoxes)
+                        val candidates = mutableListOf<DetectionBox>()
+                        for (b in 0 until validCount) {
+                            val flatIdx = slotIdx * maxBoxes + b
+                            val classId = readIntAt(classesBuf, classesType, flatIdx)
+                            if (classId != YOLOV4_CLASS_SPEECH_BALLOON) continue
+
+                            val boxOffset = flatIdx * 5
+                            val yMin = readFloatAt(boxesBuf, boxesType, boxOffset + 0)
+                            val xMin = readFloatAt(boxesBuf, boxesType, boxOffset + 1)
+                            val yMax = readFloatAt(boxesBuf, boxesType, boxOffset + 2)
+                            val xMax = readFloatAt(boxesBuf, boxesType, boxOffset + 3)
+                            val conf = readFloatAt(boxesBuf, boxesType, boxOffset + 4)
+
+                            if (conf < YOLOV4_BUBBLE_CONF_THRESHOLD) continue
+
+                            // Unpad from top-left (realW, realH) inside (inputW, inputH) to panel-local [0..1]
+                            val lx1 = ((xMin * inputW.toFloat()) / slotInfo.realW).coerceIn(0f, 1f)
+                            val ly1 = ((yMin * inputH.toFloat()) / slotInfo.realH).coerceIn(0f, 1f)
+                            val lx2 = ((xMax * inputW.toFloat()) / slotInfo.realW).coerceIn(lx1, 1f)
+                            val ly2 = ((yMax * inputH.toFloat()) / slotInfo.realH).coerceIn(ly1, 1f)
+
+                            val pb = slotInfo.panelBounds
+                            val pageRect = NormalizedRect(
+                                left = pb.left + lx1 * pb.width,
+                                top = pb.top + ly1 * pb.height,
+                                right = pb.left + lx2 * pb.width,
+                                bottom = pb.top + ly2 * pb.height
+                            ).clamped()
+
+                            if (pageRect.width >= 0.015f &&
+                                pageRect.height >= 0.012f &&
+                                pageRect.area <= pb.area * 0.85f
+                            ) {
+                                candidates.add(DetectionBox(pageRect, conf, classId))
+                            }
+                        }
+
+                        val filtered = applyNmsAndContainmentFilter(candidates, iouThreshold = 0.45f)
+                        resultByPanel[slotInfo.panelIndex] = filtered.map { it.rect }
+                    }
+
+                    startIdx += batchSize
+                }
+                resultByPanel
+            } catch (_: Throwable) {
+                null
+            } finally {
+                tileBmp?.recycle()
+            }
+        }
+    }
+
+    private fun readIntAt(buf: ByteBuffer, dataType: DataType, index: Int): Int {
+        val byteIndex = index * 4
+        if (byteIndex + 4 > buf.capacity()) return 0
+        return when (dataType) {
+            DataType.FLOAT32 -> buf.getFloat(byteIndex).roundToInt()
+            else -> buf.getInt(byteIndex)
+        }
+    }
+
+    private fun readFloatAt(buf: ByteBuffer, dataType: DataType, index: Int): Float {
+        val byteIndex = index * 4
+        if (byteIndex + 4 > buf.capacity()) return 0f
+        return when (dataType) {
+            DataType.INT32 -> buf.getInt(byteIndex).toFloat()
+            else -> buf.getFloat(byteIndex)
+        }
+    }
+
+    private fun getOrCreatePanelInterpreter(context: Context): Interpreter? {
+        if (panelInterpreter != null) return panelInterpreter
+        if (panelInterpreterInitAttempted) return null
+        panelInterpreterInitAttempted = true
         return try {
-            val modelBuffer = loadModelFile(context, MODEL_ASSET_NAME)
+            val modelBuffer = loadModelFile(context, PANEL_MODEL_ASSET_NAME)
             val options = Interpreter.Options().apply {
                 setNumThreads(4)
             }
-            Interpreter(modelBuffer, options).also { interpreter = it }
+            Interpreter(modelBuffer, options).also { panelInterpreter = it }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun getOrCreateBubbleInterpreter(context: Context): Interpreter? {
+        if (bubbleInterpreter != null) return bubbleInterpreter
+        if (bubbleInterpreterInitAttempted) return null
+        bubbleInterpreterInitAttempted = true
+        return try {
+            val modelBuffer = loadModelFile(context, BUBBLE_MODEL_ASSET_NAME)
+            val options = Interpreter.Options().apply {
+                setNumThreads(4)
+            }
+            Interpreter(modelBuffer, options).also { bubbleInterpreter = it }
         } catch (_: Throwable) {
             null
         }
@@ -359,7 +811,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
     private fun applyNmsAndContainmentFilter(
         boxes: List<DetectionBox>,
-        iouThreshold: Float
+        iouThreshold: Float,
+        preserveInsetSmallerThanRatio: Float = 0f
     ): List<DetectionBox> {
         if (boxes.size <= 1) return boxes
         val sorted = boxes.sortedByDescending { it.confidence }
@@ -372,12 +825,17 @@ class PanelAndBubbleDetector(context: Context? = null) {
                     suppressed = true
                     break
                 }
-                // Suppress smaller box if >80% of its area lies inside an already-kept higher-confidence box
+                // Suppress near-duplicate nested detections, while optionally preserving smaller distinct inset panels
                 val inter = intersectionArea(candidate.rect, existing.rect)
                 val candArea = candidate.rect.area
-                if (candArea > 0f && inter / candArea > 0.80f) {
-                    suppressed = true
-                    break
+                val existingArea = existing.rect.area
+                if (candArea > 0f && existingArea > 0f && inter / candArea > 0.80f) {
+                    val isDistinctInset = preserveInsetSmallerThanRatio > 0f &&
+                        candArea < existingArea * preserveInsetSmallerThanRatio
+                    if (!isDistinctInset) {
+                        suppressed = true
+                        break
+                    }
                 }
             }
             if (!suppressed) {
@@ -385,6 +843,27 @@ class PanelAndBubbleDetector(context: Context? = null) {
             }
         }
         return kept
+    }
+
+    /**
+     * On irregular/borderless pages, models occasionally emit an outer page-frame box (>= 82% of page)
+     * in addition to the actual panels inside it. Prune that redundant outer container when >= 2
+     * substantial panels already lie inside it.
+     */
+    private fun pruneOuterPageBorderBoxes(boxes: List<DetectionBox>): List<DetectionBox> {
+        if (boxes.size < 3) return boxes
+        return boxes.filter { outer ->
+            if (outer.rect.area < 0.82f) return@filter true
+            val containedChildren = boxes.count { child ->
+                if (child === outer || child.rect.area < 0.04f || child.rect.area > outer.rect.area * 0.72f) {
+                    false
+                } else {
+                    val inter = intersectionArea(child.rect, outer.rect)
+                    inter / child.rect.area > 0.80f
+                }
+            }
+            containedChildren < 2
+        }
     }
 
     private fun assignBubblesToPanels(
@@ -433,13 +912,14 @@ class PanelAndBubbleDetector(context: Context? = null) {
     ): Pair<List<NormalizedRect>, List<NormalizedRect>> {
         val origW = bitmap.width.coerceAtLeast(1)
         val origH = bitmap.height.coerceAtLeast(1)
-        val maxDim = 520
+        val maxDim = 720
         val scale = min(1f, maxDim.toFloat() / max(origW, origH).toFloat())
         val w = (origW * scale).roundToInt().coerceAtLeast(32)
         val h = (origH * scale).roundToInt().coerceAtLeast(32)
 
         val analysisBmp = if (w != origW || h != origH) {
-            Bitmap.createScaledBitmap(bitmap, w, h, true)
+            // filter = false preserves crisp 1-2px gutters between thick black panel borders
+            Bitmap.createScaledBitmap(bitmap, w, h, false)
         } else {
             bitmap
         }
@@ -460,7 +940,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
         val gutter = estimateGutterColor(pixels, w, h)
         val mask = buildContentMask(pixels, luma, w, h, gutter)
-        val panels = detectPanelsRecursiveHeuristic(mask, w, h, direction)
+        val panels = detectPanelsRecursiveHeuristic(mask, luma, w, h, gutter.luma, direction)
             .ifEmpty { listOf(NormalizedRect(0f, 0f, 1f, 1f)) }
 
         val bubbles = mutableListOf<NormalizedRect>()
@@ -474,7 +954,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
         val rs = ArrayList<Int>()
         val gs = ArrayList<Int>()
         val bs = ArrayList<Int>()
-        val borderDepth = 4.coerceAtMost(min(w, h) / 4).coerceAtLeast(1)
+        val borderDepth = 5.coerceAtMost(min(w, h) / 4).coerceAtLeast(1)
 
         fun samplePixel(x: Int, y: Int) {
             val c = pixels[y * w + x]
@@ -508,7 +988,12 @@ class PanelAndBubbleDetector(context: Context? = null) {
         h: Int,
         gutter: GutterColor
     ): BooleanArray {
+        val isDarkGutter = gutter.luma < 90f
+        val distThreshold = if (isDarkGutter) 24f else 28f
+        val gradThreshold = if (isDarkGutter) 40f else 48f
         val raw = BooleanArray(w * h)
+        val strongColor = BooleanArray(w * h)
+
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val idx = y * w + x
@@ -518,7 +1003,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
                     abs(Color.blue(c) - gutter.b)) / 3f
                 val gx = if (x in 1 until w - 1) abs(luma[idx + 1] - luma[idx - 1]) else 0f
                 val gy = if (y in 1 until h - 1) abs(luma[idx + w] - luma[idx - w]) else 0f
-                raw[idx] = dist > 28f || (gx + gy) > 48f
+                raw[idx] = dist > distThreshold || (gx + gy) > gradThreshold
+                strongColor[idx] = dist > (distThreshold + 14f)
             }
         }
         val cleaned = BooleanArray(w * h)
@@ -527,9 +1013,19 @@ class PanelAndBubbleDetector(context: Context? = null) {
             for (x in 1 until w - 1) {
                 val idx = rowOff + x
                 if (!raw[idx]) continue
+                if (strongColor[idx]) {
+                    cleaned[idx] = true
+                    continue
+                }
                 val n = (if (raw[idx - 1]) 1 else 0) + (if (raw[idx + 1]) 1 else 0) +
                     (if (raw[idx - w]) 1 else 0) + (if (raw[idx + w]) 1 else 0)
-                cleaned[idx] = n >= 1
+                if (isDarkGutter) {
+                    val diag = (if (raw[idx - w - 1]) 1 else 0) + (if (raw[idx - w + 1]) 1 else 0) +
+                        (if (raw[idx + w - 1]) 1 else 0) + (if (raw[idx + w + 1]) 1 else 0)
+                    cleaned[idx] = (n + diag) >= 2
+                } else {
+                    cleaned[idx] = n >= 1
+                }
             }
         }
         return cleaned
@@ -537,53 +1033,72 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
     private fun detectPanelsRecursiveHeuristic(
         mask: BooleanArray,
+        luma: FloatArray,
         w: Int,
         h: Int,
+        gutterLuma: Float,
         direction: ReadingDirection
     ): List<NormalizedRect> {
         val root = trimBox(mask, w, h, PixelBox(0, 0, w - 1, h - 1)) ?: return emptyList()
         val minPanelW = (w * 0.11f).roundToInt().coerceAtLeast(18)
         val minPanelH = (h * 0.08f).roundToInt().coerceAtLeast(18)
-        val minGutter = max(3, min(w, h) / 140)
-        val leafBoxes = mutableListOf<PixelBox>()
+        val minGutter = max(3, min(w, h) / 150)
 
-        fun splitNode(box: PixelBox, depth: Int) {
-            if (depth > 8 || box.width < minPanelW || box.height < minPanelH) {
-                if (box.width >= minPanelW / 2 && box.height >= minPanelH / 2) leafBoxes.add(box)
-                return
-            }
-            val hBands = findGutterSplitRanges(mask, w, box, true, minGutter, minPanelH)
-            val vBands = findGutterSplitRanges(mask, w, box, false, minGutter, minPanelW)
+        fun collectLeaves(startBox: PixelBox): List<PixelBox> {
+            val leaves = mutableListOf<PixelBox>()
 
-            val splitHorizontal = when {
-                hBands.size > 1 && vBands.size > 1 -> hBands.sumOf { it.second } >= (vBands.sumOf { it.second } * 0.7f).toInt()
-                hBands.size > 1 -> true
-                vBands.size > 1 -> false
-                else -> {
-                    leafBoxes.add(box)
+            fun splitNode(box: PixelBox, depth: Int) {
+                if (depth > 8 || box.width < minPanelW || box.height < minPanelH) {
+                    if (box.width >= minPanelW / 2 && box.height >= minPanelH / 2) leaves.add(box)
                     return
                 }
-            }
+                val hBands = findGutterSplitRanges(mask, luma, w, box, true, minGutter, minPanelH, gutterLuma)
+                val vBands = findGutterSplitRanges(mask, luma, w, box, false, minGutter, minPanelW, gutterLuma)
 
-            if (splitHorizontal) {
-                for ((range, _) in hBands) {
-                    val trimmed = trimBox(mask, w, h, PixelBox(box.left, range.first, box.right, range.last))
-                    if (trimmed != null && trimmed.width >= minPanelW / 2 && trimmed.height >= minPanelH / 2) {
-                        splitNode(trimmed, depth + 1)
+                val splitHorizontal = when {
+                    hBands.size > 1 && vBands.size > 1 -> hBands.sumOf { it.second } >= (vBands.sumOf { it.second } * 0.7f).toInt()
+                    hBands.size > 1 -> true
+                    vBands.size > 1 -> false
+                    else -> {
+                        leaves.add(box)
+                        return
                     }
                 }
-            } else {
-                val ordered = if (direction == ReadingDirection.RIGHT_TO_LEFT) vBands.asReversed() else vBands
-                for ((range, _) in ordered) {
-                    val trimmed = trimBox(mask, w, h, PixelBox(range.first, box.top, range.last, box.bottom))
-                    if (trimmed != null && trimmed.width >= minPanelW / 2 && trimmed.height >= minPanelH / 2) {
-                        splitNode(trimmed, depth + 1)
+
+                if (splitHorizontal) {
+                    for ((range, _) in hBands) {
+                        val trimmed = trimBox(mask, w, h, PixelBox(box.left, range.first, box.right, range.last))
+                        if (trimmed != null && trimmed.width >= minPanelW / 2 && trimmed.height >= minPanelH / 2) {
+                            splitNode(trimmed, depth + 1)
+                        }
                     }
+                } else {
+                    val ordered = if (direction == ReadingDirection.RIGHT_TO_LEFT) vBands.asReversed() else vBands
+                    for ((range, _) in ordered) {
+                        val trimmed = trimBox(mask, w, h, PixelBox(range.first, box.top, range.last, box.bottom))
+                        if (trimmed != null && trimmed.width >= minPanelW / 2 && trimmed.height >= minPanelH / 2) {
+                            splitNode(trimmed, depth + 1)
+                        }
+                    }
+                }
+            }
+
+            splitNode(startBox, 0)
+            return leaves
+        }
+
+        var leafBoxes = collectLeaves(root)
+        // If an enclosing solid dark outer frame prevented splitting at depth 0, peel the frame and re-try
+        if (leafBoxes.size <= 1 && root.width > w * 0.72f && root.height > h * 0.72f) {
+            val peeled = stripEnclosingDarkFrame(luma, w, root)
+            if (peeled != null) {
+                val peeledLeaves = collectLeaves(peeled)
+                if (peeledLeaves.size >= 2) {
+                    leafBoxes = peeledLeaves
                 }
             }
         }
 
-        splitNode(root, 0)
         return leafBoxes
             .filter { it.width >= minPanelW / 2 && it.height >= minPanelH / 2 }
             .map { box ->
@@ -596,13 +1111,57 @@ class PanelAndBubbleDetector(context: Context? = null) {
             }
     }
 
+    private fun stripEnclosingDarkFrame(luma: FloatArray, imgW: Int, box: PixelBox): PixelBox? {
+        val maxPeelX = (box.width * 0.045f).roundToInt().coerceIn(2, 24)
+        val maxPeelY = (box.height * 0.045f).roundToInt().coerceIn(2, 24)
+
+        fun isDarkRow(y: Int): Boolean {
+            var dark = 0
+            val off = y * imgW
+            for (x in box.left..box.right) {
+                if (luma[off + x] < 48f) dark++
+            }
+            return dark.toFloat() / box.width.toFloat() >= 0.88f
+        }
+
+        fun isDarkCol(x: Int): Boolean {
+            var dark = 0
+            for (y in box.top..box.bottom) {
+                if (luma[y * imgW + x] < 48f) dark++
+            }
+            return dark.toFloat() / box.height.toFloat() >= 0.88f
+        }
+
+        var l = box.left
+        var r = box.right
+        var t = box.top
+        var b = box.bottom
+
+        var steps = 0
+        while (t < b && steps < maxPeelY && isDarkRow(t)) { t++; steps++ }
+        steps = 0
+        while (b > t && steps < maxPeelY && isDarkRow(b)) { b--; steps++ }
+        steps = 0
+        while (l < r && steps < maxPeelX && isDarkCol(l)) { l++; steps++ }
+        steps = 0
+        while (r > l && steps < maxPeelX && isDarkCol(r)) { r--; steps++ }
+
+        return if (l != box.left || r != box.right || t != box.top || b != box.bottom) {
+            PixelBox(l, t, r, b)
+        } else {
+            null
+        }
+    }
+
     private fun findGutterSplitRanges(
         mask: BooleanArray,
+        luma: FloatArray,
         imgW: Int,
         box: PixelBox,
         horizontal: Boolean,
         minGutterThickness: Int,
-        minChildSpan: Int
+        minChildSpan: Int,
+        gutterLuma: Float
     ): List<Pair<IntRange, Int>> {
         val spanStart = if (horizontal) box.top else box.left
         val spanEnd = if (horizontal) box.bottom else box.right
@@ -610,23 +1169,51 @@ class PanelAndBubbleDetector(context: Context? = null) {
         val spanLen = spanEnd - spanStart + 1
         if (spanLen < minChildSpan * 2 + minGutterThickness || crossLen <= 0) return emptyList()
 
+        // Slight inset (2%) ignores thin enclosing outer frame lines running along box edges
+        val crossInset = (crossLen * 0.02f).roundToInt().coerceIn(0, 4)
+        val crossStart = (if (horizontal) box.left else box.top) + crossInset
+        val crossEnd = (if (horizontal) box.right else box.bottom) - crossInset
+        val effCrossLen = (crossEnd - crossStart + 1).coerceAtLeast(1)
+
         val density = FloatArray(spanLen)
+        val darkBar = BooleanArray(spanLen)
+        val lineMeanLuma = FloatArray(spanLen)
+
         for (i in 0 until spanLen) {
             val pos = spanStart + i
             var count = 0
+            var darkFlatCount = 0
+            var lumaSum = 0f
             if (horizontal) {
                 val rowOff = pos * imgW
-                for (x in box.left..box.right) if (mask[rowOff + x]) count++
+                for (x in crossStart..crossEnd) {
+                    val idx = rowOff + x
+                    if (mask[idx]) count++
+                    val lum = luma[idx]
+                    lumaSum += lum
+                    val gx = if (x > crossStart) abs(lum - luma[idx - 1]) else 0f
+                    if (lum < 36f && gx < 18f) darkFlatCount++
+                }
             } else {
-                for (y in box.top..box.bottom) if (mask[y * imgW + pos]) count++
+                for (y in crossStart..crossEnd) {
+                    val idx = y * imgW + pos
+                    if (mask[idx]) count++
+                    val lum = luma[idx]
+                    lumaSum += lum
+                    val gy = if (y > crossStart) abs(lum - luma[idx - imgW]) else 0f
+                    if (lum < 36f && gy < 18f) darkFlatCount++
+                }
             }
-            density[i] = count.toFloat() / crossLen.toFloat()
+            density[i] = count.toFloat() / effCrossLen.toFloat()
+            darkBar[i] = (darkFlatCount.toFloat() / effCrossLen.toFloat()) >= 0.94f
+            lineMeanLuma[i] = lumaSum / effCrossLen.toFloat()
         }
 
+        val maxMaskDensity = if (gutterLuma < 90f) 0.068f else 0.058f
         val gutterRuns = mutableListOf<IntRange>()
         var runStart = -1
         for (i in density.indices) {
-            if (density[i] <= 0.045f) {
+            if (density[i] <= maxMaskDensity) {
                 if (runStart == -1) runStart = i
             } else if (runStart != -1) {
                 val len = i - runStart
@@ -636,6 +1223,30 @@ class PanelAndBubbleDetector(context: Context? = null) {
                 runStart = -1
             }
         }
+
+        // If no standard gutter found on a light page, check for solid dark separating bars between lighter panels
+        if (gutterRuns.isEmpty() && gutterLuma > 150f) {
+            val maxDarkBarLen = (spanLen * 0.075f).roundToInt().coerceAtLeast(minGutterThickness + 2)
+            var darkRunStart = -1
+            for (i in darkBar.indices) {
+                if (darkBar[i]) {
+                    if (darkRunStart == -1) darkRunStart = i
+                } else if (darkRunStart != -1) {
+                    val len = i - darkRunStart
+                    if (len in minGutterThickness..maxDarkBarLen && darkRunStart > 3 && i + 3 < darkBar.size) {
+                        val beforeBright = ((darkRunStart - 4).coerceAtLeast(0) until darkRunStart)
+                            .map { lineMeanLuma[it] }.average() > 68.0
+                        val afterBright = (i until (i + 4).coerceAtMost(lineMeanLuma.size))
+                            .map { lineMeanLuma[it] }.average() > 68.0
+                        if (beforeBright && afterBright) {
+                            gutterRuns.add((spanStart + darkRunStart) until (spanStart + i))
+                        }
+                    }
+                    darkRunStart = -1
+                }
+            }
+        }
+
         if (gutterRuns.isEmpty()) return emptyList()
 
         val segments = mutableListOf<Pair<IntRange, Int>>()
@@ -780,13 +1391,24 @@ class PanelAndBubbleDetector(context: Context? = null) {
     }
 
     companion object {
-        private const val MODEL_ASSET_NAME = "manga_panel_detector_int8.tflite"
+        private const val PANEL_MODEL_ASSET_NAME = "manga_panel_detector_int8.tflite"
+        private const val BUBBLE_MODEL_ASSET_NAME = "yolo_seeneva.tflite"
         private const val YOLO_INPUT_SIZE = 640
         private const val YOLO_MAX_DETECTIONS = 300
         private const val CLASS_PANEL = 0
         private const val CLASS_TEXT = 1
-        private const val PANEL_CONF_THRESHOLD = 0.28f
+        private const val PANEL_CONF_THRESHOLD = 0.26f
+        private const val PANEL_RESCUE_CONF_THRESHOLD = 0.18f
         private const val TEXT_CONF_THRESHOLD = 0.24f
+
+        private val IDENTITY_LUT = FloatArray(256) { i -> i / 255.0f }
+        private val INVERT_LUT = FloatArray(256) { i -> (255 - i) / 255.0f }
+        private val SHADOW_LIFT_LUT = FloatArray(256) { i -> (i / 255.0f).pow(0.60f) }
+
+        private const val YOLOV4_DEFAULT_WIDTH = 480
+        private const val YOLOV4_DEFAULT_HEIGHT = 736
+        private const val YOLOV4_CLASS_SPEECH_BALLOON = 0
+        private const val YOLOV4_BUBBLE_CONF_THRESHOLD = 0.30f
 
         private fun intersectionArea(a: NormalizedRect, b: NormalizedRect): Float {
             val ix = (min(a.right, b.right) - max(a.left, b.left)).coerceAtLeast(0f)
@@ -802,7 +1424,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
         /**
          * Recursive XY-Cut reading-order sorter for arbitrary 2D comic/manga panel bounding boxes.
-         * Handles standard grids, horizontal strips, and tall sidebar + stacked-panel layouts.
+         * Handles standard grids, horizontal strips, tall sidebar + stacked-panel layouts,
+         * and slanted/diagonal irregular panels with small bounding-box overlap.
          */
         fun sortNormalizedRectsHierarchical(
             rects: List<NormalizedRect>,
@@ -812,43 +1435,80 @@ class PanelAndBubbleDetector(context: Context? = null) {
             if (rects.size <= 1) return rects
             if (depth > 8) return sortNormalizedRects(rects, direction)
 
-            // 1. Try horizontal split (top group vs bottom group with minimal vertical overlap)
+            // 1. Strict XY-Cut (0.025f) preserves clean grids and sidebar layouts
+            trySplitAndSort(rects, direction, depth, tolerance = 0.025f, maxGroupOverlap = 1f)?.let {
+                return it
+            }
+
+            // 2. Relaxed XY-Cut (0.075f) for slanted/diagonal irregular panels whose corners slightly cross
+            trySplitAndSort(rects, direction, depth, tolerance = 0.075f, maxGroupOverlap = 0.14f)?.let {
+                return it
+            }
+
+            // 3. Fallback row-clustering for heavily staggered/inset layouts
+            return sortNormalizedRects(rects, direction)
+        }
+
+        private fun trySplitAndSort(
+            rects: List<NormalizedRect>,
+            direction: ReadingDirection,
+            depth: Int,
+            tolerance: Float,
+            maxGroupOverlap: Float
+        ): List<NormalizedRect>? {
             val sortedByTop = rects.sortedBy { it.top }
             var runningMaxBottom = sortedByTop[0].bottom
             for (i in 1 until sortedByTop.size) {
                 val candidate = sortedByTop[i]
-                val overlapTolerance = 0.025f
-                if (candidate.top >= runningMaxBottom - overlapTolerance) {
+                if (candidate.top >= runningMaxBottom - tolerance) {
                     val topGroup = sortedByTop.subList(0, i)
                     val bottomGroup = sortedByTop.subList(i, sortedByTop.size)
-                    return sortNormalizedRectsHierarchical(topGroup, direction, depth + 1) +
-                        sortNormalizedRectsHierarchical(bottomGroup, direction, depth + 1)
+                    if (groupsHaveLowOverlap(topGroup, bottomGroup, maxGroupOverlap)) {
+                        return sortNormalizedRectsHierarchical(topGroup, direction, depth + 1) +
+                            sortNormalizedRectsHierarchical(bottomGroup, direction, depth + 1)
+                    }
                 }
                 runningMaxBottom = max(runningMaxBottom, candidate.bottom)
             }
 
-            // 2. Try vertical split (left group vs right group) — respects reading direction
             val sortedByLeft = rects.sortedBy { it.left }
             var runningMaxRight = sortedByLeft[0].right
             for (i in 1 until sortedByLeft.size) {
                 val candidate = sortedByLeft[i]
-                val overlapTolerance = 0.025f
-                if (candidate.left >= runningMaxRight - overlapTolerance) {
+                if (candidate.left >= runningMaxRight - tolerance) {
                     val leftGroup = sortedByLeft.subList(0, i)
                     val rightGroup = sortedByLeft.subList(i, sortedByLeft.size)
-                    return if (direction == ReadingDirection.RIGHT_TO_LEFT) {
-                        sortNormalizedRectsHierarchical(rightGroup, direction, depth + 1) +
-                            sortNormalizedRectsHierarchical(leftGroup, direction, depth + 1)
-                    } else {
-                        sortNormalizedRectsHierarchical(leftGroup, direction, depth + 1) +
-                            sortNormalizedRectsHierarchical(rightGroup, direction, depth + 1)
+                    if (groupsHaveLowOverlap(leftGroup, rightGroup, maxGroupOverlap)) {
+                        return if (direction == ReadingDirection.RIGHT_TO_LEFT) {
+                            sortNormalizedRectsHierarchical(rightGroup, direction, depth + 1) +
+                                sortNormalizedRectsHierarchical(leftGroup, direction, depth + 1)
+                        } else {
+                            sortNormalizedRectsHierarchical(leftGroup, direction, depth + 1) +
+                                sortNormalizedRectsHierarchical(rightGroup, direction, depth + 1)
+                        }
                     }
                 }
                 runningMaxRight = max(runningMaxRight, candidate.right)
             }
+            return null
+        }
 
-            // 3. Fallback row-clustering for staggered/overlapping layouts
-            return sortNormalizedRects(rects, direction)
+        private fun groupsHaveLowOverlap(
+            a: List<NormalizedRect>,
+            b: List<NormalizedRect>,
+            maxOverlapRatio: Float
+        ): Boolean {
+            if (maxOverlapRatio >= 1f) return true
+            for (ra in a) {
+                for (rb in b) {
+                    val inter = intersectionArea(ra, rb)
+                    val minArea = min(ra.area, rb.area)
+                    if (minArea > 0f && inter / minArea > maxOverlapRatio) {
+                        return false
+                    }
+                }
+            }
+            return true
         }
 
         fun sortNormalizedRects(
@@ -856,7 +1516,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
             direction: ReadingDirection
         ): List<NormalizedRect> {
             if (rects.size <= 1) return rects
-            val byTop = rects.sortedBy { it.top }
+            val byTop = rects.sortedBy { it.centerY }
             val rows = mutableListOf<MutableList<NormalizedRect>>()
             for (rect in byTop) {
                 val matchingRow = rows.firstOrNull { row ->
@@ -872,12 +1532,13 @@ class PanelAndBubbleDetector(context: Context? = null) {
                     rows.add(mutableListOf(rect))
                 }
             }
-            return rows.flatMap { row ->
-                when (direction) {
-                    ReadingDirection.RIGHT_TO_LEFT -> row.sortedByDescending { it.centerX }
-                    ReadingDirection.LEFT_TO_RIGHT -> row.sortedBy { it.centerX }
+            return rows.sortedBy { row -> row.map { it.centerY }.average() }
+                .flatMap { row ->
+                    when (direction) {
+                        ReadingDirection.RIGHT_TO_LEFT -> row.sortedByDescending { it.centerX }
+                        ReadingDirection.LEFT_TO_RIGHT -> row.sortedBy { it.centerX }
+                    }
                 }
-            }
         }
     }
 }

@@ -5,25 +5,39 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
+import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.math.abs
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "reader_preferences")
 
+val DOUBLE_TAP_ZOOM_OPTIONS = listOf(1.5f, 2.0f, 2.5f, 3.0f)
+const val DEFAULT_DOUBLE_TAP_ZOOM_SCALE = 2.5f
+
+fun sanitizeDoubleTapZoomScale(value: Float): Float {
+    if (!value.isFinite()) return DEFAULT_DOUBLE_TAP_ZOOM_SCALE
+    return DOUBLE_TAP_ZOOM_OPTIONS.minByOrNull { abs(it - value) } ?: DEFAULT_DOUBLE_TAP_ZOOM_SCALE
+}
+
 data class ReaderPreferences(
-    val defaultReadingMode: ReadingMode = ReadingMode.PANEL_BY_PANEL,
+    val defaultReadingMode: ReadingMode = ReadingMode.FULL_PAGE,
     val defaultComicType: ComicType = ComicType.COMIC,
     val showPanelGuides: Boolean = false,
     val dimOutsidePanel: Boolean = true,
     val autoRotateWidePanels: Boolean = false,
     val panelDragToPan: Boolean = false,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val volumeKeysNavigate: Boolean = true
+    val volumeKeysNavigate: Boolean = true,
+    val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
+    val pageTurnAnimation: com.example.model.PageTurnAnimation = com.example.model.PageTurnAnimation.BOOK_FLIP,
+    val panelTransitionAnimated: Boolean = true
 )
 
 class ReaderPreferencesStore(private val context: Context) {
@@ -37,18 +51,32 @@ class ReaderPreferencesStore(private val context: Context) {
         val PANEL_DRAG_TO_PAN = booleanPreferencesKey("panel_drag_to_pan")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val VOLUME_KEYS_NAVIGATE = booleanPreferencesKey("volume_keys_navigate")
+        val DOUBLE_TAP_ZOOM_SCALE = floatPreferencesKey("double_tap_zoom_scale")
+        val PAGE_TURN_ANIMATION = stringPreferencesKey("page_turn_animation")
+        val PANEL_TRANSITION_ANIMATED = booleanPreferencesKey("panel_transition_animated")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
-        val mode = prefs[Keys.DEFAULT_READING_MODE]
+        val rawMode = prefs[Keys.DEFAULT_READING_MODE]
             ?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() }
-            ?: ReadingMode.PANEL_BY_PANEL
+            ?: ReadingMode.FULL_PAGE
+        val mode = if (!SHOW_BUBBLE_ZOOM_MODE && rawMode == ReadingMode.BUBBLE_ZOOM) {
+            ReadingMode.FULL_PAGE
+        } else {
+            rawMode
+        }
         val type = prefs[Keys.DEFAULT_COMIC_TYPE]
             ?.let { runCatching { ComicType.valueOf(it) }.getOrNull() }
             ?: ComicType.COMIC
         val theme = prefs[Keys.THEME_MODE]
             ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
             ?: AppThemeMode.SYSTEM
+        val doubleTapZoom = prefs[Keys.DOUBLE_TAP_ZOOM_SCALE]
+            ?.let(::sanitizeDoubleTapZoomScale)
+            ?: DEFAULT_DOUBLE_TAP_ZOOM_SCALE
+        val pageTurnAnim = prefs[Keys.PAGE_TURN_ANIMATION]
+            ?.let { runCatching { com.example.model.PageTurnAnimation.valueOf(it) }.getOrNull() }
+            ?: com.example.model.PageTurnAnimation.BOOK_FLIP
         ReaderPreferences(
             defaultReadingMode = mode,
             defaultComicType = type,
@@ -57,7 +85,10 @@ class ReaderPreferencesStore(private val context: Context) {
             autoRotateWidePanels = prefs[Keys.AUTO_ROTATE_WIDE_PANELS] ?: false,
             panelDragToPan = prefs[Keys.PANEL_DRAG_TO_PAN] ?: false,
             themeMode = theme,
-            volumeKeysNavigate = prefs[Keys.VOLUME_KEYS_NAVIGATE] ?: true
+            volumeKeysNavigate = prefs[Keys.VOLUME_KEYS_NAVIGATE] ?: true,
+            doubleTapZoomScale = doubleTapZoom,
+            pageTurnAnimation = pageTurnAnim,
+            panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true
         )
     }
 
@@ -91,5 +122,17 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setVolumeKeysNavigate(enabled: Boolean) {
         context.dataStore.edit { it[Keys.VOLUME_KEYS_NAVIGATE] = enabled }
+    }
+
+    suspend fun setDoubleTapZoomScale(scale: Float) {
+        context.dataStore.edit { it[Keys.DOUBLE_TAP_ZOOM_SCALE] = sanitizeDoubleTapZoomScale(scale) }
+    }
+
+    suspend fun setPageTurnAnimation(animation: com.example.model.PageTurnAnimation) {
+        context.dataStore.edit { it[Keys.PAGE_TURN_ANIMATION] = animation.name }
+    }
+
+    suspend fun setPanelTransitionAnimated(animated: Boolean) {
+        context.dataStore.edit { it[Keys.PANEL_TRANSITION_ANIMATED] = animated }
     }
 }

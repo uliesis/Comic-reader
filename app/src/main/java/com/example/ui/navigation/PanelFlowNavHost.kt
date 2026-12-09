@@ -70,6 +70,8 @@ fun PanelFlowNavHost(
                 onUpdateBookSettings = libraryViewModel::updateBookSettings,
                 onSearchQueryChange = libraryViewModel::onSearchQueryChange,
                 onFilterChange = libraryViewModel::onFilterChange,
+                onStatusFilterChange = libraryViewModel::onStatusFilterChange,
+                onSortOrderChange = libraryViewModel::onSortOrderChange,
                 onDefaultModeChange = libraryViewModel::setDefaultReadingMode,
                 onDefaultTypeChange = libraryViewModel::setDefaultComicType,
                 onShowGuidesChange = libraryViewModel::setShowPanelGuides,
@@ -77,6 +79,9 @@ fun PanelFlowNavHost(
                 onAutoRotateWidePanelsChange = libraryViewModel::setAutoRotateWidePanels,
                 onPanelDragToPanChange = libraryViewModel::setPanelDragToPan,
                 onThemeModeChange = libraryViewModel::setThemeMode,
+                onDoubleTapZoomChange = libraryViewModel::setDoubleTapZoomScale,
+                onPageTurnAnimationChange = libraryViewModel::setPageTurnAnimation,
+                onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -110,7 +115,25 @@ fun PanelFlowNavHost(
                 onToggleDimOutside = readerViewModel::toggleDimOutsidePanel,
                 onToggleAutoRotateWidePanels = readerViewModel::toggleAutoRotateWidePanels,
                 onTogglePanelDragToPan = readerViewModel::togglePanelDragToPan,
-                onClearDirectionToast = readerViewModel::clearDirectionToast
+                onDoubleTapZoomChange = readerViewModel::setDoubleTapZoomScale,
+                onPageTurnAnimationChange = readerViewModel::setPageTurnAnimation,
+                onPanelTransitionAnimatedChange = readerViewModel::setPanelTransitionAnimated,
+                onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
+                onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
+                onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
+                onDismissBubble = readerViewModel::dismissBubble,
+                onClearDirectionToast = readerViewModel::clearDirectionToast,
+                onEnterPanelEditMode = readerViewModel::enterPanelEditMode,
+                onClosePanelEditMode = readerViewModel::closePanelEditMode,
+                onSelectEditPanel = readerViewModel::selectEditPanel,
+                onUpdateEditPanel = readerViewModel::updateEditPanel,
+                onAddEditPanel = readerViewModel::addEditPanel,
+                onNudgeEditPanel = readerViewModel::nudgeSelectedPanel,
+                onScaleEditPanel = readerViewModel::scaleSelectedPanel,
+                onMoveEditPanelOrder = readerViewModel::moveSelectedPanelOrder,
+                onDeleteEditPanel = readerViewModel::deleteSelectedPanel,
+                onRedetectEditPanels = readerViewModel::redetectPanelsInEditor,
+                onSaveEditedPanels = readerViewModel::saveEditedPanels
             )
         }
     }

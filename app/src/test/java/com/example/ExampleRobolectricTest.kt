@@ -71,11 +71,254 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `slanted irregular panels order properly in both Comic and Manga directions`() {
+        val topLeftSlanted = com.example.model.NormalizedRect(0.05f, 0.05f, 0.48f, 0.48f)
+        val topRightSlanted = com.example.model.NormalizedRect(0.46f, 0.05f, 0.95f, 0.43f)
+        val bottomLeftSlanted = com.example.model.NormalizedRect(0.05f, 0.45f, 0.50f, 0.95f)
+        val bottomRightSlanted = com.example.model.NormalizedRect(0.48f, 0.44f, 0.95f, 0.95f)
+        val scrambled = listOf(bottomRightSlanted, topLeftSlanted, bottomLeftSlanted, topRightSlanted)
+
+        val comicSorted = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
+            scrambled,
+            com.example.model.ReadingDirection.LEFT_TO_RIGHT
+        )
+        assertEquals(listOf(topLeftSlanted, topRightSlanted, bottomLeftSlanted, bottomRightSlanted), comicSorted)
+
+        val mangaSorted = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
+            scrambled,
+            com.example.model.ReadingDirection.RIGHT_TO_LEFT
+        )
+        assertEquals(listOf(topRightSlanted, topLeftSlanted, bottomRightSlanted, bottomLeftSlanted), mangaSorted)
+    }
+
+    @Test
     fun `navigation route encoding preserves SAF document URIs without double decoding`() {
         val safUri = "content://com.android.externalstorage.documents/tree/primary%3AComics/document/primary%3AComics%2FVol%201%2Fissue_01.cbz"
         val route = com.example.ui.navigation.Routes.reader(safUri)
         val token = route.removePrefix("reader/")
         assertEquals(safUri, com.example.ui.navigation.Routes.decodeBookUri(token))
+    }
+
+    @Test
+    fun `double-tap zoom level setting accepts 1_5x, 2x, 2_5x, 3x and snaps other values`() {
+        assertEquals(listOf(1.5f, 2.0f, 2.5f, 3.0f), com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS)
+        assertEquals(2.5f, com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE, 0.001f)
+        assertEquals(1.5f, com.example.data.local.sanitizeDoubleTapZoomScale(1.5f), 0.001f)
+        assertEquals(2.0f, com.example.data.local.sanitizeDoubleTapZoomScale(2.0f), 0.001f)
+        assertEquals(2.5f, com.example.data.local.sanitizeDoubleTapZoomScale(2.5f), 0.001f)
+        assertEquals(3.0f, com.example.data.local.sanitizeDoubleTapZoomScale(3.0f), 0.001f)
+        assertEquals(3.0f, com.example.data.local.sanitizeDoubleTapZoomScale(4.2f), 0.001f)
+        assertEquals(2.5f, com.example.data.local.sanitizeDoubleTapZoomScale(Float.NaN), 0.001f)
+    }
+
+    @Test
+    fun `custom manual panels persist in Room and override detector cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+        val dao = db.libraryDao()
+
+        val docUri = "content://comics/issue_01.cbz"
+        val manualRects = listOf(
+            com.example.model.NormalizedRect(0.05f, 0.05f, 0.95f, 0.45f),
+            com.example.model.NormalizedRect(0.10f, 0.50f, 0.90f, 0.95f)
+        )
+        dao.upsertCustomPagePanels(
+            com.example.data.local.CustomPagePanelsEntity(
+                documentUri = docUri,
+                pageIndex = 3,
+                panelsJson = com.example.data.local.CustomPagePanelsEntity.encodeCustomPanelsJson(manualRects)
+            )
+        )
+
+        val restored = dao.getCustomPagePanels(docUri, 3)?.toNormalizedRects().orEmpty()
+        assertEquals(2, restored.size)
+        assertEquals(0.05f, restored[0].left, 0.001f)
+        assertEquals(0.45f, restored[0].bottom, 0.001f)
+        assertEquals(0.50f, restored[1].top, 0.001f)
+
+        val bmp = createSyntheticFourPanelComicPage()
+        val detector = PanelAndBubbleDetector()
+        val customResult = detector.analyzePage(
+            bitmap = bmp,
+            pageIndex = 3,
+            comicType = ComicType.COMIC,
+            customPanels = restored
+        )
+        assertEquals(2, customResult.panels.size)
+        assertEquals(4, customResult.panelSteps.size) // Overview + 2 custom panels + Overview
+
+        val redetected = detector.analyzePage(
+            bitmap = bmp,
+            pageIndex = 3,
+            comicType = ComicType.COMIC,
+            customPanels = restored,
+            forceAutoDetect = true
+        )
+        assertEquals(4, redetected.panels.size)
+
+        dao.deleteCustomPagePanels(docUri, 3)
+        assertEquals(null, dao.getCustomPagePanels(docUri, 3))
+
+        bmp.recycle()
+        db.close()
+    }
+
+    @Test
+    fun `detector splits dark-gutter and dark-framed panels accurately`() = runBlocking {
+        val detector = PanelAndBubbleDetector()
+
+        // Case 1: Black background / black gutters with dark-scene panels
+        val darkGutterBmp = createSyntheticDarkGutterPage()
+        val darkResult = detector.analyzePage(darkGutterBmp, pageIndex = 0, comicType = ComicType.MANGA)
+        assertEquals("darkGutterPanels=${darkResult.panels}", 4, darkResult.panels.size)
+        // Manga R->L: Top-Right first
+        assertTrue(darkResult.panels[0].bounds.centerX > 0.5f && darkResult.panels[0].bounds.centerY < 0.5f)
+        assertTrue(darkResult.panels[1].bounds.centerX < 0.5f && darkResult.panels[1].bounds.centerY < 0.5f)
+        darkGutterBmp.recycle()
+
+        // Case 2: Light page with thick outer black frame and solid black separating bars
+        val blackBarBmp = createSyntheticDarkFramedPage()
+        val barResult = detector.analyzePage(blackBarBmp, pageIndex = 0, comicType = ComicType.COMIC)
+        assertEquals("darkFramedPanels=${barResult.panels}", 4, barResult.panels.size)
+        assertTrue(barResult.panels[0].bounds.centerX < 0.5f && barResult.panels[0].bounds.centerY < 0.5f)
+        assertTrue(barResult.panels[1].bounds.centerX > 0.5f && barResult.panels[1].bounds.centerY < 0.5f)
+        blackBarBmp.recycle()
+    }
+
+    @Test
+    fun `page turn animation and panel transition defaults are enabled and filterAndSortLibraryBooks works`() {
+        val defaults = com.example.data.local.ReaderPreferences()
+        assertEquals(com.example.model.ReadingMode.FULL_PAGE, defaults.defaultReadingMode)
+        assertEquals(com.example.model.PageTurnAnimation.BOOK_FLIP, defaults.pageTurnAnimation)
+        assertTrue(defaults.panelTransitionAnimated)
+
+        val mangaUnread = com.example.data.local.ComicBookEntity(
+            documentUri = "uri://1",
+            folderUri = "f",
+            title = "Zeta Manga",
+            fileName = "zeta.cbz",
+            format = "CBZ",
+            fileSizeBytes = 1000,
+            pageCount = 100,
+            currentPage = 0,
+            comicType = ComicType.MANGA.name,
+            lastReadAt = 0L
+        )
+        assertEquals(com.example.model.ReadingMode.FULL_PAGE, mangaUnread.readingModeEnum())
+        val comicReading = com.example.data.local.ComicBookEntity(
+            documentUri = "uri://2",
+            folderUri = "f",
+            title = "Alpha Comic",
+            fileName = "alpha.cbz",
+            format = "CBZ",
+            fileSizeBytes = 1000,
+            pageCount = 50,
+            currentPage = 12,
+            comicType = ComicType.COMIC.name,
+            lastReadAt = 5000L
+        )
+        val mangaReading = com.example.data.local.ComicBookEntity(
+            documentUri = "uri://3",
+            folderUri = "f",
+            title = "Beta Manga",
+            fileName = "beta.cbz",
+            format = "CBZ",
+            fileSizeBytes = 1000,
+            pageCount = 80,
+            currentPage = 5,
+            comicType = ComicType.MANGA.name,
+            lastReadAt = 9000L
+        )
+        val sample = listOf(mangaUnread, comicReading, mangaReading)
+
+        val readingManga = com.example.ui.library.filterAndSortLibraryBooks(
+            books = sample,
+            query = "",
+            typeFilter = com.example.ui.library.LibraryFilter.MANGA,
+            statusFilter = com.example.ui.library.LibraryStatusFilter.READING,
+            sortOrder = com.example.ui.library.LibrarySortOrder.TITLE
+        )
+        assertEquals(listOf("Beta Manga"), readingManga.map { it.title })
+
+        val unreadAll = com.example.ui.library.filterAndSortLibraryBooks(
+            books = sample,
+            query = "",
+            typeFilter = com.example.ui.library.LibraryFilter.ALL,
+            statusFilter = com.example.ui.library.LibraryStatusFilter.UNREAD,
+            sortOrder = com.example.ui.library.LibrarySortOrder.TITLE
+        )
+        assertEquals(listOf("Zeta Manga"), unreadAll.map { it.title })
+
+        val sortedRecent = com.example.ui.library.filterAndSortLibraryBooks(
+            books = sample,
+            query = "",
+            typeFilter = com.example.ui.library.LibraryFilter.ALL,
+            statusFilter = com.example.ui.library.LibraryStatusFilter.ALL,
+            sortOrder = com.example.ui.library.LibrarySortOrder.RECENT
+        )
+        assertEquals(listOf("Beta Manga", "Alpha Comic", "Zeta Manga"), sortedRecent.map { it.title })
+    }
+
+    private fun createSyntheticDarkGutterPage(): Bitmap {
+        val w = 400
+        val h = 600
+        val pixels = IntArray(w * h) { Color.BLACK }
+
+        fun fillRect(l: Int, t: Int, r: Int, b: Int, color: Int) {
+            for (y in t.coerceAtLeast(0)..b.coerceAtMost(h - 1)) {
+                val off = y * w
+                for (x in l.coerceAtLeast(0)..r.coerceAtMost(w - 1)) {
+                    pixels[off + x] = color
+                }
+            }
+        }
+
+        val panels = listOf(
+            intArrayOf(22, 22, 184, 282),
+            intArrayOf(216, 22, 378, 282),
+            intArrayOf(22, 318, 184, 578),
+            intArrayOf(216, 318, 378, 578)
+        )
+        for (p in panels) {
+            val (pl, pt, pr, pb) = p
+            fillRect(pl, pt, pr, pb, Color.rgb(68, 72, 82))
+            // Thin bright highlight inside dark panel
+            fillRect(pl + 18, pt + 18, pr - 18, pt + 66, Color.rgb(210, 210, 215))
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+    }
+
+    private fun createSyntheticDarkFramedPage(): Bitmap {
+        val w = 400
+        val h = 600
+        // Light outer margins, solid black enclosing frame + solid black inner gutters
+        val pixels = IntArray(w * h) { Color.WHITE }
+
+        fun fillRect(l: Int, t: Int, r: Int, b: Int, color: Int) {
+            for (y in t.coerceAtLeast(0)..b.coerceAtMost(h - 1)) {
+                val off = y * w
+                for (x in l.coerceAtLeast(0)..r.coerceAtMost(w - 1)) {
+                    pixels[off + x] = color
+                }
+            }
+        }
+
+        // Solid black frame enclosing the 4-panel grid
+        fillRect(16, 16, 384, 584, Color.BLACK)
+        // 4 lighter panels separated by 18px solid black bars
+        fillRect(28, 28, 190, 290, Color.rgb(195, 195, 200))
+        fillRect(210, 28, 372, 290, Color.rgb(185, 185, 195))
+        fillRect(28, 310, 190, 572, Color.rgb(190, 195, 200))
+        fillRect(210, 310, 372, 572, Color.rgb(195, 190, 190))
+
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
     }
 
     private fun createSyntheticFourPanelComicPage(): Bitmap {

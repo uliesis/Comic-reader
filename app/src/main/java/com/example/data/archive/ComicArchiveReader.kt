@@ -8,6 +8,7 @@ import android.util.LruCache
 import com.example.model.ArchiveFormat
 import com.github.junrar.Archive
 import com.github.junrar.exception.UnsupportedRarV5Exception
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +51,12 @@ class ComicArchiveReader(private val context: Context) {
     private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
         ((Runtime.getRuntime().maxMemory() / 1024L).toInt() / 4).coerceIn(16384, 98304)
     ) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    private val thumbnailCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(12288) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
@@ -100,8 +107,32 @@ class ComicArchiveReader(private val context: Context) {
         }
     }
 
+    suspend fun decodePageThumbnail(
+        session: OpenedBookSession,
+        pageIndex: Int,
+        maxDimension: Int = 200
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        if (pageIndex !in session.pageEntries.indices) return@withContext null
+        val thumbKey = "${session.documentUri}#thumb#$pageIndex"
+        thumbnailCache.get(thumbKey)?.let { cached ->
+            if (!cached.isRecycled) return@withContext cached
+        }
+        runCatching {
+            val entryName = session.pageEntries[pageIndex]
+            val imageBytes = extractEntryBytes(session.archiveFile, session.detectedFormat, entryName)
+            val bitmap = decodeSampledBitmap(imageBytes, maxDimension) ?: return@runCatching null
+            thumbnailCache.put(thumbKey, bitmap)
+            bitmap
+        }.getOrNull()
+    }
+
     fun getCachedPageBitmap(documentUri: String, pageIndex: Int): Bitmap? {
         val bmp = bitmapCache.get("$documentUri#$pageIndex")
+        return if (bmp != null && !bmp.isRecycled) bmp else null
+    }
+
+    fun getCachedThumbnailBitmap(documentUri: String, pageIndex: Int): Bitmap? {
+        val bmp = thumbnailCache.get("$documentUri#thumb#$pageIndex")
         return if (bmp != null && !bmp.isRecycled) bmp else null
     }
 
@@ -186,7 +217,8 @@ class ComicArchiveReader(private val context: Context) {
                 coverPath = coverPath,
                 format = ArchiveFormat.CBR
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             ScanMetadata(pageCount = 0, coverPath = null, format = ArchiveFormat.CBR)
         }
     }
@@ -318,6 +350,8 @@ class ComicArchiveReader(private val context: Context) {
                         "This CBR file uses RAR5 compression, which isn't supported yet. Please convert it to CBZ or RAR4.",
                         e
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: UnsupportedArchiveException) {
                     throw e
                 } catch (e: Exception) {

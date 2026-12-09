@@ -11,11 +11,13 @@ import com.example.data.archive.FolderScanner
 import com.example.data.archive.OpenedBookSession
 import com.example.data.local.AppDatabase
 import com.example.data.local.ComicBookEntity
+import com.example.data.local.CustomPagePanelsEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.NormalizedRect
 import com.example.model.ReadingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -242,6 +244,7 @@ class LibraryRepository(context: Context) {
                 runCatching { File(path).delete() }
             }
             dao.deleteBook(book.documentUri)
+            dao.deleteAllCustomPanelsForBook(book.documentUri)
         }
         deletedPhysical
     }
@@ -275,6 +278,7 @@ class LibraryRepository(context: Context) {
 
     suspend fun removeBook(documentUri: String) {
         dao.deleteBook(documentUri)
+        dao.deleteAllCustomPanelsForBook(documentUri)
     }
 
     suspend fun updateBookReadingSettings(
@@ -313,8 +317,44 @@ class LibraryRepository(context: Context) {
         return archiveReader.decodePage(session, pageIndex)
     }
 
+    suspend fun decodePageThumbnail(session: OpenedBookSession, pageIndex: Int): Bitmap? {
+        return archiveReader.decodePageThumbnail(session, pageIndex)
+    }
+
     fun getCachedPageBitmap(documentUri: String, pageIndex: Int): Bitmap? {
         return archiveReader.getCachedPageBitmap(documentUri, pageIndex)
+    }
+
+    fun getCachedThumbnailBitmap(documentUri: String, pageIndex: Int): Bitmap? {
+        return archiveReader.getCachedThumbnailBitmap(documentUri, pageIndex)
+    }
+
+    suspend fun getCustomPagePanels(documentUri: String, pageIndex: Int): List<NormalizedRect>? {
+        val entity = dao.getCustomPagePanels(documentUri, pageIndex) ?: return null
+        val rects = entity.toNormalizedRects()
+        return rects.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun saveCustomPagePanels(
+        documentUri: String,
+        pageIndex: Int,
+        panels: List<NormalizedRect>
+    ) {
+        if (documentUri.isBlank()) return
+        val json = CustomPagePanelsEntity.encodeCustomPanelsJson(panels)
+        dao.upsertCustomPagePanels(
+            CustomPagePanelsEntity(
+                documentUri = documentUri,
+                pageIndex = pageIndex,
+                panelsJson = json,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun clearCustomPagePanels(documentUri: String, pageIndex: Int) {
+        if (documentUri.isBlank()) return
+        dao.deleteCustomPagePanels(documentUri, pageIndex)
     }
 
     suspend fun setDefaultReadingMode(mode: ReadingMode) = prefsStore.setDefaultReadingMode(mode)
@@ -325,6 +365,9 @@ class LibraryRepository(context: Context) {
     suspend fun setPanelDragToPan(enabled: Boolean) = prefsStore.setPanelDragToPan(enabled)
     suspend fun setThemeMode(mode: AppThemeMode) = prefsStore.setThemeMode(mode)
     suspend fun setVolumeKeysNavigate(enabled: Boolean) = prefsStore.setVolumeKeysNavigate(enabled)
+    suspend fun setDoubleTapZoomScale(scale: Float) = prefsStore.setDoubleTapZoomScale(scale)
+    suspend fun setPageTurnAnimation(animation: com.example.model.PageTurnAnimation) = prefsStore.setPageTurnAnimation(animation)
+    suspend fun setPanelTransitionAnimated(animated: Boolean) = prefsStore.setPanelTransitionAnimated(animated)
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"

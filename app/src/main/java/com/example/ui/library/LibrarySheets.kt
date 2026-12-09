@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,11 +23,14 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,11 +58,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ComicBookEntity
+import com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
+import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.PageTurnAnimation
 import com.example.model.ReadingMode
+import com.example.model.SHOW_BUBBLE_ZOOM_MODE
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -191,16 +200,18 @@ fun ReadingModeSelectorBlock(
                     .weight(1f)
                     .testTag("mode_panel_by_panel_option")
             )
-            ModeChoiceCard(
-                selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
-                title = "Bubble Zoom",
-                subtitle = "Page + dialogue pop-out",
-                icon = Icons.Outlined.BubbleChart,
-                onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("mode_bubble_zoom_option")
-            )
+            if (SHOW_BUBBLE_ZOOM_MODE) {
+                ModeChoiceCard(
+                    selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
+                    title = "Bubble Zoom",
+                    subtitle = "Page + dialogue pop-out",
+                    icon = Icons.Outlined.BubbleChart,
+                    onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("mode_bubble_zoom_option")
+                )
+            }
         }
     }
 }
@@ -463,7 +474,10 @@ fun PreferencesBottomSheet(
     onDimOutsideChange: (Boolean) -> Unit,
     onAutoRotateWidePanelsChange: (Boolean) -> Unit,
     onPanelDragToPanChange: (Boolean) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onDoubleTapZoomChange: (Float) -> Unit,
+    onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
+    onPanelTransitionAnimatedChange: (Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -494,6 +508,21 @@ fun PreferencesBottomSheet(
                 onSelectType = onDefaultTypeChange
             )
 
+            DoubleTapZoomSelectorBlock(
+                selectedZoom = preferences.doubleTapZoomScale,
+                onSelectZoom = onDoubleTapZoomChange
+            )
+
+            PageTurnAnimationSelectorBlock(
+                selectedAnimation = preferences.pageTurnAnimation,
+                onSelectAnimation = onPageTurnAnimationChange
+            )
+
+            PanelTransitionSelectorBlock(
+                animated = preferences.panelTransitionAnimated,
+                onSelectAnimated = onPanelTransitionAnimatedChange
+            )
+
             ThemeModeSelectorBlock(
                 selectedTheme = preferences.themeMode,
                 onSelectTheme = onThemeModeChange
@@ -510,7 +539,11 @@ fun PreferencesBottomSheet(
 
             PreferenceSwitchRow(
                 title = "Theater Scrim Outside Focus",
-                subtitle = "Dim surrounding panels during Guided View and Bubble Zoom",
+                subtitle = if (SHOW_BUBBLE_ZOOM_MODE) {
+                    "Dim surrounding panels during Guided View and Bubble Zoom"
+                } else {
+                    "Dim surrounding panels during Guided View"
+                },
                 checked = preferences.dimOutsidePanel,
                 onCheckedChange = onDimOutsideChange
             )
@@ -527,6 +560,179 @@ fun PreferencesBottomSheet(
                 subtitle = "On: drag moves the image freely • Off: drag changes panel",
                 checked = preferences.panelDragToPan,
                 onCheckedChange = onPanelDragToPanChange
+            )
+        }
+    }
+}
+
+@Composable
+fun DoubleTapZoomSelectorBlock(
+    selectedZoom: Float,
+    onSelectZoom: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeZoom = sanitizeDoubleTapZoomScale(selectedZoom)
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ZoomIn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Double-Tap Zoom Level",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Text(
+            text = "Applies only when double-tapping to zoom in",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DOUBLE_TAP_ZOOM_OPTIONS.forEach { option ->
+                val isSelected = abs(activeZoom - option) < 0.05f
+                val label = when (option) {
+                    1.5f -> "1.5x"
+                    2.0f -> "2x"
+                    2.5f -> "2.5x"
+                    else -> "3x"
+                }
+                val tag = when (option) {
+                    1.5f -> "zoom_level_1_5x"
+                    2.0f -> "zoom_level_2x"
+                    2.5f -> "zoom_level_2_5x"
+                    else -> "zoom_level_3x"
+                }
+                Surface(
+                    onClick = { onSelectZoom(option) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(tag),
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PageTurnAnimationSelectorBlock(
+    selectedAnimation: PageTurnAnimation,
+    onSelectAnimation: (PageTurnAnimation) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Page Turn Animation",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ModeChoiceCard(
+                selected = selectedAnimation == PageTurnAnimation.BOOK_FLIP,
+                title = "Book Page",
+                subtitle = "Turns like a real book leaf",
+                icon = Icons.Outlined.AutoStories,
+                onClick = { onSelectAnimation(PageTurnAnimation.BOOK_FLIP) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("page_turn_book_flip_option")
+            )
+            ModeChoiceCard(
+                selected = selectedAnimation == PageTurnAnimation.NONE,
+                title = "None",
+                subtitle = "Instant page change",
+                icon = Icons.Outlined.FlashOn,
+                onClick = { onSelectAnimation(PageTurnAnimation.NONE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("page_turn_none_option")
+            )
+        }
+    }
+}
+
+@Composable
+fun PanelTransitionSelectorBlock(
+    animated: Boolean,
+    onSelectAnimated: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Panel-by-Panel Transition",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ModeChoiceCard(
+                selected = animated,
+                title = "Animated",
+                subtitle = "Smooth camera glide",
+                icon = Icons.Outlined.SlowMotionVideo,
+                onClick = { onSelectAnimated(true) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("panel_transition_animated_option")
+            )
+            ModeChoiceCard(
+                selected = !animated,
+                title = "Instant",
+                subtitle = "Jump immediately to panel",
+                icon = Icons.Outlined.FlashOn,
+                onClick = { onSelectAnimated(false) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("panel_transition_instant_option")
             )
         }
     }

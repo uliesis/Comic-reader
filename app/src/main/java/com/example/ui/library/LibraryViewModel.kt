@@ -10,7 +10,9 @@ import com.example.data.local.ReaderPreferences
 import com.example.data.repository.LibraryRepository
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.PageTurnAnimation
 import com.example.model.ReadingMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,18 +23,65 @@ import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
-    COMICS("Comics (L→R)"),
-    MANGA("Manga (R→L)")
+    COMICS("Comics"),
+    MANGA("Manga")
+}
+
+enum class LibraryStatusFilter(val label: String) {
+    ALL("All"),
+    READING("Reading"),
+    UNREAD("Unread")
+}
+
+enum class LibrarySortOrder(val label: String) {
+    TITLE("Title"),
+    RECENT("Recent")
+}
+
+fun filterAndSortLibraryBooks(
+    books: List<ComicBookEntity>,
+    query: String,
+    typeFilter: LibraryFilter,
+    statusFilter: LibraryStatusFilter,
+    sortOrder: LibrarySortOrder
+): List<ComicBookEntity> {
+    val filtered = books.filter { book ->
+        val matchesQuery = query.isBlank() ||
+            book.title.contains(query, ignoreCase = true) ||
+            book.fileName.contains(query, ignoreCase = true)
+        val matchesType = when (typeFilter) {
+            LibraryFilter.ALL -> true
+            LibraryFilter.COMICS -> book.comicTypeEnum() == ComicType.COMIC
+            LibraryFilter.MANGA -> book.comicTypeEnum() == ComicType.MANGA
+        }
+        val matchesStatus = when (statusFilter) {
+            LibraryStatusFilter.ALL -> true
+            LibraryStatusFilter.READING -> book.currentPage > 0 || book.lastReadAt > 0L
+            LibraryStatusFilter.UNREAD -> book.currentPage == 0 && book.lastReadAt == 0L
+        }
+        matchesQuery && matchesType && matchesStatus
+    }
+    return when (sortOrder) {
+        LibrarySortOrder.TITLE -> filtered.sortedBy { it.title.lowercase() }
+        LibrarySortOrder.RECENT -> filtered.sortedWith(
+            compareByDescending<ComicBookEntity> { it.lastReadAt }
+                .thenByDescending { it.addedAt }
+                .thenBy { it.title.lowercase() }
+        )
+    }
 }
 
 data class LibraryUiState(
     val folders: List<LinkedFolderEntity> = emptyList(),
     val books: List<ComicBookEntity> = emptyList(),
     val filteredBooks: List<ComicBookEntity> = emptyList(),
+    val readingBooks: List<ComicBookEntity> = emptyList(),
     val continueReadingBook: ComicBookEntity? = null,
     val preferences: ReaderPreferences = ReaderPreferences(),
     val searchQuery: String = "",
     val activeFilter: LibraryFilter = LibraryFilter.ALL,
+    val activeStatusFilter: LibraryStatusFilter = LibraryStatusFilter.ALL,
+    val sortOrder: LibrarySortOrder = LibrarySortOrder.TITLE,
     val isScanning: Boolean = false,
     val statusMessage: String? = null,
     val bookForSetup: ComicBookEntity? = null
@@ -44,26 +93,40 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val searchQuery = MutableStateFlow("")
     private val activeFilter = MutableStateFlow(LibraryFilter.ALL)
+    private val activeStatusFilter = MutableStateFlow(LibraryStatusFilter.ALL)
+    private val sortOrder = MutableStateFlow(LibrarySortOrder.TITLE)
     private val isScanning = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
 
-    private data class FilterState(
+    private data class QuerySortState(
         val query: String,
         val filter: LibraryFilter,
+        val statusFilter: LibraryStatusFilter,
+        val sort: LibrarySortOrder
+    )
+
+    private data class ActionState(
         val scanning: Boolean,
         val status: String?,
         val setupBook: ComicBookEntity?
     )
 
-    private val filterFlow = combine(
+    private val querySortFlow = combine(
         searchQuery,
         activeFilter,
+        activeStatusFilter,
+        sortOrder
+    ) { q, f, sf, sort ->
+        QuerySortState(q, f, sf, sort)
+    }
+
+    private val actionFlow = combine(
         isScanning,
         statusMessage,
         bookForSetup
-    ) { q, f, s, m, b ->
-        FilterState(q, f, s, m, b)
+    ) { s, m, b ->
+        ActionState(s, m, b)
     }
 
     init {
@@ -79,34 +142,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         repository.folders,
         repository.books,
         repository.preferences,
-        filterFlow
-    ) { folders, books, prefs, filterState ->
-        val filtered = books.filter { book ->
-            val matchesQuery = filterState.query.isBlank() ||
-                book.title.contains(filterState.query, ignoreCase = true) ||
-                book.fileName.contains(filterState.query, ignoreCase = true)
-            val matchesFilter = when (filterState.filter) {
-                LibraryFilter.ALL -> true
-                LibraryFilter.COMICS -> book.comicTypeEnum() == ComicType.COMIC
-                LibraryFilter.MANGA -> book.comicTypeEnum() == ComicType.MANGA
-            }
-            matchesQuery && matchesFilter
-        }
-        val continueBook = books
-            .filter { it.lastReadAt > 0L }
-            .maxByOrNull { it.lastReadAt }
+        querySortFlow,
+        actionFlow
+    ) { folders, books, prefs, qs, action ->
+        val filtered = filterAndSortLibraryBooks(
+            books = books,
+            query = qs.query,
+            typeFilter = qs.filter,
+            statusFilter = qs.statusFilter,
+            sortOrder = qs.sort
+        )
+        val inProgress = books
+            .filter { it.lastReadAt > 0L || it.currentPage > 0 }
+            .sortedWith(
+                compareByDescending<ComicBookEntity> { it.lastReadAt }
+                    .thenByDescending { it.currentPage }
+            )
+        val continueBook = inProgress.firstOrNull()
 
         LibraryUiState(
             folders = folders,
             books = books,
             filteredBooks = filtered,
+            readingBooks = inProgress,
             continueReadingBook = continueBook,
             preferences = prefs,
-            searchQuery = filterState.query,
-            activeFilter = filterState.filter,
-            isScanning = filterState.scanning,
-            statusMessage = filterState.status,
-            bookForSetup = filterState.setupBook
+            searchQuery = qs.query,
+            activeFilter = qs.filter,
+            activeStatusFilter = qs.statusFilter,
+            sortOrder = qs.sort,
+            isScanning = action.scanning,
+            statusMessage = action.status,
+            bookForSetup = action.setupBook
         )
     }.stateIn(
         scope = viewModelScope,
@@ -120,6 +187,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun onFilterChange(filter: LibraryFilter) {
         activeFilter.value = filter
+    }
+
+    fun onStatusFilterChange(filter: LibraryStatusFilter) {
+        activeStatusFilter.value = filter
+    }
+
+    fun onSortOrderChange(order: LibrarySortOrder) {
+        sortOrder.value = order
     }
 
     fun clearStatusMessage() {
@@ -144,6 +219,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     "Linked folder and found $count ${if (count == 1) "volume" else "volumes"}."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: SecurityException) {
                 statusMessage.value = "Storage access was denied for this folder. Please re-select the folder using Link Folder."
             } catch (e: Exception) {
@@ -160,6 +237,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val count = repository.rescanAllFolders()
                 statusMessage.value = "Library synced: $count ${if (count == 1) "volume" else "volumes"} ready."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 statusMessage.value = e.localizedMessage ?: "Could not rescan linked folders."
             } finally {
@@ -199,6 +278,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     statusMessage.value = "Could not open the selected CBZ/CBR file."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 statusMessage.value = e.localizedMessage ?: "Failed to import file."
             } finally {
@@ -244,5 +325,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
+    fun setDoubleTapZoomScale(scale: Float) {
+        viewModelScope.launch { repository.setDoubleTapZoomScale(scale) }
+    }
+
+    fun setPageTurnAnimation(animation: PageTurnAnimation) {
+        viewModelScope.launch { repository.setPageTurnAnimation(animation) }
+    }
+
+    fun setPanelTransitionAnimated(animated: Boolean) {
+        viewModelScope.launch { repository.setPanelTransitionAnimated(animated) }
     }
 }

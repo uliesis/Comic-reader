@@ -6,6 +6,8 @@ enum class AppThemeMode(val label: String) {
     DARK("Dark")
 }
 
+const val SHOW_BUBBLE_ZOOM_MODE = false
+
 enum class ReadingMode(val label: String, val shortLabel: String) {
     FULL_PAGE("Full Page", "Normal"),
     PANEL_BY_PANEL("Panel by Panel", "Guided View"),
@@ -29,6 +31,11 @@ enum class ComicType(
 enum class ArchiveFormat(val extension: String) {
     CBZ("CBZ"),
     CBR("CBR")
+}
+
+enum class PageTurnAnimation(val label: String, val description: String) {
+    BOOK_FLIP("Book Page", "Page turns like a physical book"),
+    NONE("None", "Instant page change")
 }
 
 data class NormalizedRect(

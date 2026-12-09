@@ -67,4 +67,16 @@ interface LibraryDao {
         readingMode: String,
         comicType: String
     )
+
+    @Query("SELECT * FROM custom_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getCustomPagePanels(documentUri: String, pageIndex: Int): CustomPagePanelsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomPagePanels(entity: CustomPagePanelsEntity)
+
+    @Query("DELETE FROM custom_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex")
+    suspend fun deleteCustomPagePanels(documentUri: String, pageIndex: Int)
+
+    @Query("DELETE FROM custom_page_panels WHERE documentUri = :documentUri")
+    suspend fun deleteAllCustomPanelsForBook(documentUri: String)
 }
