@@ -1,5 +1,8 @@
 package com.example.ui.reader
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -13,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BubbleChart
+import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.MenuBook
@@ -49,29 +54,30 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.ReadingModeSelectorBlock
-import com.example.ui.theme.InkCharcoal
-import com.example.ui.theme.InkSurface
-import com.example.ui.theme.PaperWhite
-import com.example.ui.theme.Vermilion
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -89,9 +95,38 @@ fun ReaderScreen(
     onToggleFullPagePeek: () -> Unit,
     onTogglePanelGuides: () -> Unit,
     onToggleDimOutside: () -> Unit,
+    onToggleAutoRotateWidePanels: () -> Unit,
+    onTogglePanelDragToPan: () -> Unit,
     onClearDirectionToast: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+
+    // Hide top status bar (clock, battery, etc.) and navigation bar inside the comic reader
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Register hardware Volume Up / Volume Down buttons to step panels/pages
+    val volumeController = LocalVolumeKeyController.current
+    val currentStepNext by rememberUpdatedState(onStepNext)
+    val currentStepPrev by rememberUpdatedState(onStepPrev)
+    DisposableEffect(volumeController) {
+        volumeController.register(
+            onNextPage = { currentStepNext() },
+            onPrevPage = { currentStepPrev() }
+        )
+        onDispose {
+            volumeController.unregister()
+        }
+    }
 
     var showHud by remember { mutableStateOf(true) }
     var showReaderSettings by remember { mutableStateOf(false) }
@@ -103,10 +138,12 @@ fun ReaderScreen(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(InkCharcoal)
+            .background(colorScheme.background)
     ) {
         val bmp = state.bitmap
         when {
@@ -121,12 +158,12 @@ fun ReaderScreen(
                     Text(
                         text = "Unable to Open Archive",
                         style = MaterialTheme.typography.titleLarge,
-                        color = PaperWhite
+                        color = colorScheme.onBackground
                     )
                     Text(
                         text = state.errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = PaperWhite.copy(alpha = 0.78f),
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Button(onClick = onBack) {
@@ -144,7 +181,13 @@ fun ReaderScreen(
                     currentStepIndex = state.currentStepIndex,
                     showPanelGuides = state.showPanelGuides,
                     dimOutsidePanel = state.dimOutsidePanel,
+                    autoRotateWidePanels = state.autoRotateWidePanels,
+                    panelDragToPan = state.panelDragToPan,
                     isFullPagePeek = state.isFullPagePeek,
+                    accentColor = colorScheme.primary,
+                    onAccentColor = colorScheme.onPrimary,
+                    secondaryAccentColor = colorScheme.tertiary,
+                    onSecondaryAccentColor = colorScheme.onTertiary,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,
                     onSelectStep = onSelectStep,
@@ -156,11 +199,11 @@ fun ReaderScreen(
         if (state.isLoading) {
             Surface(
                 shape = CircleShape,
-                color = InkSurface.copy(alpha = 0.9f),
+                color = colorScheme.surface.copy(alpha = 0.92f),
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 CircularProgressIndicator(
-                    color = Vermilion,
+                    color = colorScheme.primary,
                     modifier = Modifier.padding(14.dp).size(28.dp)
                 )
             }
@@ -178,13 +221,14 @@ fun ReaderScreen(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Vermilion,
+                color = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
                 shadowElevation = 6.dp
             ) {
                 Text(
                     text = state.directionToastMessage.orEmpty(),
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = colorScheme.onPrimary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -198,8 +242,8 @@ fun ReaderScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(
-                color = InkCharcoal.copy(alpha = 0.90f),
-                contentColor = PaperWhite,
+                color = colorScheme.surface.copy(alpha = 0.92f),
+                contentColor = colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -220,32 +264,34 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = stringResource(R.string.cd_back),
-                                tint = PaperWhite
+                                tint = colorScheme.onSurface
                             )
                         }
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             Text(
                                 text = state.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = PaperWhite,
+                                color = colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${state.format} • ${state.comicType.label} (${state.comicType.readingDirection.arrowLabel})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PaperWhite.copy(alpha = 0.72f)
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(
-                            onClick = onToggleFullPagePeek,
-                            modifier = Modifier.testTag("full_page_peek_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Fullscreen,
-                                contentDescription = "Toggle full page overview",
-                                tint = if (state.isFullPagePeek) Vermilion else PaperWhite
-                            )
+                        if (state.readingMode != ReadingMode.FULL_PAGE) {
+                            IconButton(
+                                onClick = onToggleFullPagePeek,
+                                modifier = Modifier.testTag("full_page_peek_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Fullscreen,
+                                    contentDescription = "Toggle full page overview",
+                                    tint = if (state.isFullPagePeek) colorScheme.primary else colorScheme.onSurface
+                                )
+                            }
                         }
                         IconButton(
                             onClick = onTogglePanelGuides,
@@ -254,7 +300,7 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Outlined.GridOn,
                                 contentDescription = stringResource(R.string.cd_toggle_overlay),
-                                tint = if (state.showPanelGuides) Vermilion else PaperWhite
+                                tint = if (state.showPanelGuides) colorScheme.primary else colorScheme.onSurface
                             )
                         }
                         IconButton(
@@ -264,21 +310,30 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
                                 contentDescription = stringResource(R.string.cd_settings),
-                                tint = PaperWhite
+                                tint = colorScheme.onSurface
                             )
                         }
                     }
 
-                    // Live Reading Mode & Comic/Manga Type Switcher Bar
+                    // Live Reading Mode switcher: Normal (Full Page) | Panel by Panel | Bubble Zoom
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ReaderQuickToggleChip(
+                            selected = state.readingMode == ReadingMode.FULL_PAGE,
+                            label = "Full Page",
+                            icon = Icons.Outlined.FitScreen,
+                            onClick = { onReadingModeChange(ReadingMode.FULL_PAGE) },
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("reader_mode_full_button")
+                        )
+                        ReaderQuickToggleChip(
                             selected = state.readingMode == ReadingMode.PANEL_BY_PANEL,
-                            label = "Panel by Panel",
+                            label = "Panel",
                             icon = Icons.Outlined.ViewCarousel,
                             onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
                             modifier = Modifier
@@ -291,11 +346,12 @@ fun ReaderScreen(
                             icon = Icons.Outlined.BubbleChart,
                             onClick = { onReadingModeChange(ReadingMode.BUBBLE_ZOOM) },
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.1f)
                                 .testTag("reader_mode_bubble_button")
                         )
                     }
 
+                    // Comic (L->R) vs Manga (R->L) switcher
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -304,7 +360,7 @@ fun ReaderScreen(
                     ) {
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.COMIC,
-                            label = "Comic (R→L)",
+                            label = "Comic (L→R)",
                             icon = Icons.Outlined.MenuBook,
                             onClick = { onComicTypeChange(ComicType.COMIC) },
                             modifier = Modifier
@@ -313,7 +369,7 @@ fun ReaderScreen(
                         )
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.MANGA,
-                            label = "Manga (L→R)",
+                            label = "Manga (R→L)",
                             icon = Icons.Outlined.AutoStories,
                             onClick = { onComicTypeChange(ComicType.MANGA) },
                             modifier = Modifier
@@ -333,8 +389,8 @@ fun ReaderScreen(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Surface(
-                color = InkCharcoal.copy(alpha = 0.92f),
-                contentColor = PaperWhite,
+                color = colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 var sliderPosition by remember(state.currentPage) {
@@ -353,16 +409,44 @@ fun ReaderScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val unitLabel = if (state.readingMode == ReadingMode.PANEL_BY_PANEL) "Panel" else "Bubble"
+                        val stepStatus = when (state.readingMode) {
+                            ReadingMode.FULL_PAGE -> "Full Page (Double-tap to zoom)"
+                            ReadingMode.PANEL_BY_PANEL -> {
+                                val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
+                                val panelCount = state.analysis?.panels?.size ?: 1
+                                if (pStep == null || pStep.isFullPageOverview) {
+                                    if (state.currentStepIndex == 0) {
+                                        "Full Page • Overview (${state.comicType.readingDirection.arrowLabel})"
+                                    } else {
+                                        "Full Page • End (${state.comicType.readingDirection.arrowLabel})"
+                                    }
+                                } else {
+                                    "Panel ${(pStep.panelIndex ?: 0) + 1} / $panelCount • ${state.comicType.readingDirection.arrowLabel}"
+                                }
+                            }
+                            ReadingMode.BUBBLE_ZOOM -> {
+                                val bStep = state.analysis?.bubbleSteps?.getOrNull(state.currentStepIndex)
+                                val bubbleTotal = state.analysis?.bubbleSteps?.count { !it.isFullPageOverview } ?: 0
+                                if (bStep == null || bStep.isFullPageOverview) {
+                                    if (state.currentStepIndex == 0) {
+                                        "Full Page • Overview (${state.comicType.readingDirection.arrowLabel})"
+                                    } else {
+                                        "Full Page • End (${state.comicType.readingDirection.arrowLabel})"
+                                    }
+                                } else {
+                                    "Bubble ${bStep.bubbleNumber ?: state.currentStepIndex} / ${bubbleTotal.coerceAtLeast(1)} • ${state.comicType.readingDirection.arrowLabel}"
+                                }
+                            }
+                        }
                         Text(
-                            text = "$unitLabel ${state.currentStepIndex + 1} / ${state.totalStepsOnPage.coerceAtLeast(1)} • ${state.comicType.readingDirection.arrowLabel}",
+                            text = stepStatus,
                             style = MaterialTheme.typography.labelMedium,
-                            color = Vermilion
+                            color = colorScheme.primary
                         )
                         Text(
                             text = "Page ${state.currentPage + 1} / ${state.pageCount}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = PaperWhite.copy(alpha = 0.85f)
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -393,8 +477,8 @@ fun ReaderScreen(
                                 },
                                 valueRange = 0f..(state.pageCount - 1).toFloat(),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = Vermilion,
-                                    activeTrackColor = Vermilion
+                                    thumbColor = colorScheme.primary,
+                                    activeTrackColor = colorScheme.primary
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -433,6 +517,7 @@ fun ReaderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -489,6 +574,46 @@ fun ReaderScreen(
                         onCheckedChange = { onToggleDimOutside() }
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Auto-Rotate Wide Panels", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Turn horizontal panels 90° automatically to fill the screen length",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.autoRotateWidePanels,
+                        onCheckedChange = { onToggleAutoRotateWidePanels() },
+                        modifier = Modifier.testTag("setting_auto_rotate_wide_panels")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Drag to Pan in Panel Mode", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "On: drag moves the image freely • Off: drag changes panel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.panelDragToPan,
+                        onCheckedChange = { onTogglePanelDragToPan() },
+                        modifier = Modifier.testTag("setting_panel_drag_to_pan")
+                    )
+                }
             }
         }
     }
@@ -502,14 +627,15 @@ private fun ReaderQuickToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(44.dp),
         shape = MaterialTheme.shapes.small,
-        color = if (selected) Vermilion.copy(alpha = 0.22f) else InkSurface,
+        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) Vermilion else Color.White.copy(alpha = 0.14f)
+            color = if (selected) colorScheme.primary else colorScheme.outlineVariant
         )
     ) {
         Row(
@@ -522,17 +648,23 @@ private fun ReaderQuickToggleChip(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Vermilion else PaperWhite.copy(alpha = 0.72f),
+                tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) Color.White else PaperWhite.copy(alpha = 0.85f),
+                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

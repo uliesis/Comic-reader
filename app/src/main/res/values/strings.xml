@@ -9,10 +9,11 @@
     <string name="action_open_file">Open File</string>
     <string name="empty_library_title">Link Your Comic Folder</string>
     <string name="empty_library_body">Connect a folder on your device containing CBZ or CBR archives. PanelFlow remembers your reading progress, mode, and panel order for every volume.</string>
+    <string name="mode_full_page">Full Page</string>
     <string name="mode_panel_by_panel">Panel by Panel</string>
     <string name="mode_bubble_zoom">Bubble Zoom</string>
-    <string name="type_comic">Comic (R→L)</string>
-    <string name="type_manga">Manga (L→R)</string>
+    <string name="type_comic">Comic (L→R)</string>
+    <string name="type_manga">Manga (R→L)</string>
     <string name="type_comic_short">Comic</string>
     <string name="type_manga_short">Manga</string>
     <string name="cd_back">Navigate back</string>

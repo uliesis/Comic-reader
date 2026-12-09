@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.documentfile.provider.DocumentFile
 import com.example.data.archive.ComicArchiveReader
 import com.example.data.archive.FolderScanner
 import com.example.data.archive.OpenedBookSession
@@ -12,6 +14,7 @@ import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
+import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 
 class LibraryRepository(context: Context) {
 
@@ -35,22 +40,71 @@ class LibraryRepository(context: Context) {
     fun observeBook(documentUri: String): Flow<ComicBookEntity?> = dao.observeBook(documentUri)
 
     suspend fun linkAndScanFolder(treeUri: Uri): Int = withContext(Dispatchers.IO) {
-        try {
-            appContext.contentResolver.takePersistableUriPermission(
-                treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: SecurityException) {
-            // Some document providers may not support persistable grants; continue scanning
-        }
+        takePersistablePermissionSafe(treeUri)
         scanFolder(treeUri)
     }
 
+    private fun takePersistablePermissionSafe(uri: Uri) {
+        try {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            try {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+        }
+    }
+
+    suspend fun pruneUnpermittedEntries(): Int = withContext(Dispatchers.IO) {
+        val persistedReadUris = appContext.contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission }
+            .map { it.uri.toString() }
+            .toSet()
+
+        var removed = 0
+        val currentFolders = dao.getAllFoldersOnce()
+        for (folder in currentFolders) {
+            if (folder.treeUri !in persistedReadUris) {
+                dao.deleteBooksForFolder(folder.treeUri)
+                dao.deleteFolder(folder.treeUri)
+                removed++
+            }
+        }
+
+        val singleFiles = dao.getBooksForFolderOnce(SINGLE_FILES_FOLDER_URI)
+        for (book in singleFiles) {
+            val isLocalFile = book.documentUri.startsWith("file://")
+            if (isLocalFile) {
+                val localExists = Uri.parse(book.documentUri).path?.let { File(it).exists() } == true
+                if (!localExists) {
+                    dao.deleteBook(book.documentUri)
+                    removed++
+                }
+            } else if (book.documentUri !in persistedReadUris) {
+                dao.deleteBook(book.documentUri)
+                removed++
+            }
+        }
+        removed
+    }
+
     suspend fun rescanAllFolders(): Int = withContext(Dispatchers.IO) {
+        pruneUnpermittedEntries()
         val currentFolders = dao.getAllFoldersOnce()
         var totalFound = 0
         for (folder in currentFolders) {
-            totalFound += scanFolder(Uri.parse(folder.treeUri))
+            try {
+                totalFound += scanFolder(Uri.parse(folder.treeUri))
+            } catch (_: SecurityException) {
+                dao.deleteBooksForFolder(folder.treeUri)
+                dao.deleteFolder(folder.treeUri)
+            }
         }
         totalFound
     }
@@ -115,23 +169,36 @@ class LibraryRepository(context: Context) {
     }
 
     suspend fun importSingleFile(uri: Uri): ComicBookEntity? = withContext(Dispatchers.IO) {
-        try {
-            appContext.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: SecurityException) {
+        takePersistablePermissionSafe(uri)
+        val inspected = scanner.inspectSingleFile(uri) ?: return@withContext null
+
+        val isPersisted = appContext.contentResolver.persistedUriPermissions
+            .any { it.isReadPermission && it.uri == uri }
+
+        val finalUriString = if (isPersisted) {
+            uri.toString()
+        } else {
+            // Provider gave a temporary grant; copy into app storage so it never expires
+            val importedDir = File(appContext.filesDir, "imported_books").apply { mkdirs() }
+            val ext = inspected.format.extension.lowercase()
+            val hash = sha256(uri.toString())
+            val destFile = File(importedDir, "$hash.$ext")
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            } ?: return@withContext null
+            Uri.fromFile(destFile).toString()
         }
-        val docUriString = uri.toString()
-        val existing = dao.getBookOnce(docUriString)
+
+        val existing = dao.getBookOnce(finalUriString)
         if (existing != null) return@withContext existing
 
-        val inspected = scanner.inspectSingleFile(uri) ?: return@withContext null
-        val metadata = archiveReader.extractScanMetadata(docUriString, inspected.format)
+        val metadata = archiveReader.extractScanMetadata(finalUriString, inspected.format)
         val prefs = prefsStore.preferences.first()
 
         val entity = ComicBookEntity(
-            documentUri = docUriString,
+            documentUri = finalUriString,
             folderUri = SINGLE_FILES_FOLDER_URI,
             title = inspected.title,
             fileName = inspected.fileName,
@@ -160,6 +227,50 @@ class LibraryRepository(context: Context) {
         }
         dao.deleteBooksForFolder(treeUri)
         dao.deleteFolder(treeUri)
+    }
+
+    suspend fun deleteBook(
+        book: ComicBookEntity,
+        deleteFromDevice: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        var deletedPhysical = true
+        if (deleteFromDevice) {
+            deletedPhysical = deletePhysicalFile(book.documentUri)
+        }
+        if (!deleteFromDevice || deletedPhysical) {
+            book.coverPath?.let { path ->
+                runCatching { File(path).delete() }
+            }
+            dao.deleteBook(book.documentUri)
+        }
+        deletedPhysical
+    }
+
+    private fun deletePhysicalFile(documentUri: String): Boolean {
+        val uri = Uri.parse(documentUri)
+        if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return false
+            return !file.exists() || file.delete()
+        }
+        return try {
+            val deletedByContract = DocumentsContract.deleteDocument(appContext.contentResolver, uri)
+            if (deletedByContract) {
+                true
+            } else {
+                DocumentFile.fromSingleUri(appContext, uri)?.delete() == true
+            }
+        } catch (_: Exception) {
+            try {
+                DocumentFile.fromSingleUri(appContext, uri)?.delete() == true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }.take(24)
     }
 
     suspend fun removeBook(documentUri: String) {
@@ -210,7 +321,10 @@ class LibraryRepository(context: Context) {
     suspend fun setDefaultComicType(type: ComicType) = prefsStore.setDefaultComicType(type)
     suspend fun setShowPanelGuides(enabled: Boolean) = prefsStore.setShowPanelGuides(enabled)
     suspend fun setDimOutsidePanel(enabled: Boolean) = prefsStore.setDimOutsidePanel(enabled)
-    suspend fun setUseDarkTheme(enabled: Boolean) = prefsStore.setUseDarkTheme(enabled)
+    suspend fun setAutoRotateWidePanels(enabled: Boolean) = prefsStore.setAutoRotateWidePanels(enabled)
+    suspend fun setPanelDragToPan(enabled: Boolean) = prefsStore.setPanelDragToPan(enabled)
+    suspend fun setThemeMode(mode: AppThemeMode) = prefsStore.setThemeMode(mode)
+    suspend fun setVolumeKeysNavigate(enabled: Boolean) = prefsStore.setVolumeKeysNavigate(enabled)
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"

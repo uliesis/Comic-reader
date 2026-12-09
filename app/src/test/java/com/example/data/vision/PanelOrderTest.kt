@@ -9,17 +9,17 @@ import org.junit.Test
 class PanelOrderTest {
 
     @Test
-    fun comicType_usesRightToLeftDirection() {
-        assertEquals(ReadingDirection.RIGHT_TO_LEFT, ComicType.COMIC.readingDirection)
+    fun comicType_usesLeftToRightDirection() {
+        assertEquals(ReadingDirection.LEFT_TO_RIGHT, ComicType.COMIC.readingDirection)
     }
 
     @Test
-    fun mangaType_usesLeftToRightDirection() {
-        assertEquals(ReadingDirection.LEFT_TO_RIGHT, ComicType.MANGA.readingDirection)
+    fun mangaType_usesRightToLeftDirection() {
+        assertEquals(ReadingDirection.RIGHT_TO_LEFT, ComicType.MANGA.readingDirection)
     }
 
     @Test
-    fun sortNormalizedRects_ordersComicRightToLeft_andMangaLeftToRight() {
+    fun sortNormalizedRects_ordersComicLeftToRight_andMangaRightToLeft() {
         val topLeft = NormalizedRect(0.05f, 0.05f, 0.45f, 0.45f)
         val topRight = NormalizedRect(0.55f, 0.05f, 0.95f, 0.45f)
         val bottomLeft = NormalizedRect(0.05f, 0.52f, 0.45f, 0.95f)
@@ -30,12 +30,32 @@ class PanelOrderTest {
             input,
             ComicType.COMIC.readingDirection
         )
-        assertEquals(listOf(topRight, topLeft, bottomRight, bottomLeft), comicOrder)
+        assertEquals(listOf(topLeft, topRight, bottomLeft, bottomRight), comicOrder)
 
         val mangaOrder = PanelAndBubbleDetector.sortNormalizedRects(
             input,
             ComicType.MANGA.readingDirection
         )
-        assertEquals(listOf(topLeft, topRight, bottomLeft, bottomRight), mangaOrder)
+        assertEquals(listOf(topRight, topLeft, bottomRight, bottomLeft), mangaOrder)
+    }
+
+    @Test
+    fun sortNormalizedRectsHierarchical_handlesTallSidebarAndStackedPanels() {
+        val leftTop = NormalizedRect(0.05f, 0.05f, 0.48f, 0.48f)
+        val leftBottom = NormalizedRect(0.05f, 0.52f, 0.48f, 0.95f)
+        val rightTall = NormalizedRect(0.52f, 0.05f, 0.95f, 0.95f)
+        val input = listOf(leftBottom, rightTall, leftTop)
+
+        val comicOrder = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
+            input,
+            ComicType.COMIC.readingDirection
+        )
+        assertEquals(listOf(leftTop, leftBottom, rightTall), comicOrder)
+
+        val mangaOrder = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
+            input,
+            ComicType.MANGA.readingDirection
+        )
+        assertEquals(listOf(rightTall, leftTop, leftBottom), mangaOrder)
     }
 }

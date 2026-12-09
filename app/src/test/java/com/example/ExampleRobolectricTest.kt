@@ -26,33 +26,56 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `detector orders panels and speech bubbles R-to-L for Comic and L-to-R for Manga`() = runBlocking {
+    fun `detector orders panels and speech bubbles L-to-R for Comic and R-to-L for Manga with full-page bookends`() = runBlocking {
         val bmp = createSyntheticFourPanelComicPage()
         val detector = PanelAndBubbleDetector()
 
         val comicResult = detector.analyzePage(bmp, pageIndex = 0, comicType = ComicType.COMIC)
         assertEquals("panels=${comicResult.panels}", 4, comicResult.panels.size)
-        // Comic order: Top-Right -> Top-Left -> Bottom-Right -> Bottom-Left
-        assertTrue(comicResult.panels[0].bounds.centerX > 0.5f && comicResult.panels[0].bounds.centerY < 0.5f)
-        assertTrue(comicResult.panels[1].bounds.centerX < 0.5f && comicResult.panels[1].bounds.centerY < 0.5f)
-        assertTrue(comicResult.panels[2].bounds.centerX > 0.5f && comicResult.panels[2].bounds.centerY > 0.5f)
-        assertTrue(comicResult.panels[3].bounds.centerX < 0.5f && comicResult.panels[3].bounds.centerY > 0.5f)
+        // Comic order: Top-Left -> Top-Right -> Bottom-Left -> Bottom-Right
+        assertTrue(comicResult.panels[0].bounds.centerX < 0.5f && comicResult.panels[0].bounds.centerY < 0.5f)
+        assertTrue(comicResult.panels[1].bounds.centerX > 0.5f && comicResult.panels[1].bounds.centerY < 0.5f)
+        assertTrue(comicResult.panels[2].bounds.centerX < 0.5f && comicResult.panels[2].bounds.centerY > 0.5f)
+        assertTrue(comicResult.panels[3].bounds.centerX > 0.5f && comicResult.panels[3].bounds.centerY > 0.5f)
 
-        // Bubbles in top-right panel should be detected (at least 1 real bubble)
-        val nonFallbackBubbles = comicResult.bubbleSteps.filter { !it.isFallbackZone }
+        // Panel-by-panel steps: FullPage(0) -> Panel1..4 -> FullPage(5)
+        assertEquals(6, comicResult.panelSteps.size)
+        assertTrue(comicResult.panelSteps.first().isFullPageOverview)
+        assertEquals(0, comicResult.panelSteps[1].panelIndex)
+        assertEquals(3, comicResult.panelSteps[4].panelIndex)
+        assertTrue(comicResult.panelSteps.last().isFullPageOverview)
+
+        // Bubbles in top-left panel should be detected first in Comic L->R mode, bookended by full-page overview steps
+        assertTrue(comicResult.bubbleSteps.first().isFullPageOverview)
+        assertTrue(comicResult.bubbleSteps.last().isFullPageOverview)
+        val nonFallbackBubbles = comicResult.bubbleSteps.filter { !it.isFullPageOverview && !it.isFallbackZone }
         assertTrue("Expected detected speech bubbles, got ${comicResult.bubbleSteps}", nonFallbackBubbles.isNotEmpty())
-        assertTrue(comicResult.bubbleSteps.first().bubbleBounds.centerX > 0.5f)
+        assertTrue(nonFallbackBubbles.first().bubbleBounds.centerX < 0.5f)
 
         val mangaResult = detector.analyzePage(bmp, pageIndex = 0, comicType = ComicType.MANGA)
         assertEquals(4, mangaResult.panels.size)
-        // Manga order: Top-Left -> Top-Right -> Bottom-Left -> Bottom-Right
-        assertTrue(mangaResult.panels[0].bounds.centerX < 0.5f && mangaResult.panels[0].bounds.centerY < 0.5f)
-        assertTrue(mangaResult.panels[1].bounds.centerX > 0.5f && mangaResult.panels[1].bounds.centerY < 0.5f)
-        assertTrue(mangaResult.panels[2].bounds.centerX < 0.5f && mangaResult.panels[2].bounds.centerY > 0.5f)
-        assertTrue(mangaResult.panels[3].bounds.centerX > 0.5f && mangaResult.panels[3].bounds.centerY > 0.5f)
-        assertTrue(mangaResult.bubbleSteps.first().bubbleBounds.centerX < 0.5f)
+        // Manga order: Top-Right -> Top-Left -> Bottom-Right -> Bottom-Left
+        assertTrue(mangaResult.panels[0].bounds.centerX > 0.5f && mangaResult.panels[0].bounds.centerY < 0.5f)
+        assertTrue(mangaResult.panels[1].bounds.centerX < 0.5f && mangaResult.panels[1].bounds.centerY < 0.5f)
+        assertTrue(mangaResult.panels[2].bounds.centerX > 0.5f && mangaResult.panels[2].bounds.centerY > 0.5f)
+        assertTrue(mangaResult.panels[3].bounds.centerX < 0.5f && mangaResult.panels[3].bounds.centerY > 0.5f)
+        assertEquals(6, mangaResult.panelSteps.size)
+        assertTrue(mangaResult.panelSteps.first().isFullPageOverview)
+        assertTrue(mangaResult.panelSteps.last().isFullPageOverview)
+        assertTrue(mangaResult.bubbleSteps.first().isFullPageOverview)
+        assertTrue(mangaResult.bubbleSteps.last().isFullPageOverview)
+        val mangaRealBubbles = mangaResult.bubbleSteps.filter { !it.isFullPageOverview && !it.isFallbackZone }
+        assertTrue(mangaRealBubbles.first().bubbleBounds.centerX > 0.5f)
 
         bmp.recycle()
+    }
+
+    @Test
+    fun `navigation route encoding preserves SAF document URIs without double decoding`() {
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3AComics/document/primary%3AComics%2FVol%201%2Fissue_01.cbz"
+        val route = com.example.ui.navigation.Routes.reader(safUri)
+        val token = route.removePrefix("reader/")
+        assertEquals(safUri, com.example.ui.navigation.Routes.decodeBookUri(token))
     }
 
     private fun createSyntheticFourPanelComicPage(): Bitmap {

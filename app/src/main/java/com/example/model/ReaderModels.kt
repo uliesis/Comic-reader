@@ -1,22 +1,29 @@
 package com.example.model
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
 enum class ReadingMode(val label: String, val shortLabel: String) {
+    FULL_PAGE("Full Page", "Normal"),
     PANEL_BY_PANEL("Panel by Panel", "Guided View"),
     BUBBLE_ZOOM("Bubble Zoom", "Bubble Zoom")
 }
 
 enum class ReadingDirection(val arrowLabel: String, val description: String) {
-    RIGHT_TO_LEFT("R→L", "Right to Left"),
-    LEFT_TO_RIGHT("L→R", "Left to Right")
+    LEFT_TO_RIGHT("L→R", "Left to Right"),
+    RIGHT_TO_LEFT("R→L", "Right to Left")
 }
 
 enum class ComicType(
     val label: String,
     val readingDirection: ReadingDirection
 ) {
-    // Per specification: right to left for comics, left to right for manga
-    COMIC("Comic", ReadingDirection.RIGHT_TO_LEFT),
-    MANGA("Manga", ReadingDirection.LEFT_TO_RIGHT)
+    // Comic reads Left to Right; Manga reads Right to Left
+    COMIC("Comic", ReadingDirection.LEFT_TO_RIGHT),
+    MANGA("Manga", ReadingDirection.RIGHT_TO_LEFT)
 }
 
 enum class ArchiveFormat(val extension: String) {
@@ -71,12 +78,21 @@ data class DetectedPanel(
     val bubbles: List<DetectedBubble>
 )
 
+data class PanelFocusStep(
+    val stepIndex: Int,
+    val panelIndex: Int?,
+    val bounds: NormalizedRect,
+    val isFullPageOverview: Boolean
+)
+
 data class BubbleFocusStep(
     val globalIndex: Int,
-    val panelIndex: Int,
+    val panelIndex: Int?,
+    val bubbleNumber: Int?,
     val panelBounds: NormalizedRect,
     val bubbleBounds: NormalizedRect,
-    val isFallbackZone: Boolean
+    val isFallbackZone: Boolean,
+    val isFullPageOverview: Boolean = false
 )
 
 data class PageAnalysisResult(
@@ -84,6 +100,7 @@ data class PageAnalysisResult(
     val imageWidth: Int,
     val imageHeight: Int,
     val panels: List<DetectedPanel>,
+    val panelSteps: List<PanelFocusStep>,
     val bubbleSteps: List<BubbleFocusStep>,
     val readingDirection: ReadingDirection
 )

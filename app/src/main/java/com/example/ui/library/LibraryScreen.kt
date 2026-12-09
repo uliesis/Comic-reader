@@ -1,8 +1,12 @@
 package com.example.ui.library
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +42,8 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -74,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -84,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ComicBookEntity
+import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 import java.io.File
@@ -95,6 +103,7 @@ fun LibraryScreen(
     onLinkFolder: (Uri) -> Unit,
     onRescanFolders: () -> Unit,
     onUnlinkFolder: (String) -> Unit,
+    onDeleteBook: (ComicBookEntity, Boolean) -> Unit,
     onImportSingleFile: (Uri, (String) -> Unit) -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
@@ -106,27 +115,49 @@ fun LibraryScreen(
     onDefaultTypeChange: (ComicType) -> Unit,
     onShowGuidesChange: (Boolean) -> Unit,
     onDimOutsideChange: (Boolean) -> Unit,
-    onDarkThemeChange: (Boolean) -> Unit,
+    onAutoRotateWidePanelsChange: (Boolean) -> Unit,
+    onPanelDragToPanChange: (Boolean) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showPrefsSheet by remember { mutableStateOf(false) }
+    var bookToDelete by remember { mutableStateOf<ComicBookEntity?>(null) }
+
+    val context = LocalContext.current
+    fun takePersistableReadWrite(uri: Uri) {
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+        }
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = PersistableOpenDocumentTreeContract()
     ) { uri ->
         if (uri != null) {
+            takePersistableReadWrite(uri)
             onLinkFolder(uri)
         }
     }
 
     val singleFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+        contract = PersistableOpenDocumentContract()
     ) { uri ->
         if (uri != null) {
+            takePersistableReadWrite(uri)
             onImportSingleFile(uri) { docUri ->
-                // Open right away after import
                 state.books.firstOrNull { it.documentUri == docUri }?.let(onOpenBook)
             }
         }
@@ -345,7 +376,8 @@ fun LibraryScreen(
                             ComicBookCard(
                                 book = book,
                                 onClick = { onOpenBook(book) },
-                                onOpenSetup = { onOpenBookSetup(book) }
+                                onOpenSetup = { onOpenBookSetup(book) },
+                                onRequestDelete = { bookToDelete = book }
                             )
                         }
                     }
@@ -369,6 +401,25 @@ fun LibraryScreen(
                         comicType = type.name
                     )
                 )
+            },
+            onRequestDelete = {
+                onCloseBookSetup()
+                bookToDelete = book
+            }
+        )
+    }
+
+    bookToDelete?.let { target ->
+        DeleteBookDialog(
+            book = target,
+            onDismiss = { bookToDelete = null },
+            onRemoveFromLibrary = {
+                onDeleteBook(target, false)
+                bookToDelete = null
+            },
+            onDeleteFromDevice = {
+                onDeleteBook(target, true)
+                bookToDelete = null
             }
         )
     }
@@ -399,7 +450,9 @@ fun LibraryScreen(
             onDefaultTypeChange = onDefaultTypeChange,
             onShowGuidesChange = onShowGuidesChange,
             onDimOutsideChange = onDimOutsideChange,
-            onDarkThemeChange = onDarkThemeChange
+            onAutoRotateWidePanelsChange = onAutoRotateWidePanelsChange,
+            onPanelDragToPanChange = onPanelDragToPanChange,
+            onThemeModeChange = onThemeModeChange
         )
     }
 }
@@ -428,11 +481,20 @@ private fun QuickDefaultsStrip(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ModePillButton(
+                    selected = defaultMode == ReadingMode.FULL_PAGE,
+                    label = "Normal",
+                    icon = Icons.Outlined.FitScreen,
+                    onClick = { onModeChange(ReadingMode.FULL_PAGE) },
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .testTag("quick_mode_full")
+                )
+                ModePillButton(
                     selected = defaultMode == ReadingMode.PANEL_BY_PANEL,
-                    label = "Panel by Panel",
+                    label = "Panel",
                     icon = Icons.Outlined.ViewCarousel,
                     onClick = { onModeChange(ReadingMode.PANEL_BY_PANEL) },
                     modifier = Modifier
@@ -441,7 +503,7 @@ private fun QuickDefaultsStrip(
                 )
                 ModePillButton(
                     selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
-                    label = "Bubble Zoom",
+                    label = "Bubble",
                     icon = Icons.Outlined.BubbleChart,
                     onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
                     modifier = Modifier
@@ -455,7 +517,7 @@ private fun QuickDefaultsStrip(
             ) {
                 ModePillButton(
                     selected = defaultType == ComicType.COMIC,
-                    label = "Comic (R→L)",
+                    label = "Comic (L→R)",
                     icon = Icons.Outlined.MenuBook,
                     onClick = { onTypeChange(ComicType.COMIC) },
                     modifier = Modifier
@@ -464,7 +526,7 @@ private fun QuickDefaultsStrip(
                 )
                 ModePillButton(
                     selected = defaultType == ComicType.MANGA,
-                    label = "Manga (L→R)",
+                    label = "Manga (R→L)",
                     icon = Icons.Outlined.AutoStories,
                     onClick = { onTypeChange(ComicType.MANGA) },
                     modifier = Modifier
@@ -636,7 +698,8 @@ private fun ContinueReadingCard(
 private fun ComicBookCard(
     book: ComicBookEntity,
     onClick: () -> Unit,
-    onOpenSetup: () -> Unit
+    onOpenSetup: () -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val mode = book.readingModeEnum()
     val type = book.comicTypeEnum()
@@ -722,17 +785,38 @@ private fun ComicBookCard(
             }
 
             Column(
-                modifier = Modifier.padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onRequestDelete,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("delete_book_card_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Delete ${book.title}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -899,3 +983,45 @@ private fun EmptyLibraryState(
         }
     }
 }
+
+private class PersistableOpenDocumentTreeContract : ActivityResultContract<Uri?, Uri?>() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && input != null) {
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, input)
+            }
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
+    }
+}
+
+private class PersistableOpenDocumentContract : ActivityResultContract<Array<String>, Uri?>() {
+    override fun createIntent(context: Context, input: Array<String>): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            if (input.isNotEmpty()) {
+                putExtra(Intent.EXTRA_MIME_TYPES, input)
+            }
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
+    }
+}
+

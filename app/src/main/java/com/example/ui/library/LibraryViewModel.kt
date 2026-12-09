@@ -8,6 +8,7 @@ import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.repository.LibraryRepository
+import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +21,8 @@ import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
-    COMICS("Comics (R→L)"),
-    MANGA("Manga (L→R)")
+    COMICS("Comics (L→R)"),
+    MANGA("Manga (R→L)")
 }
 
 data class LibraryUiState(
@@ -63,6 +64,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         bookForSetup
     ) { q, f, s, m, b ->
         FilterState(q, f, s, m, b)
+    }
+
+    init {
+        viewModelScope.launch {
+            val pruned = repository.pruneUnpermittedEntries()
+            if (pruned > 0) {
+                statusMessage.value = "Folder permissions reset after reinstall. Please link your comic folder again."
+            }
+        }
     }
 
     val uiState: StateFlow<LibraryUiState> = combine(
@@ -134,6 +144,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     "Linked folder and found $count ${if (count == 1) "volume" else "volumes"}."
                 }
+            } catch (_: SecurityException) {
+                statusMessage.value = "Storage access was denied for this folder. Please re-select the folder using Link Folder."
             } catch (e: Exception) {
                 statusMessage.value = e.localizedMessage ?: "Failed to scan selected folder."
             } finally {
@@ -160,6 +172,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.unlinkFolder(treeUri)
             statusMessage.value = "Folder unlinked from library."
+        }
+    }
+
+    fun deleteBook(book: ComicBookEntity, deleteFromDevice: Boolean) {
+        viewModelScope.launch {
+            val ok = repository.deleteBook(book, deleteFromDevice)
+            if (bookForSetup.value?.documentUri == book.documentUri) {
+                bookForSetup.value = null
+            }
+            statusMessage.value = when {
+                deleteFromDevice && ok -> "Deleted \"${book.title}\" from device and library."
+                deleteFromDevice && !ok -> "Could not delete the file from storage (read-only permission). You can remove it from the library instead."
+                else -> "Removed \"${book.title}\" from library."
+            }
         }
     }
 
@@ -208,7 +234,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setDimOutsidePanel(enabled) }
     }
 
-    fun setUseDarkTheme(enabled: Boolean) {
-        viewModelScope.launch { repository.setUseDarkTheme(enabled) }
+    fun setAutoRotateWidePanels(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoRotateWidePanels(enabled) }
+    }
+
+    fun setPanelDragToPan(enabled: Boolean) {
+        viewModelScope.launch { repository.setPanelDragToPan(enabled) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { repository.setThemeMode(mode) }
     }
 }

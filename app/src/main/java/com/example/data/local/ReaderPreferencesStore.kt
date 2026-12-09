@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 import kotlinx.coroutines.flow.Flow
@@ -19,7 +20,10 @@ data class ReaderPreferences(
     val defaultComicType: ComicType = ComicType.COMIC,
     val showPanelGuides: Boolean = false,
     val dimOutsidePanel: Boolean = true,
-    val useDarkTheme: Boolean = true
+    val autoRotateWidePanels: Boolean = false,
+    val panelDragToPan: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val volumeKeysNavigate: Boolean = true
 )
 
 class ReaderPreferencesStore(private val context: Context) {
@@ -29,7 +33,10 @@ class ReaderPreferencesStore(private val context: Context) {
         val DEFAULT_COMIC_TYPE = stringPreferencesKey("default_comic_type")
         val SHOW_PANEL_GUIDES = booleanPreferencesKey("show_panel_guides")
         val DIM_OUTSIDE_PANEL = booleanPreferencesKey("dim_outside_panel")
-        val USE_DARK_THEME = booleanPreferencesKey("use_dark_theme")
+        val AUTO_ROTATE_WIDE_PANELS = booleanPreferencesKey("auto_rotate_wide_panels")
+        val PANEL_DRAG_TO_PAN = booleanPreferencesKey("panel_drag_to_pan")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val VOLUME_KEYS_NAVIGATE = booleanPreferencesKey("volume_keys_navigate")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -39,12 +46,18 @@ class ReaderPreferencesStore(private val context: Context) {
         val type = prefs[Keys.DEFAULT_COMIC_TYPE]
             ?.let { runCatching { ComicType.valueOf(it) }.getOrNull() }
             ?: ComicType.COMIC
+        val theme = prefs[Keys.THEME_MODE]
+            ?.let { runCatching { AppThemeMode.valueOf(it) }.getOrNull() }
+            ?: AppThemeMode.SYSTEM
         ReaderPreferences(
             defaultReadingMode = mode,
             defaultComicType = type,
             showPanelGuides = prefs[Keys.SHOW_PANEL_GUIDES] ?: false,
             dimOutsidePanel = prefs[Keys.DIM_OUTSIDE_PANEL] ?: true,
-            useDarkTheme = prefs[Keys.USE_DARK_THEME] ?: true
+            autoRotateWidePanels = prefs[Keys.AUTO_ROTATE_WIDE_PANELS] ?: false,
+            panelDragToPan = prefs[Keys.PANEL_DRAG_TO_PAN] ?: false,
+            themeMode = theme,
+            volumeKeysNavigate = prefs[Keys.VOLUME_KEYS_NAVIGATE] ?: true
         )
     }
 
@@ -64,7 +77,19 @@ class ReaderPreferencesStore(private val context: Context) {
         context.dataStore.edit { it[Keys.DIM_OUTSIDE_PANEL] = enabled }
     }
 
-    suspend fun setUseDarkTheme(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.USE_DARK_THEME] = enabled }
+    suspend fun setAutoRotateWidePanels(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_ROTATE_WIDE_PANELS] = enabled }
+    }
+
+    suspend fun setPanelDragToPan(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PANEL_DRAG_TO_PAN] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setVolumeKeysNavigate(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOLUME_KEYS_NAVIGATE] = enabled }
     }
 }

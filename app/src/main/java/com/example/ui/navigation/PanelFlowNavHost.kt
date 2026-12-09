@@ -1,6 +1,6 @@
 package com.example.ui.navigation
 
-import android.net.Uri
+import android.util.Base64
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,10 +18,24 @@ import com.example.ui.reader.ReaderViewModel
 
 object Routes {
     const val LIBRARY = "library"
-    const val READER = "reader/{bookUri}"
+    const val READER = "reader/{bookUriB64}"
 
     fun reader(bookUri: String): String {
-        return "reader/${Uri.encode(bookUri)}"
+        val token = Base64.encodeToString(
+            bookUri.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "reader/$token"
+    }
+
+    fun decodeBookUri(token: String): String {
+        if (token.isBlank()) return ""
+        return runCatching {
+            String(
+                Base64.decode(token, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),
+                Charsets.UTF_8
+            )
+        }.getOrDefault("")
     }
 }
 
@@ -42,6 +56,7 @@ fun PanelFlowNavHost(
                 onLinkFolder = libraryViewModel::linkFolder,
                 onRescanFolders = libraryViewModel::rescanAllFolders,
                 onUnlinkFolder = libraryViewModel::unlinkFolder,
+                onDeleteBook = libraryViewModel::deleteBook,
                 onImportSingleFile = { uri, _ ->
                     libraryViewModel.importSingleFile(uri) { docUri ->
                         navController.navigate(Routes.reader(docUri))
@@ -59,17 +74,19 @@ fun PanelFlowNavHost(
                 onDefaultTypeChange = libraryViewModel::setDefaultComicType,
                 onShowGuidesChange = libraryViewModel::setShowPanelGuides,
                 onDimOutsideChange = libraryViewModel::setDimOutsidePanel,
-                onDarkThemeChange = libraryViewModel::setUseDarkTheme,
+                onAutoRotateWidePanelsChange = libraryViewModel::setAutoRotateWidePanels,
+                onPanelDragToPanChange = libraryViewModel::setPanelDragToPan,
+                onThemeModeChange = libraryViewModel::setThemeMode,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
 
         composable(
             route = Routes.READER,
-            arguments = listOf(navArgument("bookUri") { type = NavType.StringType })
+            arguments = listOf(navArgument("bookUriB64") { type = NavType.StringType })
         ) { backStackEntry ->
-            val encodedUri = backStackEntry.arguments?.getString("bookUri").orEmpty()
-            val decodedUri = Uri.decode(encodedUri)
+            val token = backStackEntry.arguments?.getString("bookUriB64").orEmpty()
+            val decodedUri = Routes.decodeBookUri(token)
             val readerViewModel: ReaderViewModel = viewModel()
             val readerState by readerViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -91,6 +108,8 @@ fun PanelFlowNavHost(
                 onToggleFullPagePeek = readerViewModel::toggleFullPagePeek,
                 onTogglePanelGuides = readerViewModel::togglePanelGuides,
                 onToggleDimOutside = readerViewModel::toggleDimOutsidePanel,
+                onToggleAutoRotateWidePanels = readerViewModel::toggleAutoRotateWidePanels,
+                onTogglePanelDragToPan = readerViewModel::togglePanelDragToPan,
                 onClearDirectionToast = readerViewModel::clearDirectionToast
             )
         }

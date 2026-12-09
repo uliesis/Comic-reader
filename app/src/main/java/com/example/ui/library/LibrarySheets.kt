@@ -12,16 +12,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
+import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
 
@@ -56,7 +66,8 @@ fun BookSetupBottomSheet(
     book: ComicBookEntity,
     onDismiss: () -> Unit,
     onSaveOnly: (ReadingMode, ComicType) -> Unit,
-    onSaveAndRead: (ReadingMode, ComicType) -> Unit
+    onSaveAndRead: (ReadingMode, ComicType) -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedMode by remember(book.documentUri) { mutableStateOf(book.readingModeEnum()) }
@@ -74,18 +85,37 @@ fun BookSetupBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${book.format} • ${book.pageCount} pages",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${book.format} • ${book.pageCount} pages",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onRequestDelete,
+                    modifier = Modifier.testTag("sheet_delete_book_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete ${book.title}",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
             ReadingModeSelectorBlock(
@@ -139,12 +169,22 @@ fun ReadingModeSelectorBlock(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            ModeChoiceCard(
+                selected = selectedMode == ReadingMode.FULL_PAGE,
+                title = "Full Page",
+                subtitle = "Normal page + double-tap zoom",
+                icon = Icons.Outlined.FitScreen,
+                onClick = { onSelectMode(ReadingMode.FULL_PAGE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("mode_full_page_option")
+            )
             ModeChoiceCard(
                 selected = selectedMode == ReadingMode.PANEL_BY_PANEL,
                 title = "Panel by Panel",
-                subtitle = "Guided View zoom per panel",
+                subtitle = "Guided View per panel",
                 icon = Icons.Outlined.ViewCarousel,
                 onClick = { onSelectMode(ReadingMode.PANEL_BY_PANEL) },
                 modifier = Modifier
@@ -154,7 +194,7 @@ fun ReadingModeSelectorBlock(
             ModeChoiceCard(
                 selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
                 title = "Bubble Zoom",
-                subtitle = "Full page + dialogue pop-out",
+                subtitle = "Page + dialogue pop-out",
                 icon = Icons.Outlined.BubbleChart,
                 onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
                 modifier = Modifier
@@ -184,7 +224,7 @@ fun ComicTypeSelectorBlock(
             ModeChoiceCard(
                 selected = selectedType == ComicType.COMIC,
                 title = "Comic",
-                subtitle = "Panels ordered Right → Left",
+                subtitle = "Panels ordered Left → Right",
                 icon = Icons.Outlined.MenuBook,
                 onClick = { onSelectType(ComicType.COMIC) },
                 modifier = Modifier
@@ -194,7 +234,7 @@ fun ComicTypeSelectorBlock(
             ModeChoiceCard(
                 selected = selectedType == ComicType.MANGA,
                 title = "Manga",
-                subtitle = "Panels ordered Left → Right",
+                subtitle = "Panels ordered Right → Left",
                 icon = Icons.Outlined.AutoStories,
                 onClick = { onSelectType(ComicType.MANGA) },
                 modifier = Modifier
@@ -421,7 +461,9 @@ fun PreferencesBottomSheet(
     onDefaultTypeChange: (ComicType) -> Unit,
     onShowGuidesChange: (Boolean) -> Unit,
     onDimOutsideChange: (Boolean) -> Unit,
-    onDarkThemeChange: (Boolean) -> Unit
+    onAutoRotateWidePanelsChange: (Boolean) -> Unit,
+    onPanelDragToPanChange: (Boolean) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -432,6 +474,7 @@ fun PreferencesBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -451,6 +494,11 @@ fun PreferencesBottomSheet(
                 onSelectType = onDefaultTypeChange
             )
 
+            ThemeModeSelectorBlock(
+                selectedTheme = preferences.themeMode,
+                onSelectTheme = onThemeModeChange
+            )
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             PreferenceSwitchRow(
@@ -468,10 +516,66 @@ fun PreferencesBottomSheet(
             )
 
             PreferenceSwitchRow(
-                title = "Dark Ink Studio Theme",
-                subtitle = "High-contrast charcoal backdrop for comfortable reading",
-                checked = preferences.useDarkTheme,
-                onCheckedChange = onDarkThemeChange
+                title = "Auto-Rotate Wide Panels",
+                subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
+                checked = preferences.autoRotateWidePanels,
+                onCheckedChange = onAutoRotateWidePanelsChange
+            )
+
+            PreferenceSwitchRow(
+                title = "Drag to Pan in Panel Mode",
+                subtitle = "On: drag moves the image freely • Off: drag changes panel",
+                checked = preferences.panelDragToPan,
+                onCheckedChange = onPanelDragToPanChange
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeSelectorBlock(
+    selectedTheme: AppThemeMode,
+    onSelectTheme: (AppThemeMode) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Appearance (Material You)",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ModeChoiceCard(
+                selected = selectedTheme == AppThemeMode.SYSTEM,
+                title = "System",
+                subtitle = "Follow device",
+                icon = Icons.Outlined.BrightnessAuto,
+                onClick = { onSelectTheme(AppThemeMode.SYSTEM) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("theme_system_option")
+            )
+            ModeChoiceCard(
+                selected = selectedTheme == AppThemeMode.LIGHT,
+                title = "Light",
+                subtitle = "Bright paper",
+                icon = Icons.Outlined.LightMode,
+                onClick = { onSelectTheme(AppThemeMode.LIGHT) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("theme_light_option")
+            )
+            ModeChoiceCard(
+                selected = selectedTheme == AppThemeMode.DARK,
+                title = "Dark",
+                subtitle = "Low light",
+                icon = Icons.Outlined.DarkMode,
+                onClick = { onSelectTheme(AppThemeMode.DARK) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("theme_dark_option")
             )
         }
     }
@@ -500,3 +604,69 @@ private fun PreferenceSwitchRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+fun DeleteBookDialog(
+    book: ComicBookEntity,
+    onDismiss: () -> Unit,
+    onRemoveFromLibrary: () -> Unit,
+    onDeleteFromDevice: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = "Delete \"${book.title}\"?",
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Text(
+                text = "Choose whether to remove this entry only from PanelFlow's library or permanently delete the archive file from your device.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onDeleteFromDevice,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_delete_device_button")
+                ) {
+                    Text("Delete File from Device")
+                }
+                OutlinedButton(
+                    onClick = onRemoveFromLibrary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_remove_library_button")
+                ) {
+                    Text("Remove from Library Only")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
+}
+

@@ -23,6 +23,8 @@ import java.util.zip.ZipInputStream
 
 class UnsupportedArchiveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+class ArchivePermissionException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 data class OpenedBookSession(
     val documentUri: String,
     val archiveFile: File,
@@ -46,7 +48,7 @@ class ComicArchiveReader(private val context: Context) {
     private val decodeMutex = Mutex()
 
     private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
-        ((Runtime.getRuntime().maxMemory() / 1024L).toInt() / 6).coerceIn(8192, 49152)
+        ((Runtime.getRuntime().maxMemory() / 1024L).toInt() / 4).coerceIn(16384, 98304)
     ) {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
@@ -75,7 +77,7 @@ class ComicArchiveReader(private val context: Context) {
     suspend fun decodePage(
         session: OpenedBookSession,
         pageIndex: Int,
-        maxDimension: Int = 2048
+        maxDimension: Int = 3400
     ): Bitmap = withContext(Dispatchers.IO) {
         if (pageIndex !in session.pageEntries.indices) {
             throw IndexOutOfBoundsException("Page $pageIndex out of bounds (${session.pageCount})")
@@ -125,26 +127,38 @@ class ComicArchiveReader(private val context: Context) {
         var bestEntryName: String? = null
         var bestEntryBytes: ByteArray? = null
 
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            ZipInputStream(input.buffered()).use { zis ->
-                var entry: ZipEntry? = zis.nextEntry
-                while (entry != null) {
-                    val name = entry.name
-                    if (!entry.isDirectory && isSupportedImageEntry(name)) {
-                        imageNames.add(name)
-                        if (bestEntryName == null || NaturalOrderComparator.compare(name, bestEntryName!!) < 0) {
-                            // Read candidate cover bytes only if smaller natural-order name
-                            val bytes = readStreamBytes(zis)
-                            if (bytes.isNotEmpty()) {
-                                bestEntryName = name
-                                bestEntryBytes = bytes
+        try {
+            val stream = if (uri.scheme == "file") {
+                uri.path?.let { FileInputStream(File(it)) }
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            stream?.use { input ->
+                ZipInputStream(input.buffered()).use { zis ->
+                    var entry: ZipEntry? = zis.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (!entry.isDirectory && isSupportedImageEntry(name)) {
+                            imageNames.add(name)
+                            if (bestEntryName == null || NaturalOrderComparator.compare(name, bestEntryName!!) < 0) {
+                                // Read candidate cover bytes only if smaller natural-order name
+                                val bytes = readStreamBytes(zis)
+                                if (bytes.isNotEmpty()) {
+                                    bestEntryName = name
+                                    bestEntryBytes = bytes
+                                }
                             }
                         }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
                     }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
                 }
             }
+        } catch (e: SecurityException) {
+            throw ArchivePermissionException(
+                "Storage permission for this archive expired. Please re-link the folder.",
+                e
+            )
         }
 
         val savedCover = bestEntryBytes?.let { bytes ->
@@ -178,6 +192,17 @@ class ComicArchiveReader(private val context: Context) {
     }
 
     private fun ensureCachedArchive(uri: Uri): File {
+        if (uri.scheme == "file") {
+            val path = uri.path
+            if (path != null) {
+                val localFile = File(path)
+                if (localFile.exists() && localFile.length() > 0L) {
+                    return localFile
+                }
+            }
+            throw UnsupportedArchiveException("Imported archive file could not be found.")
+        }
+
         val target = File(archiveCacheDir, "${sha256(uri.toString())}.archive")
         if (target.exists() && target.length() > 0L) {
             target.setLastModified(System.currentTimeMillis())
@@ -187,11 +212,19 @@ class ComicArchiveReader(private val context: Context) {
         trimArchiveCacheIfNeeded()
 
         val temp = File(archiveCacheDir, "${sha256(uri.toString())}.tmp")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(temp).use { output ->
-                input.copyTo(output, bufferSize = 32 * 1024)
-            }
-        } ?: throw UnsupportedArchiveException("Unable to read archive from storage.")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temp).use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            } ?: throw UnsupportedArchiveException("Unable to read archive from storage.")
+        } catch (e: SecurityException) {
+            temp.delete()
+            throw ArchivePermissionException(
+                "Permission to read this file from storage was revoked or expired. Please re-link its folder.",
+                e
+            )
+        }
 
         if (temp.length() == 0L) {
             temp.delete()
@@ -220,7 +253,19 @@ class ComicArchiveReader(private val context: Context) {
 
     private fun sniffFormatFromUri(uri: Uri, fallback: ArchiveFormat): ArchiveFormat {
         val header = ByteArray(4)
-        val read = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: 0
+        val read = try {
+            if (uri.scheme == "file") {
+                val path = uri.path
+                if (path != null) FileInputStream(File(path)).use { it.read(header) } else 0
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: 0
+            }
+        } catch (e: SecurityException) {
+            throw ArchivePermissionException(
+                "Permission to read this file from storage was revoked or expired. Please re-link its folder.",
+                e
+            )
+        }
         if (read >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()) {
             return ArchiveFormat.CBZ
         }

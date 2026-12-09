@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top-left comic panel with speech bubble cutout -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M31,27 H49 A3,3 0 0 1 52,30 V48 A3,3 0 0 1 49,51 H31 A3,3 0 0 1 28,48 V30 A3,3 0 0 1 31,27 Z
+                          M40,33 A6,4.8 0 1 0 40,42.6 A6,4.8 0 1 0 40,33 Z" />
+    <!-- Top-right comic panel -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M59,27 H77 A3,3 0 0 1 80,30 V48 A3,3 0 0 1 77,51 H59 A3,3 0 0 1 56,48 V30 A3,3 0 0 1 59,27 Z" />
+    <!-- Bottom wide comic panel with speech bubble cutout -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M31,56 H77 A3,3 0 0 1 80,59 V77 A3,3 0 0 1 77,80 H31 A3,3 0 0 1 28,77 V59 A3,3 0 0 1 31,56 Z
+                          M63,62 A8,5.5 0 1 0 63,73 L59,76 L60.5,72.2 A8,5.5 0 0 0 63,62 Z" />
+</vector>
