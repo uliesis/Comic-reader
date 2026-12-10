@@ -39,7 +39,8 @@ data class ReaderPreferences(
     val pageTurnAnimation: com.example.model.PageTurnAnimation = com.example.model.PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    val autoZoomSmallBubblesInPanelMode: Boolean = false
 )
 
 class ReaderPreferencesStore(private val context: Context) {
@@ -58,6 +59,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val PANEL_TRANSITION_ANIMATED = booleanPreferencesKey("panel_transition_animated")
         val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val AUTO_ZOOM_SMALL_BUBBLES = booleanPreferencesKey("auto_zoom_small_bubbles")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -94,7 +96,8 @@ class ReaderPreferencesStore(private val context: Context) {
             pageTurnAnimation = pageTurnAnim,
             panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true,
             eInkMode = prefs[Keys.E_INK_MODE] ?: false,
-            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+            autoZoomSmallBubblesInPanelMode = prefs[Keys.AUTO_ZOOM_SMALL_BUBBLES] ?: false
         )
     }
 
@@ -148,5 +151,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setAutoZoomSmallBubbles(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_ZOOM_SMALL_BUBBLES] = enabled }
     }
 }

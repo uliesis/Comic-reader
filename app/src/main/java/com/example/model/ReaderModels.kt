@@ -76,7 +76,8 @@ data class DetectedBubble(
     val index: Int,
     val panelIndex: Int,
     val bounds: NormalizedRect,
-    val isFallbackZone: Boolean = false
+    val isFallbackZone: Boolean = false,
+    val isSpeechBalloon: Boolean = false
 )
 
 data class DetectedPanel(
@@ -89,7 +90,9 @@ data class PanelFocusStep(
     val stepIndex: Int,
     val panelIndex: Int?,
     val bounds: NormalizedRect,
-    val isFullPageOverview: Boolean
+    val isFullPageOverview: Boolean,
+    val bubbleBounds: NormalizedRect? = null,
+    val bubbleNumberInPanel: Int? = null
 )
 
 data class BubbleFocusStep(

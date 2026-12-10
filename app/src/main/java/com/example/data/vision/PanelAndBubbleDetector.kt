@@ -79,6 +79,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
         val panelRects: List<NormalizedRect>
         val backupTextRects: List<NormalizedRect>
+        var usedHeuristicBubblesOnly = false
 
         if (usingCustomPanels) {
             panelRects = validCustomPanels
@@ -112,6 +113,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
                 val fallback = runHeuristicFallback(bitmap, direction)
                 panelRects = fallback.first
                 backupTextRects = fallback.second
+                usedHeuristicBubblesOnly = true
             }
         }
 
@@ -127,6 +129,10 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
         val detectedPanels = finalPanels.mapIndexed { panelIdx, panelBounds ->
             val primaryBubbles = yolov4BubblesByPanel?.get(panelIdx).orEmpty()
+            // Strictly distinguish actual speech balloons (YOLOv4 class 0, or enclosed white bubbles in JVM heuristic fallback)
+            // from general YOLO26n CLASS_TEXT (SFX, narration captions, titles) and synthetic fallback zones.
+            val hasConfirmedSpeechBalloons = primaryBubbles.isNotEmpty() ||
+                (usedHeuristicBubblesOnly && yolov4BubblesByPanel == null)
             val rawBubbles = primaryBubbles.ifEmpty {
                 backupBubblesByPanel[panelIdx].orEmpty()
             }
@@ -136,7 +142,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
                         index = bIdx,
                         panelIndex = panelIdx,
                         bounds = bRect.padded(0.012f, 0.012f),
-                        isFallbackZone = false
+                        isFallbackZone = false,
+                        isSpeechBalloon = hasConfirmedSpeechBalloons
                     )
                 }
             } else {
@@ -145,7 +152,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
                         index = bIdx,
                         panelIndex = panelIdx,
                         bounds = bRect,
-                        isFallbackZone = true
+                        isFallbackZone = true,
+                        isSpeechBalloon = false
                     )
                 }
             }
@@ -1409,6 +1417,123 @@ class PanelAndBubbleDetector(context: Context? = null) {
         private const val YOLOV4_DEFAULT_HEIGHT = 736
         private const val YOLOV4_CLASS_SPEECH_BALLOON = 0
         private const val YOLOV4_BUBBLE_CONF_THRESHOLD = 0.30f
+        const val SMALL_BUBBLE_SCREEN_WIDTH_RATIO = 0.35f
+
+        /**
+         * Expands base Panel-by-Panel steps with zoomed sub-steps for speech bubbles
+         * whose rendered width on screen is small relative to the screen width.
+         * Strictly targets confirmed speech balloons ([DetectedBubble.isSpeechBalloon])
+         * and ignores general text detections and fallback zones.
+         */
+        fun buildEffectivePanelSteps(
+            analysis: PageAnalysisResult,
+            autoZoomSmallBubbles: Boolean,
+            autoRotateWidePanels: Boolean,
+            viewportWidthPx: Float,
+            viewportHeightPx: Float
+        ): List<PanelFocusStep> {
+            val baseSteps = analysis.panelSteps
+            if (!autoZoomSmallBubbles || viewportWidthPx <= 1f || viewportHeightPx <= 1f) {
+                return baseSteps
+            }
+
+            val bmpW = analysis.imageWidth.toFloat().coerceAtLeast(1f)
+            val bmpH = analysis.imageHeight.toFloat().coerceAtLeast(1f)
+            val baseScale = min(viewportWidthPx / bmpW, viewportHeightPx / bmpH)
+            val fittedW = bmpW * baseScale
+            val fittedH = bmpH * baseScale
+
+            val panelsByIndex = analysis.panels.associateBy { it.index }
+
+            fun findQualifyingSmallBubbles(
+                panel: DetectedPanel,
+                panelZoom: Float,
+                shouldRotate: Boolean
+            ): List<DetectedBubble> {
+                val readingScreenW = if (shouldRotate) viewportHeightPx else viewportWidthPx
+                val readingScreenH = if (shouldRotate) viewportWidthPx else viewportHeightPx
+                return panel.bubbles.filter { bubble ->
+                    if (!bubble.isSpeechBalloon || bubble.isFallbackZone) return@filter false
+                    val bNormW = bubble.bounds.width
+                    val bNormH = bubble.bounds.height
+                    if (bNormW <= 0.005f || bNormH <= 0.005f) return@filter false
+
+                    val bubbleBaseW = bNormW * fittedW
+                    val bubbleBaseH = bNormH * fittedH
+                    val renderedWidthPx = bubbleBaseW * panelZoom
+                    val widthRatio = renderedWidthPx / readingScreenW.coerceAtLeast(1f)
+                    if (widthRatio >= SMALL_BUBBLE_SCREEN_WIDTH_RATIO) return@filter false
+
+                    val targetBubbleZoom = min(
+                        (readingScreenW * 0.84f) / bubbleBaseW.coerceAtLeast(24f),
+                        (readingScreenH * 0.72f) / bubbleBaseH.coerceAtLeast(24f)
+                    ).coerceIn(panelZoom, 5.5f)
+                    targetBubbleZoom > panelZoom * 1.15f
+                }
+            }
+
+            // Single splash panel case where baseSteps is just [FullPageOverview]
+            if (baseSteps.size == 1 && baseSteps[0].isFullPageOverview && analysis.panels.size == 1) {
+                val splashPanel = analysis.panels[0]
+                val smallBubbles = findQualifyingSmallBubbles(
+                    panel = splashPanel,
+                    panelZoom = 1f,
+                    shouldRotate = false
+                )
+                if (smallBubbles.isEmpty()) return baseSteps
+                val expanded = ArrayList<PanelFocusStep>(smallBubbles.size + 2)
+                expanded.add(baseSteps[0].copy(stepIndex = 0))
+                smallBubbles.forEachIndexed { bIdx, bubble ->
+                    expanded.add(
+                        PanelFocusStep(
+                            stepIndex = expanded.size,
+                            panelIndex = splashPanel.index,
+                            bounds = splashPanel.bounds,
+                            isFullPageOverview = false,
+                            bubbleBounds = bubble.bounds,
+                            bubbleNumberInPanel = bIdx + 1
+                        )
+                    )
+                }
+                expanded.add(baseSteps[0].copy(stepIndex = expanded.size))
+                return expanded
+            }
+
+            val expanded = ArrayList<PanelFocusStep>(baseSteps.size * 2)
+            for (step in baseSteps) {
+                expanded.add(step.copy(stepIndex = expanded.size))
+                if (step.isFullPageOverview) continue
+                val panelIndex = step.panelIndex ?: continue
+                val panel = panelsByIndex[panelIndex] ?: continue
+
+                val panelW = (panel.bounds.width * fittedW).coerceAtLeast(40f)
+                val panelH = (panel.bounds.height * fittedH).coerceAtLeast(40f)
+                val uprightZoom = min((viewportWidthPx * 0.92f) / panelW, (viewportHeightPx * 0.86f) / panelH)
+                    .coerceIn(1f, 4.5f)
+                val rotatedZoom = min((viewportHeightPx * 0.92f) / panelW, (viewportWidthPx * 0.88f) / panelH)
+                    .coerceIn(1f, 4.5f)
+                val shouldRotate = autoRotateWidePanels &&
+                    viewportHeightPx > viewportWidthPx * 1.05f &&
+                    panelW > panelH * 1.15f &&
+                    rotatedZoom > uprightZoom * 1.16f
+                val panelZoom = if (shouldRotate) rotatedZoom else uprightZoom
+
+                val smallBubbles = findQualifyingSmallBubbles(panel, panelZoom, shouldRotate)
+                smallBubbles.forEachIndexed { bIdx, bubble ->
+                    expanded.add(
+                        PanelFocusStep(
+                            stepIndex = expanded.size,
+                            panelIndex = panel.index,
+                            bounds = panel.bounds,
+                            isFullPageOverview = false,
+                            bubbleBounds = bubble.bounds,
+                            bubbleNumberInPanel = bIdx + 1
+                        )
+                    )
+                }
+            }
+            return expanded
+        }
 
         private fun intersectionArea(a: NormalizedRect, b: NormalizedRect): Float {
             val ix = (min(a.right, b.right) - max(a.left, b.left)).coerceAtLeast(0f)

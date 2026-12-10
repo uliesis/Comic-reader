@@ -115,6 +115,7 @@ fun ReaderViewport(
     onDismissBubble: () -> Unit,
     onToggleGuidedMode: () -> Unit,
     onToggleHud: () -> Unit,
+    onViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
@@ -254,6 +255,10 @@ fun ReaderViewport(
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
+        LaunchedEffect(boxW, boxH) {
+            onViewportSizeChanged(boxW, boxH)
+        }
+
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
 
@@ -269,6 +274,7 @@ fun ReaderViewport(
             null
         }
         val activePanelIsOverview = activePanelStep?.isFullPageOverview == true
+        val activePanelBubbleRect = activePanelStep?.bubbleBounds
 
         val activeBubbleStep = if (readingMode == ReadingMode.BUBBLE_ZOOM && !isFullPagePeek) {
             analysis?.bubbleSteps?.getOrNull(currentStepIndex)
@@ -313,12 +319,13 @@ fun ReaderViewport(
             return if (rotated) Offset(pan.y, -pan.x) else pan
         }
 
-        // Base Panel-by-Panel framing before any double-tap zoom inside the panel
+        // Base Panel-by-Panel framing (panel overview or small-speech-bubble zoom sub-step)
         val basePose = remember(
             readingMode,
             isNormalFullPageMode,
             activePanelIsOverview,
             activePanelRect,
+            activePanelBubbleRect,
             autoRotateWidePanels,
             boxW,
             boxH,
@@ -337,13 +344,35 @@ fun ReaderViewport(
                     panelW > panelH * 1.15f &&
                     rotatedZoom > uprightZoom * 1.16f
 
-                val zoom = if (shouldRotate) rotatedZoom else uprightZoom
+                val panelZoom = if (shouldRotate) rotatedZoom else uprightZoom
                 val rotation = if (shouldRotate) 90f else 0f
-                val panelCenterX = baseLeft + activePanelRect.centerX * fittedW
-                val panelCenterY = baseTop + activePanelRect.centerY * fittedH
-                val dx = (boxW * 0.5f - panelCenterX) * zoom
-                val dy = (boxH * 0.5f - panelCenterY) * zoom
-                CameraPose(zoom, dx, dy, rotation)
+
+                if (activePanelBubbleRect != null) {
+                    val bubbleW = (activePanelBubbleRect.width * fittedW).coerceAtLeast(24f)
+                    val bubbleH = (activePanelBubbleRect.height * fittedH).coerceAtLeast(24f)
+                    val targetBubbleZoom = if (shouldRotate) {
+                        min((boxH * 0.84f) / bubbleW, (boxW * 0.72f) / bubbleH).coerceIn(panelZoom, 5.5f)
+                    } else {
+                        min((boxW * 0.84f) / bubbleW, (boxH * 0.72f) / bubbleH).coerceIn(panelZoom, 5.5f)
+                    }
+                    val bubbleCenterX = baseLeft + activePanelBubbleRect.centerX * fittedW
+                    val bubbleCenterY = baseTop + activePanelBubbleRect.centerY * fittedH
+                    val rawDx = (boxW * 0.5f - bubbleCenterX) * targetBubbleZoom
+                    val rawDy = (boxH * 0.5f - bubbleCenterY) * targetBubbleZoom
+                    val (clampedDx, clampedDy) = clampOffset(
+                        rawDx,
+                        rawDy,
+                        targetBubbleZoom,
+                        isRotated = shouldRotate
+                    )
+                    CameraPose(targetBubbleZoom, clampedDx, clampedDy, rotation)
+                } else {
+                    val panelCenterX = baseLeft + activePanelRect.centerX * fittedW
+                    val panelCenterY = baseTop + activePanelRect.centerY * fittedH
+                    val dx = (boxW * 0.5f - panelCenterX) * panelZoom
+                    val dy = (boxH * 0.5f - panelCenterY) * panelZoom
+                    CameraPose(panelZoom, dx, dy, rotation)
+                }
             } else {
                 CameraPose(1f, 0f, 0f, 0f)
             }

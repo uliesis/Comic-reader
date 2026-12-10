@@ -479,7 +479,8 @@ fun PreferencesBottomSheet(
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
-    onKeepScreenOnChange: (Boolean) -> Unit = {}
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoZoomSmallBubblesChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -555,6 +556,14 @@ fun PreferencesBottomSheet(
                 subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
                 checked = preferences.autoRotateWidePanels,
                 onCheckedChange = onAutoRotateWidePanelsChange
+            )
+
+            PreferenceSwitchRow(
+                title = "Auto-Zoom Small Speech Bubbles",
+                subtitle = "In Panel mode, zoom into small speech bubbles after framing each panel",
+                checked = preferences.autoZoomSmallBubblesInPanelMode,
+                onCheckedChange = onAutoZoomSmallBubblesChange,
+                modifier = Modifier.testTag("pref_auto_zoom_small_bubbles")
             )
 
             PreferenceSwitchRow(
@@ -810,10 +819,11 @@ private fun PreferenceSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

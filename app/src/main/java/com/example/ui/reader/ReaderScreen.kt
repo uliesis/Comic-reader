@@ -128,6 +128,8 @@ fun ReaderScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onToggleAutoZoomSmallBubbles: () -> Unit = {},
+    onViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onToggleGuidedMode: () -> Unit,
@@ -155,6 +157,15 @@ fun ReaderScreen(
 
     var showHud by remember { mutableStateOf(true) }
     var showReaderSettings by remember { mutableStateOf(false) }
+
+    // Automatically hide the HUD menu whenever exiting panel edit mode (Close, Save, or Back)
+    var wasEditingPanels by remember { mutableStateOf(state.isEditingPanels) }
+    LaunchedEffect(state.isEditingPanels) {
+        if (wasEditingPanels && !state.isEditingPanels) {
+            showHud = false
+        }
+        wasEditingPanels = state.isEditingPanels
+    }
 
     // Show status/system bars whenever the menu or panel editor is visible; hide them when only the comic is shown
     val view = LocalView.current
@@ -292,7 +303,8 @@ fun ReaderScreen(
                     onSelectStep = onSelectStep,
                     onDismissBubble = onDismissBubble,
                     onToggleGuidedMode = onToggleGuidedMode,
-                    onToggleHud = { showHud = !showHud }
+                    onToggleHud = { showHud = !showHud },
+                    onViewportSizeChanged = onViewportSizeChanged
                 )
             }
         }
@@ -752,6 +764,26 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Auto-Zoom Small Speech Bubbles", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "In Panel mode, zoom into small speech bubbles after framing each panel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.autoZoomSmallBubbles,
+                        onCheckedChange = { onToggleAutoZoomSmallBubbles() },
+                        modifier = Modifier.testTag("setting_auto_zoom_small_bubbles")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Drag to Pan in Panel Mode", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "On: drag moves the image freely • Off: drag changes panel",
@@ -890,10 +922,11 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
         ReadingMode.PANEL_BY_PANEL -> {
             val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
             val panelCount = state.analysis?.panels?.size ?: 1
-            if (pStep == null || pStep.isFullPageOverview) {
-                "$pagePart • full"
-            } else {
-                "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
+            when {
+                pStep == null || pStep.isFullPageOverview -> "$pagePart • full"
+                pStep.bubbleNumberInPanel != null ->
+                    "$pagePart • p${(pStep.panelIndex ?: 0) + 1}·b${pStep.bubbleNumberInPanel}"
+                else -> "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
             }
         }
         ReadingMode.BUBBLE_ZOOM -> "$pagePart • step ${state.currentStepIndex + 1}"

@@ -152,6 +152,7 @@ fun LibraryScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoZoomSmallBubblesChange: (Boolean) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -376,7 +377,8 @@ fun LibraryScreen(
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
-            onKeepScreenOnChange = onKeepScreenOnChange
+            onKeepScreenOnChange = onKeepScreenOnChange,
+            onAutoZoomSmallBubblesChange = onAutoZoomSmallBubblesChange
         )
     }
 }
