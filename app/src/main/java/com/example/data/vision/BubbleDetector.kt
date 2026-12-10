@@ -313,6 +313,7 @@ class BubbleDetector(context: Context? = null) {
             val modelBuffer = loadModelFile(context, MODEL_ASSET_NAME)
             val options = Interpreter.Options().apply {
                 setNumThreads(NUM_THREADS)
+                setUseXNNPACK(true)
             }
             Interpreter(modelBuffer, options).also { interpreter = it }
         } catch (t: Throwable) {

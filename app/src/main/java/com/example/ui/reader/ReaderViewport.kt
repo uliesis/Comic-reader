@@ -280,7 +280,7 @@ fun ReaderViewport(
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
             readingMode == ReadingMode.BUBBLE_ZOOM -> {
-                activeBubbleStep?.bounds?.padded(0.015f, 0.015f) ?: NormalizedRect(0f, 0f, 1f, 1f)
+                activeBubbleStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
             else -> NormalizedRect(0f, 0f, 1f, 1f)
         }
@@ -328,9 +328,9 @@ fun ReaderViewport(
             if (!isNormalFullPageMode && readingMode != ReadingMode.FULL_PAGE && !activeStepIsOverview) {
                 val targetW = (activeFocusRect.width * fittedW).coerceAtLeast(32f)
                 val targetH = (activeFocusRect.height * fittedH).coerceAtLeast(32f)
-                val maxZoom = if (readingMode == ReadingMode.BUBBLE_ZOOM) 6.5f else 4.5f
-                val wRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.88f else 0.92f
-                val hRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.80f else 0.86f
+                val maxZoom = if (readingMode == ReadingMode.BUBBLE_ZOOM) 9.5f else 4.5f
+                val wRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 1.0f else 0.92f
+                val hRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 1.0f else 0.86f
                 val uprightZoom = min((boxW * wRatio) / targetW, (boxH * hRatio) / targetH).coerceIn(1f, maxZoom)
                 val rotatedZoom = min((boxH * 0.92f) / targetW, (boxW * 0.88f) / targetH).coerceIn(1f, 4.5f)
                 val shouldRotate = readingMode == ReadingMode.PANEL_BY_PANEL &&
