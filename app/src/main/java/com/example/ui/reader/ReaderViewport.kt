@@ -351,9 +351,9 @@ fun ReaderViewport(
                     val bubbleW = (activePanelBubbleRect.width * fittedW).coerceAtLeast(24f)
                     val bubbleH = (activePanelBubbleRect.height * fittedH).coerceAtLeast(24f)
                     val targetBubbleZoom = if (shouldRotate) {
-                        min((boxH * 0.84f) / bubbleW, (boxW * 0.72f) / bubbleH).coerceIn(panelZoom, 5.5f)
+                        min((boxH * 0.84f) / bubbleW, (boxW * 0.72f) / bubbleH).coerceIn(panelZoom, 7.5f)
                     } else {
-                        min((boxW * 0.84f) / bubbleW, (boxH * 0.72f) / bubbleH).coerceIn(panelZoom, 5.5f)
+                        min((boxW * 0.84f) / bubbleW, (boxH * 0.72f) / bubbleH).coerceIn(panelZoom, 7.5f)
                     }
                     val bubbleCenterX = baseLeft + activePanelBubbleRect.centerX * fittedW
                     val bubbleCenterY = baseTop + activePanelBubbleRect.centerY * fittedH
@@ -950,7 +950,17 @@ fun ReaderViewport(
 
                     if (shouldDim) {
                         val cutout = if (readingMode == ReadingMode.PANEL_BY_PANEL) {
-                            activePanelRect
+                            val bub = activePanelBubbleRect
+                            if (bub != null) {
+                                NormalizedRect(
+                                    left = min(activePanelRect.left, bub.left),
+                                    top = min(activePanelRect.top, bub.top),
+                                    right = max(activePanelRect.right, bub.right),
+                                    bottom = max(activePanelRect.bottom, bub.bottom)
+                                )
+                            } else {
+                                activePanelRect
+                            }
                         } else {
                             activeBubbleStep?.panelBounds ?: activePanelRect
                         }

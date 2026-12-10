@@ -385,6 +385,47 @@ class ExampleRobolectricTest {
         assertEquals(2, enabled[6].panelIndex)
         assertEquals(null, enabled[6].bubbleBounds)
         assertTrue(enabled[7].isFullPageOverview)
+
+        // Works even when autoRotateWidePanels = true (uses rotated panel screen dimensions)
+        val rotatedEnabled = PanelAndBubbleDetector.buildEffectivePanelSteps(
+            analysis = analysis,
+            autoZoomSmallBubbles = true,
+            autoRotateWidePanels = true,
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 2200f
+        )
+        assertTrue(rotatedEnabled.any { it.panelIndex == 0 && it.bubbleBounds == widePanel.bubbles[0].bounds })
+        assertTrue(rotatedEnabled.any { it.panelIndex == 1 && it.bubbleBounds == regularPanel.bubbles[1].bounds })
+
+        // Single splash page with tiny speech balloon still expands small speech balloon steps
+        val splashPanel = com.example.model.DetectedPanel(
+            index = 0,
+            bounds = com.example.model.NormalizedRect(0f, 0f, 1f, 1f),
+            bubbles = listOf(
+                com.example.model.DetectedBubble(
+                    index = 0,
+                    panelIndex = 0,
+                    bounds = com.example.model.NormalizedRect(0.20f, 0.20f, 0.34f, 0.28f),
+                    isFallbackZone = false,
+                    isSpeechBalloon = true
+                )
+            )
+        )
+        val splashAnalysis = analysis.copy(
+            panels = listOf(splashPanel),
+            panelSteps = listOf(
+                com.example.model.PanelFocusStep(0, null, com.example.model.NormalizedRect(0f, 0f, 1f, 1f), true)
+            )
+        )
+        val splashSteps = PanelAndBubbleDetector.buildEffectivePanelSteps(
+            analysis = splashAnalysis,
+            autoZoomSmallBubbles = true,
+            autoRotateWidePanels = false,
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 2200f
+        )
+        assertEquals(3, splashSteps.size)
+        assertEquals(splashPanel.bubbles[0].bounds, splashSteps[1].bubbleBounds)
     }
 
     private fun createSyntheticDarkGutterPage(): Bitmap {
