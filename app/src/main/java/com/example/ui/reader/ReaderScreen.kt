@@ -43,7 +43,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -98,7 +97,6 @@ import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.ReadingMode
-import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.DoubleTapZoomSelectorBlock
 import com.example.ui.library.PageTurnAnimationSelectorBlock
@@ -115,7 +113,6 @@ fun ReaderScreen(
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
     onJumpToPage: (Int) -> Unit,
-    onSelectStep: (Int) -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onComicTypeChange: (ComicType) -> Unit,
     onToggleFullPagePeek: () -> Unit,
@@ -128,12 +125,9 @@ fun ReaderScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onToggleAutoZoomSmallBubbles: () -> Unit = {},
-    onViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onToggleGuidedMode: () -> Unit,
-    onDismissBubble: () -> Unit,
     onClearDirectionToast: () -> Unit,
     onEnterPanelEditMode: () -> Unit,
     onClosePanelEditMode: () -> Unit,
@@ -293,18 +287,13 @@ fun ReaderScreen(
                     panelTransitionAnimated = state.panelTransitionAnimated,
                     eInkMode = state.eInkMode,
                     isFullPagePeek = state.isFullPagePeek,
-                    isBubbleDismissed = state.isBubbleDismissed,
                     accentColor = colorScheme.primary,
                     onAccentColor = colorScheme.onPrimary,
                     secondaryAccentColor = colorScheme.tertiary,
-                    onSecondaryAccentColor = colorScheme.onTertiary,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,
-                    onSelectStep = onSelectStep,
-                    onDismissBubble = onDismissBubble,
                     onToggleGuidedMode = onToggleGuidedMode,
-                    onToggleHud = { showHud = !showHud },
-                    onViewportSizeChanged = onViewportSizeChanged
+                    onToggleHud = { showHud = !showHud }
                 )
             }
         }
@@ -491,17 +480,6 @@ fun ReaderScreen(
                                 .weight(1f)
                                 .testTag("reader_mode_panel_button")
                         )
-                        if (SHOW_BUBBLE_ZOOM_MODE) {
-                            ReaderQuickToggleChip(
-                                selected = state.readingMode == ReadingMode.BUBBLE_ZOOM,
-                                label = "Bubble",
-                                icon = Icons.Outlined.BubbleChart,
-                                onClick = { onReadingModeChange(ReadingMode.BUBBLE_ZOOM) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("reader_mode_bubble_button")
-                            )
-                        }
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.COMIC,
                             label = "L→R",
@@ -764,26 +742,6 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Auto-Zoom Small Speech Bubbles", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "In Panel mode, zoom into small speech bubbles after framing each panel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.autoZoomSmallBubbles,
-                        onCheckedChange = { onToggleAutoZoomSmallBubbles() },
-                        modifier = Modifier.testTag("setting_auto_zoom_small_bubbles")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Drag to Pan in Panel Mode", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "On: drag moves the image freely • Off: drag changes panel",
@@ -922,14 +880,12 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
         ReadingMode.PANEL_BY_PANEL -> {
             val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
             val panelCount = state.analysis?.panels?.size ?: 1
-            when {
-                pStep == null || pStep.isFullPageOverview -> "$pagePart • full"
-                pStep.bubbleNumberInPanel != null ->
-                    "$pagePart • p${(pStep.panelIndex ?: 0) + 1}·b${pStep.bubbleNumberInPanel}"
-                else -> "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
+            if (pStep == null || pStep.isFullPageOverview) {
+                "$pagePart • full"
+            } else {
+                "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
             }
         }
-        ReadingMode.BUBBLE_ZOOM -> "$pagePart • step ${state.currentStepIndex + 1}"
     }
 }
 

@@ -5,7 +5,6 @@ import androidx.room.PrimaryKey
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
 import com.example.model.ReadingMode
-import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 
 @Entity(tableName = "linked_folders")
 data class LinkedFolderEntity(
@@ -33,14 +32,8 @@ data class ComicBookEntity(
     val lastReadAt: Long = 0L,
     val addedAt: Long = System.currentTimeMillis()
 ) {
-    fun readingModeEnum(): ReadingMode {
-        val mode = runCatching { ReadingMode.valueOf(readingMode) }.getOrDefault(ReadingMode.FULL_PAGE)
-        return if (!SHOW_BUBBLE_ZOOM_MODE && mode == ReadingMode.BUBBLE_ZOOM) {
-            ReadingMode.FULL_PAGE
-        } else {
-            mode
-        }
-    }
+    fun readingModeEnum(): ReadingMode =
+        runCatching { ReadingMode.valueOf(readingMode) }.getOrDefault(ReadingMode.FULL_PAGE)
 
     fun comicTypeEnum(): ComicType =
         runCatching { ComicType.valueOf(comicType) }.getOrDefault(ComicType.COMIC)

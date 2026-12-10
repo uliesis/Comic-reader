@@ -26,7 +26,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `detector orders panels and speech bubbles L-to-R for Comic and R-to-L for Manga with full-page bookends`() = runBlocking {
+    fun `detector orders panels L-to-R for Comic and R-to-L for Manga with full-page bookends`() = runBlocking {
         val bmp = createSyntheticFourPanelComicPage()
         val detector = PanelAndBubbleDetector()
 
@@ -45,13 +45,6 @@ class ExampleRobolectricTest {
         assertEquals(3, comicResult.panelSteps[4].panelIndex)
         assertTrue(comicResult.panelSteps.last().isFullPageOverview)
 
-        // Bubbles in top-left panel should be detected first in Comic L->R mode, bookended by full-page overview steps
-        assertTrue(comicResult.bubbleSteps.first().isFullPageOverview)
-        assertTrue(comicResult.bubbleSteps.last().isFullPageOverview)
-        val nonFallbackBubbles = comicResult.bubbleSteps.filter { !it.isFullPageOverview && !it.isFallbackZone }
-        assertTrue("Expected detected speech bubbles, got ${comicResult.bubbleSteps}", nonFallbackBubbles.isNotEmpty())
-        assertTrue(nonFallbackBubbles.first().bubbleBounds.centerX < 0.5f)
-
         val mangaResult = detector.analyzePage(bmp, pageIndex = 0, comicType = ComicType.MANGA)
         assertEquals(4, mangaResult.panels.size)
         // Manga order: Top-Right -> Top-Left -> Bottom-Right -> Bottom-Left
@@ -62,10 +55,6 @@ class ExampleRobolectricTest {
         assertEquals(6, mangaResult.panelSteps.size)
         assertTrue(mangaResult.panelSteps.first().isFullPageOverview)
         assertTrue(mangaResult.panelSteps.last().isFullPageOverview)
-        assertTrue(mangaResult.bubbleSteps.first().isFullPageOverview)
-        assertTrue(mangaResult.bubbleSteps.last().isFullPageOverview)
-        val mangaRealBubbles = mangaResult.bubbleSteps.filter { !it.isFullPageOverview && !it.isFallbackZone }
-        assertTrue(mangaRealBubbles.first().bubbleBounds.centerX > 0.5f)
 
         bmp.recycle()
     }
@@ -196,7 +185,6 @@ class ExampleRobolectricTest {
         assertTrue(defaults.panelTransitionAnimated)
         assertEquals(false, defaults.eInkMode)
         assertTrue(defaults.keepScreenOn)
-        assertEquals(false, defaults.autoZoomSmallBubblesInPanelMode)
 
         val mangaUnread = com.example.data.local.ComicBookEntity(
             documentUri = "uri://1",
@@ -263,169 +251,6 @@ class ExampleRobolectricTest {
             sortOrder = com.example.ui.library.LibrarySortOrder.RECENT
         )
         assertEquals(listOf("Beta Manga", "Alpha Comic", "Zeta Manga"), sortedRecent.map { it.title })
-    }
-
-    @Test
-    fun `buildEffectivePanelSteps expands only small speech balloons and respects setting toggle`() {
-        val widePanel = com.example.model.DetectedPanel(
-            index = 0,
-            bounds = com.example.model.NormalizedRect(0.05f, 0.05f, 0.95f, 0.30f),
-            bubbles = listOf(
-                // Small genuine speech balloon -> should zoom (~12% of screen width at panel zoom ~1.02x)
-                com.example.model.DetectedBubble(
-                    index = 0,
-                    panelIndex = 0,
-                    bounds = com.example.model.NormalizedRect(0.10f, 0.08f, 0.22f, 0.16f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = true
-                ),
-                // General non-balloon text (CLASS_TEXT / SFX) -> MUST be ignored
-                com.example.model.DetectedBubble(
-                    index = 1,
-                    panelIndex = 0,
-                    bounds = com.example.model.NormalizedRect(0.35f, 0.10f, 0.45f, 0.18f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = false
-                ),
-                // Second small genuine speech balloon -> should zoom after the first
-                com.example.model.DetectedBubble(
-                    index = 2,
-                    panelIndex = 0,
-                    bounds = com.example.model.NormalizedRect(0.65f, 0.09f, 0.78f, 0.18f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = true
-                )
-            )
-        )
-        val regularPanel = com.example.model.DetectedPanel(
-            index = 1,
-            bounds = com.example.model.NormalizedRect(0.05f, 0.35f, 0.50f, 0.75f),
-            bubbles = listOf(
-                // Already large speech balloon in zoomed panel (0.28 * ~2.04 = ~57% of screen width) -> NOT small
-                com.example.model.DetectedBubble(
-                    index = 0,
-                    panelIndex = 1,
-                    bounds = com.example.model.NormalizedRect(0.10f, 0.38f, 0.38f, 0.52f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = true
-                ),
-                // Tiny speech balloon in regular panel (0.10 * ~2.04 = ~20% of screen width) -> SMALL, zooms even on non-rotated panels
-                com.example.model.DetectedBubble(
-                    index = 1,
-                    panelIndex = 1,
-                    bounds = com.example.model.NormalizedRect(0.36f, 0.55f, 0.46f, 0.63f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = true
-                )
-            )
-        )
-        val fallbackPanel = com.example.model.DetectedPanel(
-            index = 2,
-            bounds = com.example.model.NormalizedRect(0.55f, 0.35f, 0.95f, 0.75f),
-            bubbles = listOf(
-                // Synthetic fallback zone -> MUST be ignored even if small
-                com.example.model.DetectedBubble(
-                    index = 0,
-                    panelIndex = 2,
-                    bounds = com.example.model.NormalizedRect(0.60f, 0.40f, 0.70f, 0.50f),
-                    isFallbackZone = true,
-                    isSpeechBalloon = false
-                )
-            )
-        )
-
-        val baseSteps = listOf(
-            com.example.model.PanelFocusStep(0, null, com.example.model.NormalizedRect(0f, 0f, 1f, 1f), true),
-            com.example.model.PanelFocusStep(1, 0, widePanel.bounds, false),
-            com.example.model.PanelFocusStep(2, 1, regularPanel.bounds, false),
-            com.example.model.PanelFocusStep(3, 2, fallbackPanel.bounds, false),
-            com.example.model.PanelFocusStep(4, null, com.example.model.NormalizedRect(0f, 0f, 1f, 1f), true)
-        )
-        val analysis = com.example.model.PageAnalysisResult(
-            pageIndex = 0,
-            imageWidth = 1000,
-            imageHeight = 1500,
-            panels = listOf(widePanel, regularPanel, fallbackPanel),
-            panelSteps = baseSteps,
-            bubbleSteps = emptyList(),
-            readingDirection = com.example.model.ReadingDirection.LEFT_TO_RIGHT
-        )
-
-        // Disabled by default: returns exact base steps
-        val disabled = PanelAndBubbleDetector.buildEffectivePanelSteps(
-            analysis = analysis,
-            autoZoomSmallBubbles = false,
-            autoRotateWidePanels = false,
-            viewportWidthPx = 1080f,
-            viewportHeightPx = 2200f
-        )
-        assertEquals(baseSteps, disabled)
-
-        // Enabled with autoRotateWidePanels = false:
-        // Overview -> Panel 0 -> P0 Bubble 1 -> P0 Bubble 2 -> Panel 1 -> P1 Tiny Bubble -> Panel 2 -> Overview
-        val enabled = PanelAndBubbleDetector.buildEffectivePanelSteps(
-            analysis = analysis,
-            autoZoomSmallBubbles = true,
-            autoRotateWidePanels = false,
-            viewportWidthPx = 1080f,
-            viewportHeightPx = 2200f
-        )
-        assertEquals(8, enabled.size)
-        assertTrue(enabled[0].isFullPageOverview)
-        assertEquals(0, enabled[1].panelIndex)
-        assertEquals(null, enabled[1].bubbleBounds)
-        assertEquals(widePanel.bubbles[0].bounds, enabled[2].bubbleBounds)
-        assertEquals(1, enabled[2].bubbleNumberInPanel)
-        assertEquals(widePanel.bubbles[2].bounds, enabled[3].bubbleBounds)
-        assertEquals(2, enabled[3].bubbleNumberInPanel)
-        assertEquals(1, enabled[4].panelIndex)
-        assertEquals(null, enabled[4].bubbleBounds)
-        assertEquals(regularPanel.bubbles[1].bounds, enabled[5].bubbleBounds)
-        assertEquals(1, enabled[5].bubbleNumberInPanel)
-        assertEquals(2, enabled[6].panelIndex)
-        assertEquals(null, enabled[6].bubbleBounds)
-        assertTrue(enabled[7].isFullPageOverview)
-
-        // Works even when autoRotateWidePanels = true (uses rotated panel screen dimensions)
-        val rotatedEnabled = PanelAndBubbleDetector.buildEffectivePanelSteps(
-            analysis = analysis,
-            autoZoomSmallBubbles = true,
-            autoRotateWidePanels = true,
-            viewportWidthPx = 1080f,
-            viewportHeightPx = 2200f
-        )
-        assertTrue(rotatedEnabled.any { it.panelIndex == 0 && it.bubbleBounds == widePanel.bubbles[0].bounds })
-        assertTrue(rotatedEnabled.any { it.panelIndex == 1 && it.bubbleBounds == regularPanel.bubbles[1].bounds })
-
-        // Single splash page with tiny speech balloon still expands small speech balloon steps
-        val splashPanel = com.example.model.DetectedPanel(
-            index = 0,
-            bounds = com.example.model.NormalizedRect(0f, 0f, 1f, 1f),
-            bubbles = listOf(
-                com.example.model.DetectedBubble(
-                    index = 0,
-                    panelIndex = 0,
-                    bounds = com.example.model.NormalizedRect(0.20f, 0.20f, 0.34f, 0.28f),
-                    isFallbackZone = false,
-                    isSpeechBalloon = true
-                )
-            )
-        )
-        val splashAnalysis = analysis.copy(
-            panels = listOf(splashPanel),
-            panelSteps = listOf(
-                com.example.model.PanelFocusStep(0, null, com.example.model.NormalizedRect(0f, 0f, 1f, 1f), true)
-            )
-        )
-        val splashSteps = PanelAndBubbleDetector.buildEffectivePanelSteps(
-            analysis = splashAnalysis,
-            autoZoomSmallBubbles = true,
-            autoRotateWidePanels = false,
-            viewportWidthPx = 1080f,
-            viewportHeightPx = 2200f
-        )
-        assertEquals(3, splashSteps.size)
-        assertEquals(splashPanel.bubbles[0].bounds, splashSteps[1].bubbleBounds)
     }
 
     private fun createSyntheticDarkGutterPage(): Bitmap {

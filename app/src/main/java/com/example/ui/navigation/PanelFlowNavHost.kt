@@ -84,7 +84,6 @@ fun PanelFlowNavHost(
                 onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
                 onEInkModeChange = libraryViewModel::setEInkMode,
                 onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
-                onAutoZoomSmallBubblesChange = libraryViewModel::setAutoZoomSmallBubbles,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -110,7 +109,6 @@ fun PanelFlowNavHost(
                 onStepNext = readerViewModel::stepNext,
                 onStepPrev = readerViewModel::stepPrevious,
                 onJumpToPage = readerViewModel::jumpToPage,
-                onSelectStep = readerViewModel::selectStep,
                 onReadingModeChange = readerViewModel::setReadingMode,
                 onComicTypeChange = readerViewModel::setComicType,
                 onToggleFullPagePeek = readerViewModel::toggleFullPagePeek,
@@ -123,12 +121,9 @@ fun PanelFlowNavHost(
                 onPanelTransitionAnimatedChange = readerViewModel::setPanelTransitionAnimated,
                 onEInkModeChange = readerViewModel::setEInkMode,
                 onKeepScreenOnChange = readerViewModel::setKeepScreenOn,
-                onToggleAutoZoomSmallBubbles = readerViewModel::toggleAutoZoomSmallBubbles,
-                onViewportSizeChanged = readerViewModel::updateViewportSize,
                 onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
                 onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
-                onDismissBubble = readerViewModel::dismissBubble,
                 onClearDirectionToast = readerViewModel::clearDirectionToast,
                 onEnterPanelEditMode = readerViewModel::enterPanelEditMode,
                 onClosePanelEditMode = readerViewModel::closePanelEditMode,

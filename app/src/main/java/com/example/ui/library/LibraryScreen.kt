@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -109,7 +108,6 @@ import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
 import com.example.model.ReadingMode
-import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 import java.io.File
 
 private enum class LibraryTab(
@@ -152,7 +150,6 @@ fun LibraryScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onAutoZoomSmallBubblesChange: (Boolean) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -377,8 +374,7 @@ fun LibraryScreen(
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
-            onKeepScreenOnChange = onKeepScreenOnChange,
-            onAutoZoomSmallBubblesChange = onAutoZoomSmallBubblesChange
+            onKeepScreenOnChange = onKeepScreenOnChange
         )
     }
 }
@@ -1324,17 +1320,6 @@ private fun QuickDefaultsStrip(
                         .weight(1f)
                         .testTag("quick_mode_panel")
                 )
-                if (SHOW_BUBBLE_ZOOM_MODE) {
-                    ModePillButton(
-                        selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
-                        label = "Bubble",
-                        icon = Icons.Outlined.BubbleChart,
-                        onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_mode_bubble")
-                    )
-                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

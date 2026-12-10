@@ -6,12 +6,9 @@ enum class AppThemeMode(val label: String) {
     DARK("Dark")
 }
 
-const val SHOW_BUBBLE_ZOOM_MODE = false
-
 enum class ReadingMode(val label: String, val shortLabel: String) {
     FULL_PAGE("Full Page", "Normal"),
-    PANEL_BY_PANEL("Panel by Panel", "Guided View"),
-    BUBBLE_ZOOM("Bubble Zoom", "Bubble Zoom")
+    PANEL_BY_PANEL("Panel by Panel", "Guided View")
 }
 
 enum class ReadingDirection(val arrowLabel: String, val description: String) {
@@ -72,37 +69,16 @@ data class NormalizedRect(
     }
 }
 
-data class DetectedBubble(
-    val index: Int,
-    val panelIndex: Int,
-    val bounds: NormalizedRect,
-    val isFallbackZone: Boolean = false,
-    val isSpeechBalloon: Boolean = false
-)
-
 data class DetectedPanel(
     val index: Int,
-    val bounds: NormalizedRect,
-    val bubbles: List<DetectedBubble>
+    val bounds: NormalizedRect
 )
 
 data class PanelFocusStep(
     val stepIndex: Int,
     val panelIndex: Int?,
     val bounds: NormalizedRect,
-    val isFullPageOverview: Boolean,
-    val bubbleBounds: NormalizedRect? = null,
-    val bubbleNumberInPanel: Int? = null
-)
-
-data class BubbleFocusStep(
-    val globalIndex: Int,
-    val panelIndex: Int?,
-    val bubbleNumber: Int?,
-    val panelBounds: NormalizedRect,
-    val bubbleBounds: NormalizedRect,
-    val isFallbackZone: Boolean,
-    val isFullPageOverview: Boolean = false
+    val isFullPageOverview: Boolean
 )
 
 data class PageAnalysisResult(
@@ -111,6 +87,5 @@ data class PageAnalysisResult(
     val imageHeight: Int,
     val panels: List<DetectedPanel>,
     val panelSteps: List<PanelFocusStep>,
-    val bubbleSteps: List<BubbleFocusStep>,
     val readingDirection: ReadingDirection
 )

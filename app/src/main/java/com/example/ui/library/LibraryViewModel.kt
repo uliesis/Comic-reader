@@ -346,8 +346,4 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
     }
-
-    fun setAutoZoomSmallBubbles(enabled: Boolean) {
-        viewModelScope.launch { repository.setAutoZoomSmallBubbles(enabled) }
-    }
 }

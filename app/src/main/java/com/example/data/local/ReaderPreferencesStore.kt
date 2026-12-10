@@ -11,7 +11,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.ReadingMode
-import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -39,8 +38,7 @@ data class ReaderPreferences(
     val pageTurnAnimation: com.example.model.PageTurnAnimation = com.example.model.PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
-    val keepScreenOn: Boolean = true,
-    val autoZoomSmallBubblesInPanelMode: Boolean = false
+    val keepScreenOn: Boolean = true
 )
 
 class ReaderPreferencesStore(private val context: Context) {
@@ -59,18 +57,12 @@ class ReaderPreferencesStore(private val context: Context) {
         val PANEL_TRANSITION_ANIMATED = booleanPreferencesKey("panel_transition_animated")
         val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
-        val AUTO_ZOOM_SMALL_BUBBLES = booleanPreferencesKey("auto_zoom_small_bubbles")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
-        val rawMode = prefs[Keys.DEFAULT_READING_MODE]
+        val mode = prefs[Keys.DEFAULT_READING_MODE]
             ?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() }
             ?: ReadingMode.FULL_PAGE
-        val mode = if (!SHOW_BUBBLE_ZOOM_MODE && rawMode == ReadingMode.BUBBLE_ZOOM) {
-            ReadingMode.FULL_PAGE
-        } else {
-            rawMode
-        }
         val type = prefs[Keys.DEFAULT_COMIC_TYPE]
             ?.let { runCatching { ComicType.valueOf(it) }.getOrNull() }
             ?: ComicType.COMIC
@@ -96,8 +88,7 @@ class ReaderPreferencesStore(private val context: Context) {
             pageTurnAnimation = pageTurnAnim,
             panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true,
             eInkMode = prefs[Keys.E_INK_MODE] ?: false,
-            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
-            autoZoomSmallBubblesInPanelMode = prefs[Keys.AUTO_ZOOM_SMALL_BUBBLES] ?: false
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true
         )
     }
 
@@ -151,9 +142,5 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
-    }
-
-    suspend fun setAutoZoomSmallBubbles(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_ZOOM_SMALL_BUBBLES] = enabled }
     }
 }

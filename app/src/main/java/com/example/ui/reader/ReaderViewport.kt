@@ -14,7 +14,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,18 +103,13 @@ fun ReaderViewport(
     panelTransitionAnimated: Boolean = true,
     eInkMode: Boolean = false,
     isFullPagePeek: Boolean,
-    isBubbleDismissed: Boolean,
     accentColor: Color,
     onAccentColor: Color,
     secondaryAccentColor: Color,
-    onSecondaryAccentColor: Color,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
-    onSelectStep: (Int) -> Unit,
-    onDismissBubble: () -> Unit,
     onToggleGuidedMode: () -> Unit,
     onToggleHud: () -> Unit,
-    onViewportSizeChanged: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
@@ -123,8 +117,6 @@ fun ReaderViewport(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
-
-    var swipeAccumulator by remember { mutableFloatStateOf(0f) }
 
     // Manual zoom/pan state for Normal (Full Page) mode or Full Page peek
     var manualScale by remember { mutableFloatStateOf(1f) }
@@ -255,10 +247,6 @@ fun ReaderViewport(
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        LaunchedEffect(boxW, boxH) {
-            onViewportSizeChanged(boxW, boxH)
-        }
-
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
 
@@ -274,23 +262,13 @@ fun ReaderViewport(
             null
         }
         val activePanelIsOverview = activePanelStep?.isFullPageOverview == true
-        val activePanelBubbleRect = activePanelStep?.bubbleBounds
-
-        val activeBubbleStep = if (readingMode == ReadingMode.BUBBLE_ZOOM && !isFullPagePeek) {
-            analysis?.bubbleSteps?.getOrNull(currentStepIndex)
-        } else {
-            null
-        }
-        val activeBubbleIsOverview = activeBubbleStep?.isFullPageOverview == true
 
         val activePanelRect: NormalizedRect = when {
             isNormalFullPageMode || analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
             readingMode == ReadingMode.PANEL_BY_PANEL -> {
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
-            else -> {
-                activeBubbleStep?.panelBounds ?: NormalizedRect(0f, 0f, 1f, 1f)
-            }
+            else -> NormalizedRect(0f, 0f, 1f, 1f)
         }
 
         fun clampOffset(
@@ -319,13 +297,12 @@ fun ReaderViewport(
             return if (rotated) Offset(pan.y, -pan.x) else pan
         }
 
-        // Base Panel-by-Panel framing (panel overview or small-speech-bubble zoom sub-step)
+        // Base Panel-by-Panel framing
         val basePose = remember(
             readingMode,
             isNormalFullPageMode,
             activePanelIsOverview,
             activePanelRect,
-            activePanelBubbleRect,
             autoRotateWidePanels,
             boxW,
             boxH,
@@ -347,32 +324,11 @@ fun ReaderViewport(
                 val panelZoom = if (shouldRotate) rotatedZoom else uprightZoom
                 val rotation = if (shouldRotate) 90f else 0f
 
-                if (activePanelBubbleRect != null) {
-                    val bubbleW = (activePanelBubbleRect.width * fittedW).coerceAtLeast(24f)
-                    val bubbleH = (activePanelBubbleRect.height * fittedH).coerceAtLeast(24f)
-                    val targetBubbleZoom = if (shouldRotate) {
-                        min((boxH * 0.84f) / bubbleW, (boxW * 0.72f) / bubbleH).coerceIn(panelZoom, 7.5f)
-                    } else {
-                        min((boxW * 0.84f) / bubbleW, (boxH * 0.72f) / bubbleH).coerceIn(panelZoom, 7.5f)
-                    }
-                    val bubbleCenterX = baseLeft + activePanelBubbleRect.centerX * fittedW
-                    val bubbleCenterY = baseTop + activePanelBubbleRect.centerY * fittedH
-                    val rawDx = (boxW * 0.5f - bubbleCenterX) * targetBubbleZoom
-                    val rawDy = (boxH * 0.5f - bubbleCenterY) * targetBubbleZoom
-                    val (clampedDx, clampedDy) = clampOffset(
-                        rawDx,
-                        rawDy,
-                        targetBubbleZoom,
-                        isRotated = shouldRotate
-                    )
-                    CameraPose(targetBubbleZoom, clampedDx, clampedDy, rotation)
-                } else {
-                    val panelCenterX = baseLeft + activePanelRect.centerX * fittedW
-                    val panelCenterY = baseTop + activePanelRect.centerY * fittedH
-                    val dx = (boxW * 0.5f - panelCenterX) * panelZoom
-                    val dy = (boxH * 0.5f - panelCenterY) * panelZoom
-                    CameraPose(panelZoom, dx, dy, rotation)
-                }
+                val panelCenterX = baseLeft + activePanelRect.centerX * fittedW
+                val panelCenterY = baseTop + activePanelRect.centerY * fittedH
+                val dx = (boxW * 0.5f - panelCenterX) * panelZoom
+                val dy = (boxH * 0.5f - panelCenterY) * panelZoom
+                CameraPose(panelZoom, dx, dy, rotation)
             } else {
                 CameraPose(1f, 0f, 0f, 0f)
             }
@@ -456,19 +412,12 @@ fun ReaderViewport(
         val latestIsNormalFullPageMode by rememberUpdatedState(isNormalFullPageMode)
         val latestIsFullPagePeek by rememberUpdatedState(isFullPagePeek)
         val latestComicType by rememberUpdatedState(comicType)
-        val latestAnalysis by rememberUpdatedState(analysis)
-        val latestCurrentStepIndex by rememberUpdatedState(currentStepIndex)
-        val latestActivePanelIsOverview by rememberUpdatedState(activePanelIsOverview)
-        val latestActiveBubbleStep by rememberUpdatedState(activeBubbleStep)
-        val latestIsBubbleDismissed by rememberUpdatedState(isBubbleDismissed)
         val latestBasePose by rememberUpdatedState(basePose)
         val latestIsPanelRotated by rememberUpdatedState(isPanelRotated)
         val latestPanelDragToPan by rememberUpdatedState(panelDragToPan)
         val latestDoubleTapZoomScale by rememberUpdatedState(doubleTapZoomScale)
         val latestOnStepNext by rememberUpdatedState(onStepNext)
         val latestOnStepPrev by rememberUpdatedState(onStepPrev)
-        val latestOnSelectStep by rememberUpdatedState(onSelectStep)
-        val latestOnDismissBubble by rememberUpdatedState(onDismissBubble)
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
 
@@ -491,7 +440,6 @@ fun ReaderViewport(
                         val curNormal = latestIsNormalFullPageMode
                         val curBasePose = latestBasePose
                         val curRotated = latestIsPanelRotated
-                        val curOverview = latestActivePanelIsOverview
                         when {
                             curNormal -> {
                                 if (manualScale > 1.08f) {
@@ -545,10 +493,6 @@ fun ReaderViewport(
                         val curNormal = latestIsNormalFullPageMode
                         val curPeek = latestIsFullPagePeek
                         val curComicType = latestComicType
-                        val curAnalysis = latestAnalysis
-                        val curStepIdx = latestCurrentStepIndex
-                        val curBubbleStep = latestActiveBubbleStep
-                        val curDismissed = latestIsBubbleDismissed
                         val curRotated = latestIsPanelRotated
 
                         if (curNormal && manualScale > 1.08f) {
@@ -558,34 +502,6 @@ fun ReaderViewport(
                         if (curMode == ReadingMode.PANEL_BY_PANEL && !curPeek && panelExtraScale > 1.05f) {
                             latestOnToggleHud()
                             return@detectReaderTapGestures
-                        }
-
-                        if (curMode == ReadingMode.BUBBLE_ZOOM && !curPeek) {
-                            val fracX = offset.x / boxW
-                            val isMiddleTap = fracX in 0.28f..0.72f
-                            val hasVisibleBubblePopout = curBubbleStep != null &&
-                                !curBubbleStep.isFullPageOverview &&
-                                !curDismissed
-
-                            if (isMiddleTap) {
-                                if (hasVisibleBubblePopout) {
-                                    latestOnDismissBubble()
-                                    return@detectReaderTapGestures
-                                }
-
-                                if (curAnalysis != null) {
-                                    val normX = (offset.x - baseLeft) / fittedW
-                                    val normY = (offset.y - baseTop) / fittedH
-                                    val hitIdx = curAnalysis.bubbleSteps.indexOfFirst { step ->
-                                        !step.isFullPageOverview &&
-                                            step.bubbleBounds.padded(0.02f, 0.02f).contains(normX, normY)
-                                    }
-                                    if (hitIdx >= 0 && (curDismissed || hitIdx != curStepIdx)) {
-                                        latestOnSelectStep(hitIdx)
-                                        return@detectReaderTapGestures
-                                    }
-                                }
-                            }
                         }
 
                         val axisFrac = if (curRotated) offset.y / boxH else offset.x / boxW
@@ -791,31 +707,6 @@ fun ReaderViewport(
                 }
             }
 
-            readingMode == ReadingMode.BUBBLE_ZOOM -> {
-                tapModifier.pointerInput(readingMode) {
-                    detectDragGestures(
-                        onDragStart = { _ ->
-                            swipeAccumulator = 0f
-                        },
-                        onDragEnd = {
-                            val threshold = 85f
-                            if (swipeAccumulator > threshold) {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepNext() else latestOnStepPrev()
-                            } else if (swipeAccumulator < -threshold) {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepPrev() else latestOnStepNext()
-                            }
-                            swipeAccumulator = 0f
-                        },
-                        onDragCancel = {
-                            swipeAccumulator = 0f
-                        },
-                        onDrag = { _, dragAmount ->
-                            swipeAccumulator += dragAmount.x
-                        }
-                    )
-                }
-            }
-
             else -> {
                 // Panel-by-Panel: stable keys so pointerInput never resets mid-tap during panel switches
                 tapModifier.pointerInput(readingMode, boxW, boxH, fittedW, fittedH) {
@@ -941,29 +832,14 @@ fun ReaderViewport(
                         filterQuality = FilterQuality.High
                     )
 
-                    // Theater Scrim outside active focus using ClipOp.Difference (never erases image pixels!)
+                    // Theater Scrim outside active panel using ClipOp.Difference (never erases image pixels!)
                     val shouldDim = dimOutsidePanel &&
                         !isNormalFullPageMode &&
                         analysis != null &&
-                        !(readingMode == ReadingMode.PANEL_BY_PANEL && activePanelIsOverview) &&
-                        !(readingMode == ReadingMode.BUBBLE_ZOOM && (activeBubbleIsOverview || isBubbleDismissed))
+                        !(readingMode == ReadingMode.PANEL_BY_PANEL && activePanelIsOverview)
 
                     if (shouldDim) {
-                        val cutout = if (readingMode == ReadingMode.PANEL_BY_PANEL) {
-                            val bub = activePanelBubbleRect
-                            if (bub != null) {
-                                NormalizedRect(
-                                    left = min(activePanelRect.left, bub.left),
-                                    top = min(activePanelRect.top, bub.top),
-                                    right = max(activePanelRect.right, bub.right),
-                                    bottom = max(activePanelRect.bottom, bub.bottom)
-                                )
-                            } else {
-                                activePanelRect
-                            }
-                        } else {
-                            activeBubbleStep?.panelBounds ?: activePanelRect
-                        }
+                        val cutout = activePanelRect
                         val cutLeft = dstLeft + cutout.left * dstW
                         val cutTop = dstTop + cutout.top * dstH
                         val cutW = cutout.width * dstW
@@ -979,42 +855,14 @@ fun ReaderViewport(
                         }
                         clipPath(cutoutPath, clipOp = ClipOp.Difference) {
                             drawRect(
-                                color = Color.Black.copy(alpha = if (readingMode == ReadingMode.PANEL_BY_PANEL) 0.72f else 0.48f),
+                                color = Color.Black.copy(alpha = 0.72f),
                                 topLeft = Offset(dstLeft, dstTop),
                                 size = Size(dstW, dstH)
                             )
                         }
-                        if (readingMode != ReadingMode.PANEL_BY_PANEL) {
-                            drawRoundRect(
-                                color = accentColor.copy(alpha = 0.85f),
-                                topLeft = Offset(cutLeft, cutTop),
-                                size = Size(cutW, cutH),
-                                cornerRadius = CornerRadius(12f, 12f),
-                                style = Stroke(width = 2.5.dp.toPx())
-                            )
-                        }
                     }
 
-                // Subtle speech-bubble outlines in Bubble Zoom
-                if (readingMode == ReadingMode.BUBBLE_ZOOM && !isFullPagePeek && analysis != null) {
-                    analysis.bubbleSteps.forEachIndexed { idx, step ->
-                        if (step.isFullPageOverview) return@forEachIndexed
-                        val bLeft = dstLeft + step.bubbleBounds.left * dstW
-                        val bTop = dstTop + step.bubbleBounds.top * dstH
-                        val bW = step.bubbleBounds.width * dstW
-                        val bH = step.bubbleBounds.height * dstH
-                        val isActive = idx == currentStepIndex
-                        drawRoundRect(
-                            color = if (isActive) secondaryAccentColor else Color.White.copy(alpha = 0.35f),
-                            topLeft = Offset(bLeft, bTop),
-                            size = Size(bW, bH),
-                            cornerRadius = CornerRadius(12f, 12f),
-                            style = Stroke(width = if (isActive) 3.5f else 1.5f)
-                        )
-                    }
-                }
-
-                // Optional numbered panel/bubble sequence overlay
+                // Optional numbered panel sequence overlay
                 if (showPanelGuides && analysis != null) {
                     val activePanelIndex = activePanelStep?.panelIndex
                     analysis.panels.forEach { panel ->
@@ -1061,117 +909,7 @@ fun ReaderViewport(
                         )
                     }
 
-                    if (readingMode == ReadingMode.BUBBLE_ZOOM) {
-                        analysis.bubbleSteps.forEach { step ->
-                            if (step.isFullPageOverview) return@forEach
-                            val bLeft = dstLeft + step.bubbleBounds.left * dstW
-                            val bTop = dstTop + step.bubbleBounds.top * dstH
-                            val badgeText = "B${step.bubbleNumber ?: (step.globalIndex + 1)}"
-                            val layout = textMeasurer.measure(
-                                text = badgeText,
-                                style = TextStyle(
-                                    color = onSecondaryAccentColor,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            val bw = layout.size.width + 12f
-                            val bh = layout.size.height + 6f
-                            drawRoundRect(
-                                color = secondaryAccentColor,
-                                topLeft = Offset(bLeft, (bTop - bh).coerceAtLeast(dstTop)),
-                                size = Size(bw, bh),
-                                cornerRadius = CornerRadius(6f, 6f)
-                            )
-                            drawText(
-                                textLayoutResult = layout,
-                                topLeft = Offset(bLeft + 6f, (bTop - bh).coerceAtLeast(dstTop) + 3f)
-                            )
-                        }
-                    }
                 }
-                }
-            }
-
-            // Bubble Zoom Pop-Out Magnified Lens (only on actual bubbles, not full-page overview or dismissed)
-            if (readingMode == ReadingMode.BUBBLE_ZOOM &&
-                activeBubbleStep != null &&
-                !activeBubbleStep.isFullPageOverview &&
-                !isFullPagePeek &&
-                !isBubbleDismissed
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val b = activeBubbleStep.bubbleBounds
-                    val srcL = (b.left * bmpW).roundToInt().coerceIn(0, imageBitmap.width - 2)
-                    val srcT = (b.top * bmpH).roundToInt().coerceIn(0, imageBitmap.height - 2)
-                    val srcR = (b.right * bmpW).roundToInt().coerceIn(srcL + 2, imageBitmap.width)
-                    val srcB = (b.bottom * bmpH).roundToInt().coerceIn(srcT + 2, imageBitmap.height)
-                    val srcW = (srcR - srcL).coerceAtLeast(2)
-                    val srcH = (srcB - srcT).coerceAtLeast(2)
-
-                    val pageBubbleW = b.width * fittedW
-                    val pageBubbleCenterX = baseLeft + b.centerX * fittedW
-                    val pageBubbleCenterY = baseTop + b.centerY * fittedH
-
-                    val maxPopW = boxW * 0.86f
-                    val maxPopH = boxH * 0.52f
-                    val targetPopScale = if (activeBubbleStep.isFallbackZone) 1.55f else 2.45f
-                    val minPopW = min(maxPopW, 210.dp.toPx())
-                    val desiredW = (pageBubbleW * targetPopScale).coerceAtLeast(minPopW).coerceAtMost(maxPopW)
-                    val aspect = srcH.toFloat() / srcW.toFloat()
-                    var popW = desiredW
-                    var popH = popW * aspect
-                    if (popH > maxPopH) {
-                        popH = maxPopH
-                        popW = (popH / aspect).coerceAtMost(maxPopW)
-                    }
-
-                    val margin = 14.dp.toPx()
-                    val topClearance = 80.dp.toPx()
-                    val bottomClearance = 100.dp.toPx()
-                    val popLeft = (pageBubbleCenterX - popW * 0.5f)
-                        .coerceIn(margin, (boxW - popW - margin).coerceAtLeast(margin))
-                    val popTop = (pageBubbleCenterY - popH * 0.5f)
-                        .coerceIn(topClearance, (boxH - popH - bottomClearance).coerceAtLeast(topClearance))
-
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        topLeft = Offset(popLeft + 4f, popTop + 8f),
-                        size = Size(popW, popH),
-                        cornerRadius = CornerRadius(24f, 24f)
-                    )
-
-                    val clip = Path().apply {
-                        addRoundRect(
-                            androidx.compose.ui.geometry.RoundRect(
-                                rect = Rect(popLeft, popTop, popLeft + popW, popTop + popH),
-                                cornerRadius = CornerRadius(24f, 24f)
-                            )
-                        )
-                    }
-                    clipPath(clip) {
-                        drawRect(
-                            color = Color.White,
-                            topLeft = Offset(popLeft, popTop),
-                            size = Size(popW, popH)
-                        )
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(srcL, srcT),
-                            srcSize = IntSize(srcW, srcH),
-                            dstOffset = IntOffset(popLeft.roundToInt(), popTop.roundToInt()),
-                            dstSize = IntSize(popW.roundToInt(), popH.roundToInt()),
-                            filterQuality = FilterQuality.High
-                        )
-                    }
-
-                    drawRoundRect(
-                        color = if (activeBubbleStep.isFallbackZone) secondaryAccentColor else accentColor,
-                        topLeft = Offset(popLeft, popTop),
-                        size = Size(popW, popH),
-                        cornerRadius = CornerRadius(24f, 24f),
-                        style = Stroke(width = 4.dp.toPx())
-                    )
                 }
             }
 

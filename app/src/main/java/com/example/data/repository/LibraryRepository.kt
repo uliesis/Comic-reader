@@ -370,7 +370,6 @@ class LibraryRepository(context: Context) {
     suspend fun setPanelTransitionAnimated(animated: Boolean) = prefsStore.setPanelTransitionAnimated(animated)
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
-    suspend fun setAutoZoomSmallBubbles(enabled: Boolean) = prefsStore.setAutoZoomSmallBubbles(enabled)
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"

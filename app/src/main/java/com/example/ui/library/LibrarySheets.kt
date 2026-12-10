@@ -18,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -66,7 +65,6 @@ import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
 import com.example.model.ReadingMode
-import com.example.model.SHOW_BUBBLE_ZOOM_MODE
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,18 +198,6 @@ fun ReadingModeSelectorBlock(
                     .weight(1f)
                     .testTag("mode_panel_by_panel_option")
             )
-            if (SHOW_BUBBLE_ZOOM_MODE) {
-                ModeChoiceCard(
-                    selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
-                    title = "Bubble Zoom",
-                    subtitle = "Page + dialogue pop-out",
-                    icon = Icons.Outlined.BubbleChart,
-                    onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("mode_bubble_zoom_option")
-                )
-            }
         }
     }
 }
@@ -479,8 +465,7 @@ fun PreferencesBottomSheet(
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
-    onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onAutoZoomSmallBubblesChange: (Boolean) -> Unit = {}
+    onKeepScreenOnChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -534,7 +519,7 @@ fun PreferencesBottomSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             PreferenceSwitchRow(
-                title = "Show Panel & Bubble Numbers",
+                title = "Show Panel Numbers",
                 subtitle = "Overlay detected panel boxes and R→L / L→R sequence numbers",
                 checked = preferences.showPanelGuides,
                 onCheckedChange = onShowGuidesChange
@@ -542,11 +527,7 @@ fun PreferencesBottomSheet(
 
             PreferenceSwitchRow(
                 title = "Theater Scrim Outside Focus",
-                subtitle = if (SHOW_BUBBLE_ZOOM_MODE) {
-                    "Dim surrounding panels during Guided View and Bubble Zoom"
-                } else {
-                    "Dim surrounding panels during Guided View"
-                },
+                subtitle = "Dim surrounding panels during Guided View",
                 checked = preferences.dimOutsidePanel,
                 onCheckedChange = onDimOutsideChange
             )
@@ -556,14 +537,6 @@ fun PreferencesBottomSheet(
                 subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
                 checked = preferences.autoRotateWidePanels,
                 onCheckedChange = onAutoRotateWidePanelsChange
-            )
-
-            PreferenceSwitchRow(
-                title = "Auto-Zoom Small Speech Bubbles",
-                subtitle = "In Panel mode, zoom into small speech bubbles after framing each panel",
-                checked = preferences.autoZoomSmallBubblesInPanelMode,
-                onCheckedChange = onAutoZoomSmallBubblesChange,
-                modifier = Modifier.testTag("pref_auto_zoom_small_bubbles")
             )
 
             PreferenceSwitchRow(
