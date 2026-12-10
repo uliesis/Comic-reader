@@ -9,11 +9,14 @@ import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.repository.LibraryRepository
+import com.example.data.vision.BubbleDetector
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.ComicType
+import com.example.model.DetectedBubble
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
+import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
 import kotlinx.coroutines.CancellationException
 import kotlin.math.max
@@ -52,6 +55,7 @@ data class ReaderUiState(
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
+    val lightweightBubbleMode: Boolean = false,
     val isFullPagePeek: Boolean = false,
     val directionToastMessage: String? = null,
     val isEditingPanels: Boolean = false,
@@ -66,15 +70,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = LibraryRepository(application)
     private val detector = PanelAndBubbleDetector(application)
+    private val bubbleDetector = BubbleDetector(application)
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     private var activeSession: OpenedBookSession? = null
     private var pageLoadJob: Job? = null
+    private var bubbleDetectJob: Job? = null
     private var preloadJob: Job? = null
     private var persistJob: Job? = null
     private var pendingAnalysisStepDelta: Int = 0
+    private var configuredGuidedMode: ReadingMode = ReadingMode.PANEL_BY_PANEL
     private var lastGuidedPage: Int = -1
     private var lastGuidedStepIndex: Int = 0
 
@@ -91,7 +98,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
                         eInkMode = prefs.eInkMode,
-                        keepScreenOn = prefs.keepScreenOn
+                        keepScreenOn = prefs.keepScreenOn,
+                        lightweightBubbleMode = prefs.lightweightBubbleMode
                     )
                 }
             }
@@ -120,6 +128,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 activeSession = session
 
                 val initialMode = book?.readingModeEnum() ?: prefs.defaultReadingMode
+                configuredGuidedMode = if (initialMode == ReadingMode.BUBBLE_ZOOM) {
+                    ReadingMode.BUBBLE_ZOOM
+                } else {
+                    ReadingMode.PANEL_BY_PANEL
+                }
                 lastGuidedPage = -1
                 lastGuidedStepIndex = 0
                 val initialType = book?.comicTypeEnum() ?: prefs.defaultComicType
@@ -143,7 +156,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
                         eInkMode = prefs.eInkMode,
-                        keepScreenOn = prefs.keepScreenOn
+                        keepScreenOn = prefs.keepScreenOn,
+                        lightweightBubbleMode = prefs.lightweightBubbleMode
                     )
                 }
 
@@ -174,6 +188,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val safePage = pageIndex.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
         pendingAnalysisStepDelta = 0
+        bubbleDetectJob?.cancel()
         _uiState.update {
             it.copy(
                 currentPage = safePage,
@@ -211,14 +226,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val currentSnapshot = _uiState.value
             val comicType = currentSnapshot.comicType
             val customPanels = repository.getCustomPagePanels(session.documentUri, safePage)
-            val analysis = detector.analyzePage(
+            val baseAnalysis = detector.analyzePage(
                 bitmap = bitmap,
                 pageIndex = safePage,
                 comicType = comicType,
                 customPanels = customPanels
             )
+
             val mode = _uiState.value.readingMode
-            val totalSteps = countStepsForMode(analysis, mode)
+            val analysis = if (mode == ReadingMode.BUBBLE_ZOOM) {
+                attachBubblesToAnalysis(
+                    analysis = baseAnalysis,
+                    documentUri = session.documentUri,
+                    pageIndex = safePage,
+                    bitmap = bitmap,
+                    direction = _uiState.value.comicType.readingDirection,
+                    lightweight = _uiState.value.lightweightBubbleMode
+                )
+            } else {
+                baseAnalysis
+            }
+
+            val latestMode = _uiState.value.readingMode
+            val totalSteps = countStepsForMode(analysis, latestMode)
             val baseStep = if (landOnLastStep) {
                 (totalSteps - 1).coerceAtLeast(0)
             } else {
@@ -364,6 +394,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (state.readingMode == targetMode) return
 
+        if (targetMode == ReadingMode.PANEL_BY_PANEL || targetMode == ReadingMode.BUBBLE_ZOOM) {
+            configuredGuidedMode = targetMode
+        }
+
         if (state.readingMode != ReadingMode.FULL_PAGE && targetMode == ReadingMode.FULL_PAGE) {
             lastGuidedPage = state.currentPage
             lastGuidedStepIndex = state.currentStepIndex
@@ -380,11 +414,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         0
                     }
                 }
+                // Activating Bubble Zoom starts at Full Page (step 0) -> Next moves to first bubble
+                ReadingMode.BUBBLE_ZOOM -> 0
             }
         } else {
             0
         }
         val totalSteps = if (analysis != null) countStepsForMode(analysis, targetMode) else 1
+        val needsBubbleAnalysis = targetMode == ReadingMode.BUBBLE_ZOOM &&
+            analysis != null &&
+            !analysis.bubblesAnalyzed &&
+            state.bitmap != null &&
+            !state.bitmap.isRecycled
 
         _uiState.update {
             it.copy(
@@ -392,6 +433,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 currentStepIndex = mappedStep,
                 totalStepsOnPage = totalSteps,
                 isFullPagePeek = false,
+                isAnalyzing = needsBubbleAnalysis || it.isAnalyzing,
                 isEditingPanels = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.isEditingPanels else false
             )
         }
@@ -401,12 +443,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 persistProgress(state.currentPage, mappedStep, state.pageCount)
             }
         }
+        if (needsBubbleAnalysis) {
+            ensureBubblesForCurrentPage()
+        }
     }
 
     fun toggleConfiguredGuidedMode() {
         val state = _uiState.value
         val targetMode = if (state.readingMode == ReadingMode.FULL_PAGE) {
-            ReadingMode.PANEL_BY_PANEL
+            configuredGuidedMode
         } else {
             ReadingMode.FULL_PAGE
         }
@@ -414,6 +459,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val banner = when (targetMode) {
             ReadingMode.FULL_PAGE -> "Full Page"
             ReadingMode.PANEL_BY_PANEL -> "Panel by Panel"
+            ReadingMode.BUBBLE_ZOOM -> "Bubble Zoom"
         }
         _uiState.update { it.copy(directionToastMessage = banner) }
     }
@@ -422,7 +468,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.comicType == type) return
 
-        val banner = "${type.label} • Panels ordered ${type.readingDirection.description} (${type.readingDirection.arrowLabel})"
+        val banner = "${type.label} • Ordered ${type.readingDirection.description} (${type.readingDirection.arrowLabel})"
         _uiState.update {
             it.copy(
                 comicType = type,
@@ -443,12 +489,35 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     null
                 }
-                val reanalyzed = detector.analyzePage(
+                val baseReanalyzed = detector.analyzePage(
                     bitmap = bmp,
                     pageIndex = state.currentPage,
                     comicType = type,
                     customPanels = customPanels
                 )
+                val existingAnalysis = state.analysis
+                val reanalyzed = when {
+                    existingAnalysis != null && existingAnalysis.bubblesAnalyzed -> {
+                        // Re-order cached/detected bubble boxes on the fly without re-running inference
+                        buildBubbleSortedAnalysis(
+                            base = baseReanalyzed,
+                            rawBoxes = existingAnalysis.rawBubbleBoxes,
+                            direction = type.readingDirection
+                        )
+                    }
+                    _uiState.value.readingMode == ReadingMode.BUBBLE_ZOOM -> {
+                        attachBubblesToAnalysis(
+                            analysis = baseReanalyzed,
+                            documentUri = state.documentUri,
+                            pageIndex = state.currentPage,
+                            bitmap = bmp,
+                            direction = type.readingDirection,
+                            lightweight = _uiState.value.lightweightBubbleMode
+                        )
+                    }
+                    else -> baseReanalyzed
+                }
+
                 val totalSteps = countStepsForMode(reanalyzed, _uiState.value.readingMode)
                 _uiState.update {
                     it.copy(
@@ -520,6 +589,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setKeepScreenOn(enabled: Boolean) {
         _uiState.update { it.copy(keepScreenOn = enabled) }
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
+    }
+
+    fun setLightweightBubbleMode(enabled: Boolean) {
+        _uiState.update { it.copy(lightweightBubbleMode = enabled) }
+        viewModelScope.launch { repository.setLightweightBubbleMode(enabled) }
     }
 
     fun getCachedPageThumbnail(pageIndex: Int): Bitmap? {
@@ -834,10 +908,112 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         return NormalizedRect(l, t, r, b)
     }
 
+    private fun ensureBubblesForCurrentPage() {
+        val snapshot = _uiState.value
+        val bmp = snapshot.bitmap ?: return
+        if (bmp.isRecycled) return
+        val baseAnalysis = snapshot.analysis ?: return
+        val docUri = snapshot.documentUri
+        val pageIdx = snapshot.currentPage
+
+        bubbleDetectJob?.cancel()
+        bubbleDetectJob = viewModelScope.launch {
+            try {
+                val updated = attachBubblesToAnalysis(
+                    analysis = baseAnalysis,
+                    documentUri = docUri,
+                    pageIndex = pageIdx,
+                    bitmap = bmp,
+                    direction = _uiState.value.comicType.readingDirection,
+                    lightweight = _uiState.value.lightweightBubbleMode
+                )
+                val latest = _uiState.value
+                if (latest.currentPage != pageIdx || latest.documentUri != docUri) return@launch
+                val totalSteps = countStepsForMode(updated, latest.readingMode)
+                val resolvedStep = (latest.currentStepIndex + pendingAnalysisStepDelta)
+                    .coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
+                pendingAnalysisStepDelta = 0
+                _uiState.update {
+                    it.copy(
+                        analysis = updated,
+                        currentStepIndex = resolvedStep,
+                        totalStepsOnPage = totalSteps,
+                        isAnalyzing = false
+                    )
+                }
+                if (resolvedStep != latest.currentStepIndex) {
+                    schedulePersistProgress(pageIdx, resolvedStep, latest.pageCount)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                pendingAnalysisStepDelta = 0
+                _uiState.update { it.copy(isAnalyzing = false) }
+            }
+        }
+    }
+
+    private suspend fun attachBubblesToAnalysis(
+        analysis: PageAnalysisResult,
+        documentUri: String,
+        pageIndex: Int,
+        bitmap: Bitmap,
+        direction: ReadingDirection,
+        lightweight: Boolean
+    ): PageAnalysisResult {
+        val cachedBoxes = if (documentUri.isNotBlank()) {
+            runCatching { repository.getDetectedPageBubbles(documentUri, pageIndex) }.getOrNull()
+        } else {
+            null
+        }
+        val rawBoxes = if (cachedBoxes != null) {
+            cachedBoxes
+        } else {
+            val result = runCatching {
+                bubbleDetector.detectBubbles(bitmap, forceLightweight = lightweight)
+            }.getOrNull()
+            if (result != null && result.modelLoaded && documentUri.isNotBlank()) {
+                runCatching {
+                    repository.saveDetectedPageBubbles(
+                        documentUri = documentUri,
+                        pageIndex = pageIndex,
+                        boxes = result.boxes,
+                        resolutionUsed = result.resolutionUsed
+                    )
+                }
+            }
+            result?.boxes.orEmpty()
+        }
+        return buildBubbleSortedAnalysis(
+            base = analysis,
+            rawBoxes = rawBoxes,
+            direction = direction
+        )
+    }
+
+    private fun buildBubbleSortedAnalysis(
+        base: PageAnalysisResult,
+        rawBoxes: List<NormalizedRect>,
+        direction: ReadingDirection
+    ): PageAnalysisResult {
+        val orderedBoxes = BubbleDetector.sortBubblesByReadingDirection(rawBoxes, direction)
+        val detectedBubbles = orderedBoxes.mapIndexed { idx, rect ->
+            DetectedBubble(index = idx, bounds = rect)
+        }
+        val steps = BubbleDetector.buildBubbleSteps(detectedBubbles)
+        return base.copy(
+            rawBubbleBoxes = rawBoxes,
+            bubbles = detectedBubbles,
+            bubbleSteps = steps,
+            bubblesAnalyzed = true
+        )
+    }
+
     private fun countStepsForMode(analysis: PageAnalysisResult, mode: ReadingMode): Int {
         return when (mode) {
             ReadingMode.FULL_PAGE -> 1
             ReadingMode.PANEL_BY_PANEL -> analysis.panelSteps.size.coerceAtLeast(1)
+            ReadingMode.BUBBLE_ZOOM -> analysis.bubbleSteps.size.coerceAtLeast(1)
         }
     }
 

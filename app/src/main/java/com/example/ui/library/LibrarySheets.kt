@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -197,6 +198,16 @@ fun ReadingModeSelectorBlock(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("mode_panel_by_panel_option")
+            )
+            ModeChoiceCard(
+                selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
+                title = "Bubble Zoom",
+                subtitle = "Focus speech bubbles",
+                icon = Icons.Outlined.ChatBubbleOutline,
+                onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("mode_bubble_zoom_option")
             )
         }
     }
@@ -465,7 +476,8 @@ fun PreferencesBottomSheet(
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
-    onKeepScreenOnChange: (Boolean) -> Unit = {}
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onLightweightBubbleModeChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -560,6 +572,14 @@ fun PreferencesBottomSheet(
                 subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
                 checked = preferences.keepScreenOn,
                 onCheckedChange = onKeepScreenOnChange
+            )
+
+            PreferenceSwitchRow(
+                title = "Modo ligero",
+                subtitle = "Force 640px bubble detection instead of 1024px (auto-enabled on low-power devices)",
+                checked = preferences.lightweightBubbleMode,
+                onCheckedChange = onLightweightBubbleModeChange,
+                modifier = Modifier.testTag("setting_lightweight_bubble_mode")
             )
         }
     }

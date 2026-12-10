@@ -346,4 +346,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
     }
+
+    fun setLightweightBubbleMode(enabled: Boolean) {
+        viewModelScope.launch { repository.setLightweightBubbleMode(enabled) }
+    }
 }

@@ -79,4 +79,13 @@ interface LibraryDao {
 
     @Query("DELETE FROM custom_page_panels WHERE documentUri = :documentUri")
     suspend fun deleteAllCustomPanelsForBook(documentUri: String)
+
+    @Query("SELECT * FROM detected_page_bubbles WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getDetectedPageBubbles(documentUri: String, pageIndex: Int): DetectedPageBubblesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDetectedPageBubbles(entity: DetectedPageBubblesEntity)
+
+    @Query("DELETE FROM detected_page_bubbles WHERE documentUri = :documentUri")
+    suspend fun deleteAllDetectedBubblesForBook(documentUri: String)
 }

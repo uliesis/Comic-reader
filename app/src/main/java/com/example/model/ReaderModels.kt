@@ -8,7 +8,8 @@ enum class AppThemeMode(val label: String) {
 
 enum class ReadingMode(val label: String, val shortLabel: String) {
     FULL_PAGE("Full Page", "Normal"),
-    PANEL_BY_PANEL("Panel by Panel", "Guided View")
+    PANEL_BY_PANEL("Panel by Panel", "Guided View"),
+    BUBBLE_ZOOM("Bubble Zoom", "Bubble Zoom")
 }
 
 enum class ReadingDirection(val arrowLabel: String, val description: String) {
@@ -81,11 +82,27 @@ data class PanelFocusStep(
     val isFullPageOverview: Boolean
 )
 
+data class DetectedBubble(
+    val index: Int,
+    val bounds: NormalizedRect
+)
+
+data class BubbleFocusStep(
+    val stepIndex: Int,
+    val bubbleIndex: Int?,
+    val bounds: NormalizedRect,
+    val isFullPageOverview: Boolean
+)
+
 data class PageAnalysisResult(
     val pageIndex: Int,
     val imageWidth: Int,
     val imageHeight: Int,
     val panels: List<DetectedPanel>,
     val panelSteps: List<PanelFocusStep>,
-    val readingDirection: ReadingDirection
+    val readingDirection: ReadingDirection,
+    val rawBubbleBoxes: List<NormalizedRect> = emptyList(),
+    val bubbles: List<DetectedBubble> = emptyList(),
+    val bubbleSteps: List<BubbleFocusStep> = emptyList(),
+    val bubblesAnalyzed: Boolean = false
 )

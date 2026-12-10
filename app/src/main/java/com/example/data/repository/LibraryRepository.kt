@@ -12,6 +12,7 @@ import com.example.data.archive.OpenedBookSession
 import com.example.data.local.AppDatabase
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.CustomPagePanelsEntity
+import com.example.data.local.DetectedPageBubblesEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
@@ -245,6 +246,7 @@ class LibraryRepository(context: Context) {
             }
             dao.deleteBook(book.documentUri)
             dao.deleteAllCustomPanelsForBook(book.documentUri)
+            dao.deleteAllDetectedBubblesForBook(book.documentUri)
         }
         deletedPhysical
     }
@@ -279,6 +281,7 @@ class LibraryRepository(context: Context) {
     suspend fun removeBook(documentUri: String) {
         dao.deleteBook(documentUri)
         dao.deleteAllCustomPanelsForBook(documentUri)
+        dao.deleteAllDetectedBubblesForBook(documentUri)
     }
 
     suspend fun updateBookReadingSettings(
@@ -357,6 +360,31 @@ class LibraryRepository(context: Context) {
         dao.deleteCustomPagePanels(documentUri, pageIndex)
     }
 
+    suspend fun getDetectedPageBubbles(documentUri: String, pageIndex: Int): List<NormalizedRect>? {
+        if (documentUri.isBlank()) return null
+        val entity = dao.getDetectedPageBubbles(documentUri, pageIndex) ?: return null
+        return entity.toNormalizedRects()
+    }
+
+    suspend fun saveDetectedPageBubbles(
+        documentUri: String,
+        pageIndex: Int,
+        boxes: List<NormalizedRect>,
+        resolutionUsed: Int
+    ) {
+        if (documentUri.isBlank()) return
+        val json = DetectedPageBubblesEntity.encodeBoxesJson(boxes)
+        dao.upsertDetectedPageBubbles(
+            DetectedPageBubblesEntity(
+                documentUri = documentUri,
+                pageIndex = pageIndex,
+                boxesJson = json,
+                resolutionUsed = resolutionUsed,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun setDefaultReadingMode(mode: ReadingMode) = prefsStore.setDefaultReadingMode(mode)
     suspend fun setDefaultComicType(type: ComicType) = prefsStore.setDefaultComicType(type)
     suspend fun setShowPanelGuides(enabled: Boolean) = prefsStore.setShowPanelGuides(enabled)
@@ -370,6 +398,7 @@ class LibraryRepository(context: Context) {
     suspend fun setPanelTransitionAnimated(animated: Boolean) = prefsStore.setPanelTransitionAnimated(animated)
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
+    suspend fun setLightweightBubbleMode(enabled: Boolean) = prefsStore.setLightweightBubbleMode(enabled)
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"

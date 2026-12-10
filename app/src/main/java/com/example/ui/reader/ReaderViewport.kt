@@ -241,7 +241,9 @@ fun ReaderViewport(
         panelHasManualPan = false
     }
 
-    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE || isFullPagePeek
+    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE ||
+        isFullPagePeek ||
+        (readingMode == ReadingMode.BUBBLE_ZOOM && analysis?.bubbles.isNullOrEmpty())
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -261,12 +263,24 @@ fun ReaderViewport(
         } else {
             null
         }
-        val activePanelIsOverview = activePanelStep?.isFullPageOverview == true
+        val activeBubbleStep = if (readingMode == ReadingMode.BUBBLE_ZOOM) {
+            analysis?.bubbleSteps?.getOrNull(currentStepIndex)
+        } else {
+            null
+        }
+        val activeStepIsOverview = when (readingMode) {
+            ReadingMode.PANEL_BY_PANEL -> activePanelStep?.isFullPageOverview == true
+            ReadingMode.BUBBLE_ZOOM -> activeBubbleStep == null || activeBubbleStep.isFullPageOverview
+            ReadingMode.FULL_PAGE -> true
+        }
 
-        val activePanelRect: NormalizedRect = when {
+        val activeFocusRect: NormalizedRect = when {
             isNormalFullPageMode || analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
             readingMode == ReadingMode.PANEL_BY_PANEL -> {
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
+            }
+            readingMode == ReadingMode.BUBBLE_ZOOM -> {
+                activeBubbleStep?.bounds?.padded(0.015f, 0.015f) ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
             else -> NormalizedRect(0f, 0f, 1f, 1f)
         }
@@ -297,12 +311,12 @@ fun ReaderViewport(
             return if (rotated) Offset(pan.y, -pan.x) else pan
         }
 
-        // Base Panel-by-Panel framing
+        // Base Guided View (Panel-by-Panel / Bubble Zoom) framing
         val basePose = remember(
             readingMode,
             isNormalFullPageMode,
-            activePanelIsOverview,
-            activePanelRect,
+            activeStepIsOverview,
+            activeFocusRect,
             autoRotateWidePanels,
             boxW,
             boxH,
@@ -311,24 +325,28 @@ fun ReaderViewport(
             baseLeft,
             baseTop
         ) {
-            if (!isNormalFullPageMode && readingMode == ReadingMode.PANEL_BY_PANEL && !activePanelIsOverview) {
-                val panelW = (activePanelRect.width * fittedW).coerceAtLeast(40f)
-                val panelH = (activePanelRect.height * fittedH).coerceAtLeast(40f)
-                val uprightZoom = min((boxW * 0.92f) / panelW, (boxH * 0.86f) / panelH).coerceIn(1f, 4.5f)
-                val rotatedZoom = min((boxH * 0.92f) / panelW, (boxW * 0.88f) / panelH).coerceIn(1f, 4.5f)
-                val shouldRotate = autoRotateWidePanels &&
+            if (!isNormalFullPageMode && readingMode != ReadingMode.FULL_PAGE && !activeStepIsOverview) {
+                val targetW = (activeFocusRect.width * fittedW).coerceAtLeast(32f)
+                val targetH = (activeFocusRect.height * fittedH).coerceAtLeast(32f)
+                val maxZoom = if (readingMode == ReadingMode.BUBBLE_ZOOM) 6.5f else 4.5f
+                val wRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.88f else 0.92f
+                val hRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.80f else 0.86f
+                val uprightZoom = min((boxW * wRatio) / targetW, (boxH * hRatio) / targetH).coerceIn(1f, maxZoom)
+                val rotatedZoom = min((boxH * 0.92f) / targetW, (boxW * 0.88f) / targetH).coerceIn(1f, 4.5f)
+                val shouldRotate = readingMode == ReadingMode.PANEL_BY_PANEL &&
+                    autoRotateWidePanels &&
                     boxH > boxW * 1.05f &&
-                    panelW > panelH * 1.15f &&
+                    targetW > targetH * 1.15f &&
                     rotatedZoom > uprightZoom * 1.16f
 
-                val panelZoom = if (shouldRotate) rotatedZoom else uprightZoom
+                val stepZoom = if (shouldRotate) rotatedZoom else uprightZoom
                 val rotation = if (shouldRotate) 90f else 0f
 
-                val panelCenterX = baseLeft + activePanelRect.centerX * fittedW
-                val panelCenterY = baseTop + activePanelRect.centerY * fittedH
-                val dx = (boxW * 0.5f - panelCenterX) * panelZoom
-                val dy = (boxH * 0.5f - panelCenterY) * panelZoom
-                CameraPose(panelZoom, dx, dy, rotation)
+                val focusCenterX = baseLeft + activeFocusRect.centerX * fittedW
+                val focusCenterY = baseTop + activeFocusRect.centerY * fittedH
+                val dx = (boxW * 0.5f - focusCenterX) * stepZoom
+                val dy = (boxH * 0.5f - focusCenterY) * stepZoom
+                CameraPose(stepZoom, dx, dy, rotation)
             } else {
                 CameraPose(1f, 0f, 0f, 0f)
             }
@@ -350,7 +368,7 @@ fun ReaderViewport(
         ) {
             when {
                 isNormalFullPageMode -> CameraPose(manualScale, manualTx, manualTy, 0f)
-                readingMode == ReadingMode.PANEL_BY_PANEL -> {
+                readingMode != ReadingMode.FULL_PAGE -> {
                     if (panelExtraScale > 1.03f || panelHasManualPan) {
                         CameraPose(
                             scale = (basePose.scale * panelExtraScale).coerceIn(1f, 9.0f),
@@ -368,7 +386,7 @@ fun ReaderViewport(
 
         val useInstantPanelSnap = eInkMode || (!panelTransitionAnimated &&
             !isNormalFullPageMode &&
-            readingMode == ReadingMode.PANEL_BY_PANEL &&
+            readingMode != ReadingMode.FULL_PAGE &&
             panelExtraScale <= 1.03f &&
             !panelHasManualPan)
 
@@ -430,10 +448,10 @@ fun ReaderViewport(
                     shouldDetectLongPress = { true },
                     shouldAwaitDoubleTap = { _ ->
                         val isZoomed = (latestIsNormalFullPageMode && manualScale > 1.08f) ||
-                            (latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek && panelExtraScale > 1.05f)
+                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek && panelExtraScale > 1.05f)
                         isZoomed ||
                             latestIsNormalFullPageMode ||
-                            (latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek)
+                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek)
                     },
                     onDoubleTap = { tapOffset ->
                         val curMode = latestReadingMode
@@ -456,7 +474,7 @@ fun ReaderViewport(
                                     manualTy = cy
                                 }
                             }
-                            curMode == ReadingMode.PANEL_BY_PANEL -> {
+                            curMode != ReadingMode.FULL_PAGE -> {
                                 if (panelExtraScale > 1.05f) {
                                     panelExtraScale = 1f
                                     panelExtraTx = 0f
@@ -499,7 +517,7 @@ fun ReaderViewport(
                             latestOnToggleHud()
                             return@detectReaderTapGestures
                         }
-                        if (curMode == ReadingMode.PANEL_BY_PANEL && !curPeek && panelExtraScale > 1.05f) {
+                        if (curMode != ReadingMode.FULL_PAGE && !curPeek && panelExtraScale > 1.05f) {
                             latestOnToggleHud()
                             return@detectReaderTapGestures
                         }
@@ -832,14 +850,14 @@ fun ReaderViewport(
                         filterQuality = FilterQuality.High
                     )
 
-                    // Theater Scrim outside active panel using ClipOp.Difference (never erases image pixels!)
+                    // Theater Scrim outside active panel/bubble using ClipOp.Difference (never erases image pixels!)
                     val shouldDim = dimOutsidePanel &&
                         !isNormalFullPageMode &&
                         analysis != null &&
-                        !(readingMode == ReadingMode.PANEL_BY_PANEL && activePanelIsOverview)
+                        !activeStepIsOverview
 
                     if (shouldDim) {
-                        val cutout = activePanelRect
+                        val cutout = activeFocusRect
                         val cutLeft = dstLeft + cutout.left * dstW
                         val cutTop = dstTop + cutout.top * dstH
                         val cutW = cutout.width * dstW
@@ -862,54 +880,64 @@ fun ReaderViewport(
                         }
                     }
 
-                // Optional numbered panel sequence overlay
-                if (showPanelGuides && analysis != null) {
-                    val activePanelIndex = activePanelStep?.panelIndex
-                    analysis.panels.forEach { panel ->
-                        val pLeft = dstLeft + panel.bounds.left * dstW
-                        val pTop = dstTop + panel.bounds.top * dstH
-                        val pW = panel.bounds.width * dstW
-                        val pH = panel.bounds.height * dstH
-                        val isCurrentPanel = readingMode == ReadingMode.PANEL_BY_PANEL && panel.index == activePanelIndex
-
-                        drawRect(
-                            color = if (isCurrentPanel) accentColor else secondaryAccentColor.copy(alpha = 0.82f),
-                            topLeft = Offset(pLeft, pTop),
-                            size = Size(pW, pH),
-                            style = Stroke(width = if (isCurrentPanel) 3.dp.toPx() else 1.5.dp.toPx())
-                        )
-
-                        val badgeLabel = "${panel.index + 1}"
-                        val badgeLayout = textMeasurer.measure(
-                            text = badgeLabel,
-                            style = TextStyle(
-                                color = if (isCurrentPanel) onAccentColor else Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        val pad = 7.dp.toPx()
-                        val badgeW = badgeLayout.size.width + pad * 2
-                        val badgeH = badgeLayout.size.height + pad
-                        val badgeX = if (comicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) {
-                            (pLeft + pW - badgeW - 6.dp.toPx()).coerceAtLeast(pLeft)
+                    // Optional numbered sequence overlay (bubbles in Bubble Zoom, panels otherwise)
+                    if (showPanelGuides && analysis != null) {
+                        val guideBoxes: List<Pair<Int, NormalizedRect>> =
+                            if (readingMode == ReadingMode.BUBBLE_ZOOM && analysis.bubbles.isNotEmpty()) {
+                                analysis.bubbles.map { it.index to it.bounds }
+                            } else {
+                                analysis.panels.map { it.index to it.bounds }
+                            }
+                        val activeGuideIndex = if (readingMode == ReadingMode.BUBBLE_ZOOM) {
+                            activeBubbleStep?.bubbleIndex
                         } else {
-                            pLeft + 6.dp.toPx()
+                            activePanelStep?.panelIndex
                         }
-                        val badgeY = pTop + 6.dp.toPx()
-                        drawRoundRect(
-                            color = if (isCurrentPanel) accentColor else Color(0xCC16181D),
-                            topLeft = Offset(badgeX, badgeY),
-                            size = Size(badgeW, badgeH),
-                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                        )
-                        drawText(
-                            textLayoutResult = badgeLayout,
-                            topLeft = Offset(badgeX + pad, badgeY + pad * 0.45f)
-                        )
-                    }
 
-                }
+                        guideBoxes.forEach { (itemIndex, bounds) ->
+                            val pLeft = dstLeft + bounds.left * dstW
+                            val pTop = dstTop + bounds.top * dstH
+                            val pW = bounds.width * dstW
+                            val pH = bounds.height * dstH
+                            val isCurrent = readingMode != ReadingMode.FULL_PAGE && itemIndex == activeGuideIndex
+
+                            drawRect(
+                                color = if (isCurrent) accentColor else secondaryAccentColor.copy(alpha = 0.82f),
+                                topLeft = Offset(pLeft, pTop),
+                                size = Size(pW, pH),
+                                style = Stroke(width = if (isCurrent) 3.dp.toPx() else 1.5.dp.toPx())
+                            )
+
+                            val badgeLabel = "${itemIndex + 1}"
+                            val badgeLayout = textMeasurer.measure(
+                                text = badgeLabel,
+                                style = TextStyle(
+                                    color = if (isCurrent) onAccentColor else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            val pad = 7.dp.toPx()
+                            val badgeW = badgeLayout.size.width + pad * 2
+                            val badgeH = badgeLayout.size.height + pad
+                            val badgeX = if (comicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) {
+                                (pLeft + pW - badgeW - 6.dp.toPx()).coerceAtLeast(pLeft)
+                            } else {
+                                pLeft + 6.dp.toPx()
+                            }
+                            val badgeY = pTop + 6.dp.toPx()
+                            drawRoundRect(
+                                color = if (isCurrent) accentColor else Color(0xCC16181D),
+                                topLeft = Offset(badgeX, badgeY),
+                                size = Size(badgeW, badgeH),
+                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                            )
+                            drawText(
+                                textLayoutResult = badgeLayout,
+                                topLeft = Offset(badgeX + pad, badgeY + pad * 0.45f)
+                            )
+                        }
+                    }
                 }
             }
 

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -150,6 +151,7 @@ fun LibraryScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onLightweightBubbleModeChange: (Boolean) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -374,7 +376,8 @@ fun LibraryScreen(
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
-            onKeepScreenOnChange = onKeepScreenOnChange
+            onKeepScreenOnChange = onKeepScreenOnChange,
+            onLightweightBubbleModeChange = onLightweightBubbleModeChange
         )
     }
 }
@@ -1319,6 +1322,15 @@ private fun QuickDefaultsStrip(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("quick_mode_panel")
+                )
+                ModePillButton(
+                    selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
+                    label = "Bubble",
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("quick_mode_bubble")
                 )
             }
             Row(
