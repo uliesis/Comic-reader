@@ -199,16 +199,6 @@ fun ReadingModeSelectorBlock(
                     .weight(1f)
                     .testTag("mode_panel_by_panel_option")
             )
-            ModeChoiceCard(
-                selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
-                title = "Bubble Zoom",
-                subtitle = "Focus speech bubbles",
-                icon = Icons.Outlined.ChatBubbleOutline,
-                onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("mode_bubble_zoom_option")
-            )
         }
     }
 }
@@ -572,14 +562,6 @@ fun PreferencesBottomSheet(
                 subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
                 checked = preferences.keepScreenOn,
                 onCheckedChange = onKeepScreenOnChange
-            )
-
-            PreferenceSwitchRow(
-                title = "Modo ligero",
-                subtitle = "Force 640px bubble detection instead of 1024px (auto-enabled on low-power devices)",
-                checked = preferences.lightweightBubbleMode,
-                onCheckedChange = onLightweightBubbleModeChange,
-                modifier = Modifier.testTag("setting_lightweight_bubble_mode")
             )
         }
     }

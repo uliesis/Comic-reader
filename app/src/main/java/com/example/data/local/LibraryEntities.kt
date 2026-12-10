@@ -101,56 +101,5 @@ data class CustomPagePanelsEntity(
     }
 }
 
-@Entity(
-    tableName = "detected_page_bubbles",
-    primaryKeys = ["documentUri", "pageIndex"]
-)
-data class DetectedPageBubblesEntity(
-    val documentUri: String,
-    val pageIndex: Int,
-    val boxesJson: String,
-    val resolutionUsed: Int = 1024,
-    val updatedAt: Long = System.currentTimeMillis()
-) {
-    fun toNormalizedRects(): List<com.example.model.NormalizedRect> =
-        decodeBoxesJson(boxesJson)
 
-    companion object {
-        fun encodeBoxesJson(rects: List<com.example.model.NormalizedRect>): String {
-            val array = org.json.JSONArray()
-            for (r in rects) {
-                val c = r.clamped()
-                if (c.width < 0.01f || c.height < 0.01f) continue
-                val obj = org.json.JSONObject()
-                obj.put("l", c.left.toDouble())
-                obj.put("t", c.top.toDouble())
-                obj.put("r", c.right.toDouble())
-                obj.put("b", c.bottom.toDouble())
-                array.put(obj)
-            }
-            return array.toString()
-        }
-
-        fun decodeBoxesJson(json: String): List<com.example.model.NormalizedRect> {
-            if (json.isBlank()) return emptyList()
-            return runCatching {
-                val array = org.json.JSONArray(json)
-                buildList(array.length()) {
-                    for (i in 0 until array.length()) {
-                        val obj = array.optJSONObject(i) ?: continue
-                        val rect = com.example.model.NormalizedRect(
-                            left = obj.optDouble("l", 0.0).toFloat(),
-                            top = obj.optDouble("t", 0.0).toFloat(),
-                            right = obj.optDouble("r", 1.0).toFloat(),
-                            bottom = obj.optDouble("b", 1.0).toFloat()
-                        ).clamped()
-                        if (rect.width >= 0.01f && rect.height >= 0.01f) {
-                            add(rect)
-                        }
-                    }
-                }
-            }.getOrDefault(emptyList())
-        }
-    }
-}
 

@@ -241,9 +241,7 @@ fun ReaderViewport(
         panelHasManualPan = false
     }
 
-    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE ||
-        isFullPagePeek ||
-        (readingMode == ReadingMode.BUBBLE_ZOOM && analysis?.bubbles.isNullOrEmpty())
+    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE || isFullPagePeek
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -263,14 +261,8 @@ fun ReaderViewport(
         } else {
             null
         }
-        val activeBubbleStep = if (readingMode == ReadingMode.BUBBLE_ZOOM) {
-            analysis?.bubbleSteps?.getOrNull(currentStepIndex)
-        } else {
-            null
-        }
         val activeStepIsOverview = when (readingMode) {
             ReadingMode.PANEL_BY_PANEL -> activePanelStep?.isFullPageOverview == true
-            ReadingMode.BUBBLE_ZOOM -> activeBubbleStep == null || activeBubbleStep.isFullPageOverview
             ReadingMode.FULL_PAGE -> true
         }
 
@@ -278,9 +270,6 @@ fun ReaderViewport(
             isNormalFullPageMode || analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
             readingMode == ReadingMode.PANEL_BY_PANEL -> {
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
-            }
-            readingMode == ReadingMode.BUBBLE_ZOOM -> {
-                activeBubbleStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
             else -> NormalizedRect(0f, 0f, 1f, 1f)
         }
@@ -328,10 +317,7 @@ fun ReaderViewport(
             if (!isNormalFullPageMode && readingMode != ReadingMode.FULL_PAGE && !activeStepIsOverview) {
                 val targetW = (activeFocusRect.width * fittedW).coerceAtLeast(32f)
                 val targetH = (activeFocusRect.height * fittedH).coerceAtLeast(32f)
-                val maxZoom = if (readingMode == ReadingMode.BUBBLE_ZOOM) 9.5f else 4.5f
-                val wRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 1.0f else 0.92f
-                val hRatio = if (readingMode == ReadingMode.BUBBLE_ZOOM) 1.0f else 0.86f
-                val uprightZoom = min((boxW * wRatio) / targetW, (boxH * hRatio) / targetH).coerceIn(1f, maxZoom)
+                val uprightZoom = min((boxW * 0.92f) / targetW, (boxH * 0.86f) / targetH).coerceIn(1f, 4.5f)
                 val rotatedZoom = min((boxH * 0.92f) / targetW, (boxW * 0.88f) / targetH).coerceIn(1f, 4.5f)
                 val shouldRotate = readingMode == ReadingMode.PANEL_BY_PANEL &&
                     autoRotateWidePanels &&
@@ -880,19 +866,11 @@ fun ReaderViewport(
                         }
                     }
 
-                    // Optional numbered sequence overlay (bubbles in Bubble Zoom, panels otherwise)
+                    // Optional numbered sequence overlay
                     if (showPanelGuides && analysis != null) {
                         val guideBoxes: List<Pair<Int, NormalizedRect>> =
-                            if (readingMode == ReadingMode.BUBBLE_ZOOM && analysis.bubbles.isNotEmpty()) {
-                                analysis.bubbles.map { it.index to it.bounds }
-                            } else {
-                                analysis.panels.map { it.index to it.bounds }
-                            }
-                        val activeGuideIndex = if (readingMode == ReadingMode.BUBBLE_ZOOM) {
-                            activeBubbleStep?.bubbleIndex
-                        } else {
-                            activePanelStep?.panelIndex
-                        }
+                            analysis.panels.map { it.index to it.bounds }
+                        val activeGuideIndex = activePanelStep?.panelIndex
 
                         guideBoxes.forEach { (itemIndex, bounds) ->
                             val pLeft = dstLeft + bounds.left * dstW

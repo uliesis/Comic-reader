@@ -151,7 +151,6 @@ fun LibraryScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onLightweightBubbleModeChange: (Boolean) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -376,8 +375,7 @@ fun LibraryScreen(
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
-            onKeepScreenOnChange = onKeepScreenOnChange,
-            onLightweightBubbleModeChange = onLightweightBubbleModeChange
+            onKeepScreenOnChange = onKeepScreenOnChange
         )
     }
 }
@@ -1320,17 +1318,8 @@ private fun QuickDefaultsStrip(
                     icon = Icons.Outlined.ViewCarousel,
                     onClick = { onModeChange(ReadingMode.PANEL_BY_PANEL) },
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.1f)
                         .testTag("quick_mode_panel")
-                )
-                ModePillButton(
-                    selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
-                    label = "Bubble",
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_mode_bubble")
                 )
             }
             Row(

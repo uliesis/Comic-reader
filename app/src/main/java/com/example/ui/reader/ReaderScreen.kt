@@ -421,17 +421,7 @@ fun ReaderScreen(
                             )
                         }
 
-                        // Bubble Zoom quick icon button
-                        IconButton(
-                            onClick = { onReadingModeChange(ReadingMode.BUBBLE_ZOOM) },
-                            modifier = Modifier.testTag("reader_top_bubble_toggle")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChatBubbleOutline,
-                                contentDescription = "Toggle Bubble Zoom mode",
-                                tint = if (state.readingMode == ReadingMode.BUBBLE_ZOOM) colorScheme.primary else colorScheme.onSurface
-                            )
-                        }
+
 
                         if (state.readingMode != ReadingMode.FULL_PAGE) {
                             IconButton(
@@ -494,15 +484,7 @@ fun ReaderScreen(
                                 .weight(1f)
                                 .testTag("reader_mode_panel_button")
                         )
-                        ReaderQuickToggleChip(
-                            selected = state.readingMode == ReadingMode.BUBBLE_ZOOM,
-                            label = "Bubble",
-                            icon = Icons.Outlined.ChatBubbleOutline,
-                            onClick = { onReadingModeChange(ReadingMode.BUBBLE_ZOOM) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reader_mode_bubble_button")
-                        )
+
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.COMIC,
                             label = "L→R",
@@ -709,7 +691,7 @@ fun ReaderScreen(
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Show Sequence Numbers", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Display detected panels or bubbles with ${state.comicType.readingDirection.arrowLabel} numbers",
+                            text = "Display detected panels with ${state.comicType.readingDirection.arrowLabel} numbers",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -819,25 +801,7 @@ fun ReaderScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Modo ligero", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "Force 640px bubble detection instead of 1024px (auto-enabled on low-power devices)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.lightweightBubbleMode,
-                        onCheckedChange = { onLightweightBubbleModeChange(it) },
-                        modifier = Modifier.testTag("reader_setting_lightweight_bubble_mode")
-                    )
-                }
+
             }
         }
     }
@@ -929,15 +893,7 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
                 "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
             }
         }
-        ReadingMode.BUBBLE_ZOOM -> {
-            val bStep = state.analysis?.bubbleSteps?.getOrNull(state.currentStepIndex)
-            val bubbleCount = state.analysis?.bubbles?.size ?: 0
-            if (bStep == null || bStep.isFullPageOverview || bubbleCount == 0) {
-                "$pagePart • full"
-            } else {
-                "$pagePart • bubble ${(bStep.bubbleIndex ?: 0) + 1}/$bubbleCount"
-            }
-        }
+
     }
 }
 

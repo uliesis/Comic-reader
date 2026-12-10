@@ -84,7 +84,6 @@ fun PanelFlowNavHost(
                 onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
                 onEInkModeChange = libraryViewModel::setEInkMode,
                 onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
-                onLightweightBubbleModeChange = libraryViewModel::setLightweightBubbleMode,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -122,7 +121,6 @@ fun PanelFlowNavHost(
                 onPanelTransitionAnimatedChange = readerViewModel::setPanelTransitionAnimated,
                 onEInkModeChange = readerViewModel::setEInkMode,
                 onKeepScreenOnChange = readerViewModel::setKeepScreenOn,
-                onLightweightBubbleModeChange = readerViewModel::setLightweightBubbleMode,
                 onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
                 onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
