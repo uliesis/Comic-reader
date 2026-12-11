@@ -135,6 +135,42 @@ class PanelAndBubbleDetector(context: Context? = null) {
         )
     }
 
+    fun buildAnalysisFromRects(
+        pageIndex: Int,
+        imageWidth: Int,
+        imageHeight: Int,
+        rawRects: List<NormalizedRect>,
+        comicType: ComicType,
+        isCustom: Boolean
+    ): PageAnalysisResult {
+        val direction = comicType.readingDirection
+        val orderedRects = if (isCustom) {
+            rawRects.map { it.clamped() }.filter { it.width >= 0.02f && it.height >= 0.02f }
+        } else {
+            sortNormalizedRectsHierarchical(
+                rawRects.map { it.clamped() }.filter { it.width >= 0.02f && it.height >= 0.02f },
+                direction
+            )
+        }
+        val finalPanels = if (orderedRects.isEmpty()) {
+            listOf(NormalizedRect(0f, 0f, 1f, 1f))
+        } else {
+            orderedRects
+        }
+        val detectedPanels = finalPanels.mapIndexed { panelIdx, panelBounds ->
+            DetectedPanel(index = panelIdx, bounds = panelBounds)
+        }
+        val panelSteps = buildPanelSteps(detectedPanels, hasCustomPanels = isCustom)
+        return PageAnalysisResult(
+            pageIndex = pageIndex,
+            imageWidth = imageWidth.coerceAtLeast(1),
+            imageHeight = imageHeight.coerceAtLeast(1),
+            panels = detectedPanels,
+            panelSteps = panelSteps,
+            readingDirection = direction
+        )
+    }
+
     private fun buildPanelSteps(
         panels: List<DetectedPanel>,
         hasCustomPanels: Boolean = false

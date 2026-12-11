@@ -2,6 +2,7 @@ package com.example.ui.reader
 
 import android.app.Application
 import android.graphics.Bitmap
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.archive.OpenedBookSession
@@ -14,19 +15,23 @@ import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
-import com.example.model.ReadingDirection
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import kotlinx.coroutines.CancellationException
-import kotlin.math.max
-import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
 
+@Immutable
 data class ReaderUiState(
     val documentUri: String = "",
     val title: String = "",
@@ -47,7 +52,7 @@ data class ReaderUiState(
     val showPanelGuides: Boolean = false,
     val dimOutsidePanel: Boolean = true,
     val autoRotateWidePanels: Boolean = false,
-    val panelDragToPan: Boolean = false,
+    val panelSwipeAction: PanelSwipeAction = PanelSwipeAction.CHANGE_PANEL,
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
@@ -74,11 +79,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var activeSession: OpenedBookSession? = null
     private var pageLoadJob: Job? = null
     private var preloadJob: Job? = null
+    private var analysisJob: Job? = null
+    private var highResJob: Job? = null
     private var persistJob: Job? = null
     private var pendingAnalysisStepDelta: Int = 0
     private var configuredGuidedMode: ReadingMode = ReadingMode.PANEL_BY_PANEL
     private var lastGuidedPage: Int = -1
     private var lastGuidedStepIndex: Int = 0
+
+    @Volatile
+    private var viewportWidthPx: Int = 1440
+    @Volatile
+    private var viewportHeightPx: Int = 2160
 
     init {
         viewModelScope.launch {
@@ -88,7 +100,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         showPanelGuides = prefs.showPanelGuides,
                         dimOutsidePanel = prefs.dimOutsidePanel,
                         autoRotateWidePanels = prefs.autoRotateWidePanels,
-                        panelDragToPan = prefs.panelDragToPan,
+                        panelSwipeAction = prefs.panelSwipeAction,
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
@@ -100,13 +112,54 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    override fun onCleared() {
+        pageLoadJob?.cancel()
+        preloadJob?.cancel()
+        analysisJob?.cancel()
+        highResJob?.cancel()
+        persistJob?.cancel()
+        activeSession?.close()
+        activeSession = null
+        super.onCleared()
+    }
+
+    fun updateViewportSize(widthPx: Int, heightPx: Int) {
+        if (widthPx > 0 && heightPx > 0) {
+            viewportWidthPx = widthPx
+            viewportHeightPx = heightPx
+        }
+    }
+
+    fun requestHighResForZoom(pageIndex: Int) {
+        val session = activeSession ?: return
+        if (pageIndex != _uiState.value.currentPage || _uiState.value.isLoading) return
+        if (highResJob?.isActive == true) return
+        highResJob = viewModelScope.launch {
+            try {
+                val hiBmp = repository.decodePage(
+                    session = session,
+                    pageIndex = pageIndex,
+                    targetWidth = viewportWidthPx,
+                    targetHeight = viewportHeightPx,
+                    highRes = true
+                )
+                if (_uiState.value.currentPage == pageIndex && !hiBmp.isRecycled) {
+                    _uiState.update { it.copy(bitmap = hiBmp) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     fun loadBook(documentUri: String) {
         if ((activeSession?.documentUri == documentUri && _uiState.value.bitmap != null) ||
             (_uiState.value.documentUri == documentUri && pageLoadJob?.isActive == true)
         ) {
             return
         }
-        pageLoadJob?.cancel()
+        cancelActivePageWork()
         pageLoadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -118,6 +171,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val book = repository.observeBook(documentUri).first()
                 val prefs = repository.preferences.first()
+                if (activeSession?.documentUri != documentUri) {
+                    activeSession?.close()
+                    activeSession = null
+                }
                 val session = repository.openBookSession(documentUri)
                 activeSession = session
 
@@ -141,7 +198,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         showPanelGuides = prefs.showPanelGuides,
                         dimOutsidePanel = prefs.dimOutsidePanel,
                         autoRotateWidePanels = prefs.autoRotateWidePanels,
-                        panelDragToPan = prefs.panelDragToPan,
+                        panelSwipeAction = prefs.panelSwipeAction,
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
@@ -169,6 +226,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun cancelActivePageWork() {
+        pageLoadJob?.cancel()
+        preloadJob?.cancel()
+        analysisJob?.cancel()
+        highResJob?.cancel()
+    }
+
     private suspend fun loadPageInternal(
         session: OpenedBookSession,
         pageIndex: Int,
@@ -177,13 +241,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val safePage = pageIndex.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
         pendingAnalysisStepDelta = 0
+        preloadJob?.cancel()
+        analysisJob?.cancel()
+        highResJob?.cancel()
+
+        val initialCachedBmp = repository.getCachedPageBitmap(session, safePage)
+        val cachedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
+        val cachedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
+
         _uiState.update {
             it.copy(
                 currentPage = safePage,
+                bitmap = initialCachedBmp ?: it.bitmap,
+                adjacentPrevBitmap = cachedPrev,
+                adjacentNextBitmap = cachedNext,
                 analysis = null,
                 currentStepIndex = 0,
                 totalStepsOnPage = 1,
-                isLoading = true,
+                isLoading = initialCachedBmp == null,
                 isAnalyzing = false,
                 isFullPagePeek = false,
                 isEditingPanels = false,
@@ -197,54 +272,43 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         try {
-            val bitmap = repository.decodePage(session, safePage)
-            val cachedPrev = if (safePage > 0) repository.getCachedPageBitmap(session.documentUri, safePage - 1) else null
-            val cachedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session.documentUri, safePage + 1) else null
+            val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
+            val bitmap = repository.decodePage(
+                session = session,
+                pageIndex = safePage,
+                targetWidth = viewportWidthPx,
+                targetHeight = viewportHeightPx,
+                highRes = needHighRes
+            )
+            val refreshedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
+            val refreshedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
+
             _uiState.update {
                 it.copy(
                     bitmap = bitmap,
-                    adjacentPrevBitmap = cachedPrev,
-                    adjacentNextBitmap = cachedNext,
-                    isLoading = false,
-                    isAnalyzing = true
+                    adjacentPrevBitmap = refreshedPrev,
+                    adjacentNextBitmap = refreshedNext,
+                    isLoading = false
                 )
             }
+
+            // Preload adjacent pages (+1, +2, -1) in background without blocking Page 1 render
             preloadAdjacentPages(session, safePage)
 
             val currentSnapshot = _uiState.value
-            val comicType = currentSnapshot.comicType
-            val customPanels = repository.getCustomPagePanels(session.documentUri, safePage)
-            val baseAnalysis = detector.analyzePage(
-                bitmap = bitmap,
-                pageIndex = safePage,
-                comicType = comicType,
-                customPanels = customPanels
-            )
-
-            val analysis = baseAnalysis
-
-            val latestMode = _uiState.value.readingMode
-            val totalSteps = countStepsForMode(analysis, latestMode)
-            val baseStep = if (landOnLastStep) {
-                (totalSteps - 1).coerceAtLeast(0)
-            } else {
-                targetStep.coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
-            }
-            val resolvedStep = (baseStep + pendingAnalysisStepDelta)
-                .coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
-            pendingAnalysisStepDelta = 0
-
-            _uiState.update {
-                it.copy(
-                    analysis = analysis,
-                    currentStepIndex = resolvedStep,
-                    totalStepsOnPage = totalSteps,
-                    hasCustomPanelsOnPage = !customPanels.isNullOrEmpty(),
-                    isAnalyzing = false
+            if (currentSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL) {
+                runPanelAnalysisForPage(
+                    session = session,
+                    bitmap = bitmap,
+                    pageIndex = safePage,
+                    comicType = currentSnapshot.comicType,
+                    targetStep = targetStep,
+                    landOnLastStep = landOnLastStep
                 )
+            } else {
+                // Full Page mode skips ML panel detection until user switches to Panel Mode
+                persistProgress(safePage, 0, session.pageCount)
             }
-
-            persistProgress(safePage, resolvedStep, session.pageCount)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -258,27 +322,120 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun runPanelAnalysisForPage(
+        session: OpenedBookSession,
+        bitmap: Bitmap,
+        pageIndex: Int,
+        comicType: ComicType,
+        targetStep: Int = 0,
+        landOnLastStep: Boolean = false
+    ) {
+        _uiState.update { it.copy(isAnalyzing = true) }
+
+        val customPanels = repository.getCustomPagePanels(session.documentUri, pageIndex)
+        val analysis = if (!customPanels.isNullOrEmpty()) {
+            withContext(Dispatchers.Default) {
+                detector.buildAnalysisFromRects(
+                    pageIndex = pageIndex,
+                    imageWidth = bitmap.width,
+                    imageHeight = bitmap.height,
+                    rawRects = customPanels,
+                    comicType = comicType,
+                    isCustom = true
+                )
+            }
+        } else {
+            val cachedDetected = repository.getCachedDetectedPanels(
+                documentUri = session.documentUri,
+                fileSizeBytes = session.fileSizeBytes,
+                lastModifiedAt = session.lastModifiedAt,
+                pageIndex = pageIndex
+            )
+            if (!cachedDetected.isNullOrEmpty()) {
+                withContext(Dispatchers.Default) {
+                    detector.buildAnalysisFromRects(
+                        pageIndex = pageIndex,
+                        imageWidth = bitmap.width,
+                        imageHeight = bitmap.height,
+                        rawRects = cachedDetected,
+                        comicType = comicType,
+                        isCustom = false
+                    )
+                }
+            } else {
+                val detected = detector.analyzePage(
+                    bitmap = bitmap,
+                    pageIndex = pageIndex,
+                    comicType = comicType,
+                    customPanels = null
+                )
+                repository.saveCachedDetectedPanels(
+                    documentUri = session.documentUri,
+                    fileSizeBytes = session.fileSizeBytes,
+                    lastModifiedAt = session.lastModifiedAt,
+                    pageIndex = pageIndex,
+                    panels = detected.panels.map { it.bounds }
+                )
+                detected
+            }
+        }
+
+        if (_uiState.value.currentPage != pageIndex) return
+
+        val latestMode = _uiState.value.readingMode
+        val totalSteps = countStepsForMode(analysis, latestMode)
+        val baseStep = if (landOnLastStep) {
+            (totalSteps - 1).coerceAtLeast(0)
+        } else {
+            targetStep.coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
+        }
+        val resolvedStep = (baseStep + pendingAnalysisStepDelta)
+            .coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
+        pendingAnalysisStepDelta = 0
+
+        _uiState.update {
+            it.copy(
+                analysis = analysis,
+                currentStepIndex = resolvedStep,
+                totalStepsOnPage = totalSteps,
+                hasCustomPanelsOnPage = !customPanels.isNullOrEmpty(),
+                isAnalyzing = false
+            )
+        }
+
+        persistProgress(pageIndex, resolvedStep, session.pageCount)
+    }
+
+    /**
+     * Preloads at most 2 next pages (+1, +2) and 1 previous page (-1) in reading progression.
+     * Cancels cleanly if user flips pages rapidly.
+     */
     private fun preloadAdjacentPages(session: OpenedBookSession, currentPage: Int) {
         preloadJob?.cancel()
+        val targetW = viewportWidthPx
+        val targetH = viewportHeightPx
+        val useHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
+
         preloadJob = viewModelScope.launch {
-            val next = currentPage + 1
-            if (next < session.pageCount) {
+            val targets = listOf(currentPage + 1, currentPage + 2, currentPage - 1)
+                .filter { it in 0 until session.pageCount }
+
+            for (targetPage in targets) {
+                ensureActive()
+                if (_uiState.value.currentPage != currentPage) return@launch
                 try {
-                    val nextBmp = repository.decodePage(session, next)
+                    val decoded = repository.decodePage(
+                        session = session,
+                        pageIndex = targetPage,
+                        targetWidth = targetW,
+                        targetHeight = targetH,
+                        highRes = useHighRes
+                    )
                     if (_uiState.value.currentPage == currentPage) {
-                        _uiState.update { it.copy(adjacentNextBitmap = nextBmp) }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                }
-            }
-            val prev = currentPage - 1
-            if (prev >= 0) {
-                try {
-                    val prevBmp = repository.decodePage(session, prev)
-                    if (_uiState.value.currentPage == currentPage) {
-                        _uiState.update { it.copy(adjacentPrevBitmap = prevBmp) }
+                        when (targetPage) {
+                            currentPage + 1 -> _uiState.update { it.copy(adjacentNextBitmap = decoded) }
+                            currentPage - 1 -> _uiState.update { it.copy(adjacentPrevBitmap = decoded) }
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -292,9 +449,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val session = activeSession ?: return
 
-        if (state.isLoading) {
-            return
-        }
+        if (state.isLoading) return
         if (state.isAnalyzing && state.readingMode != ReadingMode.FULL_PAGE) {
             if (pendingAnalysisStepDelta < 1) {
                 pendingAnalysisStepDelta += 1
@@ -325,9 +480,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val session = activeSession ?: return
 
-        if (state.isLoading) {
-            return
-        }
+        if (state.isLoading) return
         if (state.isAnalyzing && state.readingMode != ReadingMode.FULL_PAGE) {
             if (pendingAnalysisStepDelta > -1) {
                 pendingAnalysisStepDelta -= 1
@@ -352,12 +505,33 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun jumpToPage(pageIndex: Int) {
+    fun turnPageNext() {
+        val state = _uiState.value
         val session = activeSession ?: return
-        if (pageIndex == _uiState.value.currentPage) return
+        if (state.isLoading || state.currentPage + 1 >= state.pageCount) return
         pageLoadJob?.cancel()
         pageLoadJob = viewModelScope.launch {
-            loadPageInternal(session, pageIndex, targetStep = 0)
+            loadPageInternal(session, state.currentPage + 1, targetStep = 0)
+        }
+    }
+
+    fun turnPagePrevious() {
+        val state = _uiState.value
+        val session = activeSession ?: return
+        if (state.isLoading || state.currentPage <= 0) return
+        pageLoadJob?.cancel()
+        pageLoadJob = viewModelScope.launch {
+            loadPageInternal(session, state.currentPage - 1, targetStep = 0)
+        }
+    }
+
+    fun jumpToPage(pageIndex: Int) {
+        val session = activeSession ?: return
+        val clamped = pageIndex.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
+        if (clamped == _uiState.value.currentPage) return
+        pageLoadJob?.cancel()
+        pageLoadJob = viewModelScope.launch {
+            loadPageInternal(session, clamped, targetStep = 0)
         }
     }
 
@@ -402,10 +576,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 currentStepIndex = mappedStep,
                 totalStepsOnPage = totalSteps,
                 isFullPagePeek = false,
-                isAnalyzing = it.isAnalyzing,
                 isEditingPanels = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.isEditingPanels else false
             )
         }
+
+        val session = activeSession
+        val bmp = state.bitmap
+        if (targetMode == ReadingMode.PANEL_BY_PANEL && session != null && bmp != null && !bmp.isRecycled) {
+            requestHighResForZoom(state.currentPage)
+            if (analysis == null) {
+                analysisJob?.cancel()
+                val desiredStep = if (lastGuidedPage == state.currentPage) lastGuidedStepIndex else 0
+                analysisJob = viewModelScope.launch {
+                    runPanelAnalysisForPage(
+                        session = session,
+                        bitmap = bmp,
+                        pageIndex = state.currentPage,
+                        comicType = state.comicType,
+                        targetStep = desiredStep
+                    )
+                }
+            }
+        }
+
         viewModelScope.launch {
             if (state.documentUri.isNotBlank()) {
                 repository.updateBookReadingSettings(state.documentUri, targetMode, state.comicType)
@@ -437,7 +630,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 comicType = type,
-                isAnalyzing = true,
                 isFullPagePeek = false,
                 directionToastMessage = banner
             )
@@ -447,33 +639,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             if (state.documentUri.isNotBlank()) {
                 repository.updateBookReadingSettings(state.documentUri, state.readingMode, type)
             }
+            val session = activeSession
             val bmp = state.bitmap
-            if (bmp != null && !bmp.isRecycled) {
-                val customPanels = if (state.documentUri.isNotBlank()) {
-                    repository.getCustomPagePanels(state.documentUri, state.currentPage)
-                } else {
-                    null
-                }
-                val reanalyzed = detector.analyzePage(
-                    bitmap = bmp,
-                    pageIndex = state.currentPage,
-                    comicType = type,
-                    customPanels = customPanels
-                )
-
-                val totalSteps = countStepsForMode(reanalyzed, _uiState.value.readingMode)
-                _uiState.update {
-                    it.copy(
-                        analysis = reanalyzed,
-                        currentStepIndex = 0,
-                        totalStepsOnPage = totalSteps,
-                        hasCustomPanelsOnPage = !customPanels.isNullOrEmpty(),
-                        isAnalyzing = false
+            if (state.readingMode == ReadingMode.PANEL_BY_PANEL && session != null && bmp != null && !bmp.isRecycled) {
+                analysisJob?.cancel()
+                analysisJob = viewModelScope.launch {
+                    runPanelAnalysisForPage(
+                        session = session,
+                        bitmap = bmp,
+                        pageIndex = state.currentPage,
+                        comicType = type,
+                        targetStep = 0
                     )
                 }
-                persistProgress(state.currentPage, 0, state.pageCount)
-            } else {
-                _uiState.update { it.copy(isAnalyzing = false) }
             }
         }
     }
@@ -502,10 +680,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.setAutoRotateWidePanels(next) }
     }
 
-    fun togglePanelDragToPan() {
-        val next = !_uiState.value.panelDragToPan
-        _uiState.update { it.copy(panelDragToPan = next) }
-        viewModelScope.launch { repository.setPanelDragToPan(next) }
+    fun setPanelSwipeAction(action: PanelSwipeAction) {
+        _uiState.update { it.copy(panelSwipeAction = action) }
+        viewModelScope.launch { repository.setPanelSwipeAction(action) }
     }
 
     fun setDoubleTapZoomScale(scale: Float) {
@@ -534,12 +711,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
     }
 
-
-
     fun getCachedPageThumbnail(pageIndex: Int): Bitmap? {
-        val docUri = activeSession?.documentUri ?: _uiState.value.documentUri
-        if (docUri.isBlank()) return null
-        return repository.getCachedThumbnailBitmap(docUri, pageIndex)
+        val session = activeSession ?: return null
+        return repository.getCachedThumbnailBitmap(session, pageIndex)
     }
 
     suspend fun loadPageThumbnail(pageIndex: Int): Bitmap? {
@@ -741,6 +915,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     forceAutoDetect = true
                 )
                 val freshRects = fresh.panels.map { it.bounds.clamped() }
+                activeSession?.let { sess ->
+                    repository.saveCachedDetectedPanels(
+                        documentUri = sess.documentUri,
+                        fileSizeBytes = sess.fileSizeBytes,
+                        lastModifiedAt = sess.lastModifiedAt,
+                        pageIndex = state.currentPage,
+                        panels = freshRects
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         editablePanels = freshRects,
@@ -792,6 +975,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     customPanels = if (clearCustom) null else cleanedPanels,
                     forceAutoDetect = clearCustom
                 )
+                if (clearCustom) {
+                    activeSession?.let { sess ->
+                        repository.saveCachedDetectedPanels(
+                            documentUri = sess.documentUri,
+                            fileSizeBytes = sess.fileSizeBytes,
+                            lastModifiedAt = sess.lastModifiedAt,
+                            pageIndex = state.currentPage,
+                            panels = rebuilt.panels.map { it.bounds }
+                        )
+                    }
+                }
                 val totalSteps = countStepsForMode(rebuilt, _uiState.value.readingMode)
                 val selectedPanelIdx = state.selectedEditPanelIndex
                     .coerceIn(0, (rebuilt.panels.size - 1).coerceAtLeast(0))

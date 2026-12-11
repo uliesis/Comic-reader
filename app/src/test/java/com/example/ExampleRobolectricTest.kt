@@ -360,4 +360,174 @@ class ExampleRobolectricTest {
             setPixels(pixels, 0, w, 0, 0, w, h)
         }
     }
+
+    @Test
+    fun `panel swipe action enum and Room page index and detected panels cache round-trip cleanly`() = runBlocking {
+        val prefs = com.example.data.local.ReaderPreferences()
+        assertEquals(com.example.model.PanelSwipeAction.CHANGE_PANEL, prefs.panelSwipeAction)
+        assertEquals(false, prefs.panelDragToPan)
+        assertEquals(
+            listOf(
+                com.example.model.PanelSwipeAction.CHANGE_PAGE,
+                com.example.model.PanelSwipeAction.CHANGE_PANEL,
+                com.example.model.PanelSwipeAction.DRAG_TO_PAN
+            ),
+            com.example.model.PanelSwipeAction.entries
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.AppDatabase::class.java
+        ).allowMainThreadQueries().build()
+        val dao = db.libraryDao()
+
+        val uri = "content://comics/heavy_500.cbz"
+        val entries = (1..500).map { i ->
+            com.example.model.PageIndexEntry(
+                entryName = "page_${i.toString().padStart(4, '0')}.png",
+                uncompressedSize = 1024L,
+                entryIndex = i - 1
+            )
+        }
+        dao.upsertBookPageIndex(
+            com.example.data.local.BookPageIndexEntity(
+                documentUri = uri,
+                fileSizeBytes = 50_000_000L,
+                lastModifiedAt = 123456789L,
+                format = "CBZ",
+                entriesJson = com.example.data.local.BookPageIndexEntity.encodeEntriesJson(entries),
+                updatedAt = 1000L
+            )
+        )
+
+        val cachedIndex = dao.getBookPageIndex(uri)
+        assertEquals(500, cachedIndex?.toEntries()?.size)
+        assertEquals("page_0001.png", cachedIndex?.toEntries()?.first()?.entryName)
+        assertEquals("page_0500.png", cachedIndex?.toEntries()?.last()?.entryName)
+
+        val panelRects = listOf(
+            com.example.model.NormalizedRect(0.05f, 0.05f, 0.95f, 0.45f),
+            com.example.model.NormalizedRect(0.05f, 0.50f, 0.95f, 0.95f)
+        )
+        dao.upsertDetectedPagePanels(
+            com.example.data.local.DetectedPagePanelsEntity(
+                documentUri = uri,
+                pageIndex = 0,
+                fileSizeBytes = 50_000_000L,
+                lastModifiedAt = 123456789L,
+                panelsJson = com.example.data.local.CustomPagePanelsEntity.encodeCustomPanelsJson(panelRects),
+                updatedAt = 2000L
+            )
+        )
+        val restoredPanels = dao.getDetectedPagePanels(uri, 0)
+        assertEquals(2, restoredPanels?.toNormalizedRects()?.size)
+
+        val detector = PanelAndBubbleDetector()
+        val analysis = detector.buildAnalysisFromRects(
+            pageIndex = 0,
+            imageWidth = 400,
+            imageHeight = 600,
+            rawRects = restoredPanels!!.toNormalizedRects(),
+            comicType = ComicType.MANGA,
+            isCustom = true
+        )
+        assertTrue(analysis.panelSteps.first().isFullPageOverview)
+        assertEquals(false, analysis.panelSteps[1].isFullPageOverview)
+        assertTrue(analysis.panelSteps.last().isFullPageOverview)
+
+        // Batch commit transaction inserts new books and deletes missing/stale ones cleanly
+        val book1 = com.example.data.local.ComicBookEntity(
+            documentUri = "uri://1",
+            folderUri = "folder://a",
+            title = "Issue 1",
+            fileName = "01.cbz",
+            format = "CBZ",
+            fileSizeBytes = 100L,
+            lastModifiedAt = 10L,
+            pageCount = 0
+        )
+        val book2 = book1.copy(documentUri = "uri://2", title = "Issue 2", fileName = "02.cbz")
+        dao.commitFolderScanBatch(
+            folder = com.example.data.local.LinkedFolderEntity("folder://a", "Comics", 100L, 100L, 2),
+            booksToUpsert = listOf(book1, book2),
+            removedBookUris = emptyList(),
+            staleCacheBookUris = emptyList()
+        )
+        assertEquals(2, dao.getBooksForFolderOnce("folder://a").size)
+
+        dao.commitFolderScanBatch(
+            folder = com.example.data.local.LinkedFolderEntity("folder://a", "Comics", 100L, 200L, 1),
+            booksToUpsert = listOf(book1),
+            removedBookUris = listOf("uri://2"),
+            staleCacheBookUris = listOf("uri://1")
+        )
+        assertEquals(listOf("uri://1"), dao.getBooksForFolderOnce("folder://a").map { it.documentUri })
+
+        db.close()
+    }
+
+    @Test
+    fun `500-page CBZ archive opens via ZipFile index and decodes only requested pages and cover`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val archiveFile = java.io.File.createTempFile("heavy_500_test_", ".cbz", context.cacheDir)
+        try {
+            val tinyBmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.rgb(220, 40, 40))
+            }
+            val pngBytes = java.io.ByteArrayOutputStream().use { baos ->
+                tinyBmp.compress(Bitmap.CompressFormat.PNG, 90, baos)
+                baos.toByteArray()
+            }
+            tinyBmp.recycle()
+
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(archiveFile)).use { zos ->
+                // Write entries in reversed order to verify natural sorting of 500 entries
+                for (i in 500 downTo 1) {
+                    val name = "img_${i}.png"
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(pngBytes)
+                    zos.closeEntry()
+                }
+            }
+
+            val reader = com.example.data.archive.ComicArchiveReader(context)
+            val uriString = android.net.Uri.fromFile(archiveFile).toString()
+            val session = reader.openSession(
+                documentUri = uriString,
+                fileSizeBytes = archiveFile.length(),
+                lastModifiedAt = archiveFile.lastModified()
+            )
+            assertEquals(500, session.pageCount)
+            assertEquals("img_1.png", session.pageEntries.first().entryName)
+            assertEquals("img_10.png", session.pageEntries[9].entryName)
+            assertEquals("img_500.png", session.pageEntries.last().entryName)
+
+            val (coverPath, format) = reader.extractCoverThumbnailOnly(
+                documentUri = uriString,
+                hintFormat = com.example.model.ArchiveFormat.CBZ,
+                fileSizeBytes = archiveFile.length(),
+                lastModifiedAt = archiveFile.lastModified(),
+                targetWidthPx = 180,
+                targetHeightPx = 260
+            )
+            assertEquals(com.example.model.ArchiveFormat.CBZ, format)
+            assertTrue(coverPath != null && java.io.File(coverPath).exists())
+
+            val p0 = reader.decodePage(session, 0, targetWidth = 400, targetHeight = 600, highRes = false)
+            val p499 = reader.decodePage(session, 499, targetWidth = 400, targetHeight = 600, highRes = false)
+            assertTrue(p0.width > 0 && p499.width > 0)
+            assertEquals(
+                1,
+                com.example.data.archive.ComicArchiveReader.calculateInSampleSize(400, 600, 400, 600)
+            )
+            assertEquals(
+                8,
+                com.example.data.archive.ComicArchiveReader.calculateInSampleSize(3200, 4800, 400, 600)
+            )
+            session.close()
+        } finally {
+            archiveFile.delete()
+        }
+    }
 }

@@ -29,18 +29,24 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SlowMotionVideo
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,6 +71,7 @@ import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import kotlin.math.abs
 
@@ -460,14 +467,13 @@ fun PreferencesBottomSheet(
     onShowGuidesChange: (Boolean) -> Unit,
     onDimOutsideChange: (Boolean) -> Unit,
     onAutoRotateWidePanelsChange: (Boolean) -> Unit,
-    onPanelDragToPanChange: (Boolean) -> Unit,
+    onPanelSwipeActionChange: (PanelSwipeAction) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
-    onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onLightweightBubbleModeChange: (Boolean) -> Unit = {}
+    onKeepScreenOnChange: (Boolean) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -541,11 +547,9 @@ fun PreferencesBottomSheet(
                 onCheckedChange = onAutoRotateWidePanelsChange
             )
 
-            PreferenceSwitchRow(
-                title = "Drag to Pan in Panel Mode",
-                subtitle = "On: drag moves the image freely • Off: drag changes panel",
-                checked = preferences.panelDragToPan,
-                onCheckedChange = onPanelDragToPanChange
+            PanelSwipeActionDropdownBlock(
+                selectedAction = preferences.panelSwipeAction,
+                onSelectAction = onPanelSwipeActionChange
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -811,6 +815,100 @@ private fun PreferenceSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PanelSwipeActionDropdownBlock(
+    selectedAction: PanelSwipeAction,
+    onSelectAction: (PanelSwipeAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.TouchApp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Swipe Gesture in Panel Mode",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Text(
+            text = selectedAction.description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = selectedAction.label,
+                onValueChange = {},
+                readOnly = true,
+                singleLine = true,
+                trailingIcon = {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                },
+                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .testTag("panel_swipe_action_dropdown")
+            )
+
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                PanelSwipeAction.entries.forEach { option ->
+                    val optionTag = when (option) {
+                        PanelSwipeAction.CHANGE_PAGE -> "panel_swipe_option_change_page"
+                        PanelSwipeAction.CHANGE_PANEL -> "panel_swipe_option_change_panel"
+                        PanelSwipeAction.DRAG_TO_PAN -> "panel_swipe_option_drag_to_pan"
+                    }
+                    val isSelected = option == selectedAction
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Text(
+                                    text = option.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSelectAction(option)
+                            expanded = false
+                        },
+                        modifier = Modifier.testTag(optionTag)
+                    )
+                }
+            }
+        }
     }
 }
 

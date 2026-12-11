@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
@@ -35,6 +37,13 @@ enum class PageTurnAnimation(val label: String, val description: String) {
     NONE("None", "Instant page change")
 }
 
+enum class PanelSwipeAction(val label: String, val description: String) {
+    CHANGE_PAGE("Change page", "Swipe switches directly to next or previous page"),
+    CHANGE_PANEL("Change panel", "Swipe advances to next or previous panel"),
+    DRAG_TO_PAN("Drag to pan in panel mode", "Drag moves the image freely inside the panel")
+}
+
+@Immutable
 data class NormalizedRect(
     val left: Float,
     val top: Float,
@@ -69,11 +78,13 @@ data class NormalizedRect(
     }
 }
 
+@Immutable
 data class DetectedPanel(
     val index: Int,
     val bounds: NormalizedRect
 )
 
+@Immutable
 data class PanelFocusStep(
     val stepIndex: Int,
     val panelIndex: Int?,
@@ -81,6 +92,7 @@ data class PanelFocusStep(
     val isFullPageOverview: Boolean
 )
 
+@Immutable
 data class PageAnalysisResult(
     val pageIndex: Int,
     val imageWidth: Int,
@@ -88,4 +100,11 @@ data class PageAnalysisResult(
     val panels: List<DetectedPanel>,
     val panelSteps: List<PanelFocusStep>,
     val readingDirection: ReadingDirection
+)
+
+@Immutable
+data class PageIndexEntry(
+    val entryName: String,
+    val uncompressedSize: Long = -1L,
+    val entryIndex: Int = -1
 )

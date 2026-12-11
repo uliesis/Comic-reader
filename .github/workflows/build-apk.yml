@@ -28,15 +28,27 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
 
-      # El build debug del proyecto firma con debug.keystore, que no esta
-      # en el repo (esta en .gitignore). Se genera aqui con los valores
-      # estandar de Android para que assembleDebug no falle.
-      - name: Generate debug keystore
+      # El build debug firma siempre con el debug.keystore fijo rastreado en la raíz
+      # del repositorio para que las actualizaciones de la APK conserven la firma.
+      - name: Verify debug keystore
         run: |
-          keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore ]; then
+            echo "::error::Missing debug.keystore at repository root. CI refuses to generate an ephemeral debug keystore." >&2
+            exit 1
+          fi
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      - name: Print APK signing certificate SHA-256
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_PATH" | grep -E "Signer #1 certificate SHA-256|Signer #1 certificate DN"
+          else
+            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA256:|Owner:"
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

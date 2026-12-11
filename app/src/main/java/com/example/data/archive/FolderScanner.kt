@@ -5,15 +5,27 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.model.ArchiveFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DiscoveredComicFile(
     val documentUri: String,
     val fileName: String,
     val title: String,
     val format: ArchiveFormat,
-    val fileSizeBytes: Long
+    val fileSizeBytes: Long,
+    val lastModifiedAt: Long
 )
 
 data class FolderScanResult(
@@ -23,117 +35,232 @@ data class FolderScanResult(
 
 class FolderScanner(private val context: Context) {
 
-    suspend fun scanTreeFolder(treeUri: Uri): FolderScanResult = withContext(Dispatchers.IO) {
-        val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
-        val displayName = rootDoc?.name?.takeIf { it.isNotBlank() }
-            ?: treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
-            ?: "Linked Folder"
+    suspend fun scanTreeFolder(
+        treeUri: Uri,
+        onProgress: ((discoveredCount: Int) -> Unit)? = null
+    ): FolderScanResult {
+        val (displayName, rawDiscovered) = withContext(Dispatchers.IO) {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val resolvedName = queryFolderDisplayName(treeUri, rootDocId)
+                ?: treeUri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')
+                ?: "Linked Folder"
 
-        val discovered = mutableListOf<DiscoveredComicFile>()
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val discovered = Collections.synchronizedList(mutableListOf<DiscoveredComicFile>())
+            val visited = ConcurrentHashMap.newKeySet<String>()
+            val seenDocUris = ConcurrentHashMap.newKeySet<String>()
+            val scanSemaphore = Semaphore(SCAN_CONCURRENCY)
+            val discoveredCounter = AtomicInteger(0)
+            var usedFastQuery = false
 
-        // Fast recursive query using DocumentsContract
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        queue.add(rootDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
 
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
-        )
+            suspend fun scanDirectoryLevel(dirIds: List<String>) {
+                var currentLevel = dirIds.filter { visited.add(it) }
+                while (currentLevel.isNotEmpty()) {
+                    coroutineContext.ensureActive()
+                    val nextLevel = Collections.synchronizedList(mutableListOf<String>())
+                    coroutineScope {
+                        currentLevel.map { dirId ->
+                            async(Dispatchers.IO) {
+                                scanSemaphore.withPermit {
+                                    ensureActive()
+                                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
+                                    try {
+                                        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                                            usedFastQuery = true
+                                            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                                            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                                            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                                            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                                            val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-        var usedFastQuery = false
-        while (queue.isNotEmpty()) {
-            val currentDocId = queue.removeFirst()
-            if (!visited.add(currentDocId)) continue
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, currentDocId)
-            try {
-                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                    usedFastQuery = true
-                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                                            while (cursor.moveToNext()) {
+                                                ensureActive()
+                                                val docId = if (idCol >= 0) cursor.getString(idCol) else continue
+                                                val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "" else ""
+                                                val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
+                                                val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                                                val lastModified = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
 
-                    while (cursor.moveToNext()) {
-                        val docId = if (idCol >= 0) cursor.getString(idCol) else continue
-                        val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "" else ""
-                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
-                        val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
-
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            if (!name.startsWith(".")) {
-                                queue.addLast(docId)
+                                                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                                    if (!name.startsWith(".")) {
+                                                        nextLevel.add(docId)
+                                                    }
+                                                } else {
+                                                    val format = detectComicFormat(name, mime)
+                                                    if (format != null) {
+                                                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
+                                                        if (seenDocUris.add(docUri)) {
+                                                            discovered.add(
+                                                                DiscoveredComicFile(
+                                                                    documentUri = docUri,
+                                                                    fileName = name,
+                                                                    title = cleanTitle(name),
+                                                                    format = format,
+                                                                    fileSizeBytes = size,
+                                                                    lastModifiedAt = lastModified
+                                                                )
+                                                            )
+                                                            onProgress?.invoke(discoveredCounter.incrementAndGet())
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: SecurityException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        // Ignore single unreadable subfolder; keep scanning sibling folders
+                                    }
+                                }
                             }
-                        } else {
-                            val format = detectComicFormat(name, mime)
-                            if (format != null) {
-                                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                                discovered.add(
-                                    DiscoveredComicFile(
-                                        documentUri = docUri.toString(),
-                                        fileName = name,
-                                        title = cleanTitle(name),
-                                        format = format,
-                                        fileSizeBytes = size
-                                    )
-                                )
-                            }
-                        }
+                        }.awaitAll()
                     }
+                    currentLevel = nextLevel.filter { visited.add(it) }
                 }
-            } catch (e: SecurityException) {
-                throw e
-            } catch (_: Exception) {
-                // Fall back to DocumentFile below if provider throws on query
             }
+
+            scanDirectoryLevel(listOf(rootDocId))
+
+            if (!usedFastQuery) {
+                val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
+                if (rootDoc != null) {
+                    scanWithDocumentFile(rootDoc, discovered, seenDocUris, onProgress, discoveredCounter)
+                }
+            }
+
+            resolvedName to discovered.toList()
         }
 
-        if (!usedFastQuery && rootDoc != null) {
-            scanWithDocumentFile(rootDoc, discovered)
+        val sorted = withContext(Dispatchers.Default) {
+            rawDiscovered.sortedWith(compareBy(NaturalOrderComparator) { it.title })
         }
 
-        FolderScanResult(
+        return FolderScanResult(
             folderDisplayName = displayName,
-            files = discovered.sortedWith(compareBy(NaturalOrderComparator) { it.title })
+            files = sorted
         )
     }
 
+    private fun queryFolderDisplayName(treeUri: Uri, rootDocId: String): String? {
+        return try {
+            val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            context.contentResolver.query(rootUri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (col >= 0) cursor.getString(col)?.takeIf { it.isNotBlank() } else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun inspectSingleFile(uri: Uri): DiscoveredComicFile? {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return null
+            val name = file.name
+            val format = detectComicFormat(name, "") ?: ArchiveFormat.CBZ
+            return DiscoveredComicFile(
+                documentUri = uri.toString(),
+                fileName = name,
+                title = cleanTitle(name),
+                format = format,
+                fileSizeBytes = file.length(),
+                lastModifiedAt = file.lastModified()
+            )
+        }
+
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        try {
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                    val name = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                        ?: uri.lastPathSegment?.substringAfterLast('/')
+                        ?: "comic.cbz"
+                    val mime = (if (mimeCol >= 0) cursor.getString(mimeCol) else null)
+                        ?: context.contentResolver.getType(uri)
+                        ?: ""
+                    val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                    val lastMod = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) else 0L
+                    val format = detectComicFormat(name, mime) ?: ArchiveFormat.CBZ
+                    return DiscoveredComicFile(
+                        documentUri = uri.toString(),
+                        fileName = name,
+                        title = cleanTitle(name),
+                        format = format,
+                        fileSizeBytes = size,
+                        lastModifiedAt = lastMod
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
         val doc = DocumentFile.fromSingleUri(context, uri)
         val name = doc?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "comic.cbz"
         val mime = doc?.type ?: context.contentResolver.getType(uri) ?: ""
         val format = detectComicFormat(name, mime) ?: ArchiveFormat.CBZ
-        val size = doc?.length() ?: 0L
         return DiscoveredComicFile(
             documentUri = uri.toString(),
             fileName = name,
             title = cleanTitle(name),
             format = format,
-            fileSizeBytes = size
+            fileSizeBytes = doc?.length() ?: 0L,
+            lastModifiedAt = doc?.lastModified() ?: 0L
         )
     }
 
-    private fun scanWithDocumentFile(dir: DocumentFile, out: MutableList<DiscoveredComicFile>) {
+    private fun scanWithDocumentFile(
+        dir: DocumentFile,
+        out: MutableList<DiscoveredComicFile>,
+        seenDocUris: MutableSet<String>,
+        onProgress: ((Int) -> Unit)?,
+        counter: AtomicInteger
+    ) {
         for (child in dir.listFiles()) {
             val name = child.name ?: continue
             if (name.startsWith(".")) continue
             if (child.isDirectory) {
-                scanWithDocumentFile(child, out)
+                scanWithDocumentFile(child, out, seenDocUris, onProgress, counter)
             } else if (child.isFile) {
                 val format = detectComicFormat(name, child.type ?: "")
                 if (format != null) {
-                    out.add(
-                        DiscoveredComicFile(
-                            documentUri = child.uri.toString(),
-                            fileName = name,
-                            title = cleanTitle(name),
-                            format = format,
-                            fileSizeBytes = child.length()
+                    val uriStr = child.uri.toString()
+                    if (seenDocUris.add(uriStr)) {
+                        out.add(
+                            DiscoveredComicFile(
+                                documentUri = uriStr,
+                                fileName = name,
+                                title = cleanTitle(name),
+                                format = format,
+                                fileSizeBytes = child.length(),
+                                lastModifiedAt = child.lastModified()
+                            )
                         )
-                    )
+                        onProgress?.invoke(counter.incrementAndGet())
+                    }
                 }
             }
         }
@@ -158,5 +285,9 @@ class FolderScanner(private val context: Context) {
             .replace('_', ' ')
             .trim()
             .ifEmpty { fileName }
+    }
+
+    companion object {
+        private const val SCAN_CONCURRENCY = 3
     }
 }

@@ -2,21 +2,27 @@ package com.example.ui.library
 
 import android.app.Application
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
+import com.example.data.repository.ImportProgressState
 import com.example.data.repository.LibraryRepository
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,6 +77,7 @@ fun filterAndSortLibraryBooks(
     }
 }
 
+@Immutable
 data class LibraryUiState(
     val folders: List<LinkedFolderEntity> = emptyList(),
     val books: List<ComicBookEntity> = emptyList(),
@@ -83,6 +90,7 @@ data class LibraryUiState(
     val activeStatusFilter: LibraryStatusFilter = LibraryStatusFilter.ALL,
     val sortOrder: LibrarySortOrder = LibrarySortOrder.TITLE,
     val isScanning: Boolean = false,
+    val importProgress: ImportProgressState = ImportProgressState(),
     val statusMessage: String? = null,
     val bookForSetup: ComicBookEntity? = null
 )
@@ -99,6 +107,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
 
+    private var activeImportJob: Job? = null
+
     private data class QuerySortState(
         val query: String,
         val filter: LibraryFilter,
@@ -108,6 +118,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private data class ActionState(
         val scanning: Boolean,
+        val progress: ImportProgressState,
         val status: String?,
         val setupBook: ComicBookEntity?
     )
@@ -123,10 +134,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val actionFlow = combine(
         isScanning,
+        repository.importProgress,
         statusMessage,
         bookForSetup
-    ) { s, m, b ->
-        ActionState(s, m, b)
+    ) { s, p, m, b ->
+        ActionState(s, p, m, b)
     }
 
     init {
@@ -172,14 +184,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             activeStatusFilter = qs.statusFilter,
             sortOrder = qs.sort,
             isScanning = action.scanning,
+            importProgress = action.progress,
             statusMessage = action.status,
             bookForSetup = action.setupBook
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = LibraryUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = LibraryUiState()
+        )
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
@@ -209,8 +224,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         bookForSetup.value = null
     }
 
-    fun linkFolder(treeUri: Uri) {
+    fun requestBookCover(book: ComicBookEntity, targetWidthPx: Int = 260, targetHeightPx: Int = 380) {
+        if (book.coverPath != null) return
         viewModelScope.launch {
+            repository.ensureCoverThumbnail(book, targetWidthPx, targetHeightPx)
+        }
+    }
+
+    fun cancelImport() {
+        activeImportJob?.cancel()
+    }
+
+    fun linkFolder(treeUri: Uri) {
+        activeImportJob?.cancel()
+        activeImportJob = viewModelScope.launch {
             isScanning.update { true }
             try {
                 val count = repository.linkAndScanFolder(treeUri)
@@ -219,8 +246,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     "Linked folder and found $count ${if (count == 1) "volume" else "volumes"}."
                 }
-            } catch (e: CancellationException) {
-                throw e
+            } catch (_: CancellationException) {
+                statusMessage.value = "Folder import cancelled."
             } catch (_: SecurityException) {
                 statusMessage.value = "Storage access was denied for this folder. Please re-select the folder using Link Folder."
             } catch (e: Exception) {
@@ -232,13 +259,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun rescanAllFolders() {
-        viewModelScope.launch {
+        activeImportJob?.cancel()
+        activeImportJob = viewModelScope.launch {
             isScanning.update { true }
             try {
                 val count = repository.rescanAllFolders()
                 statusMessage.value = "Library synced: $count ${if (count == 1) "volume" else "volumes"} ready."
-            } catch (e: CancellationException) {
-                throw e
+            } catch (_: CancellationException) {
+                statusMessage.value = "Library rescan cancelled."
             } catch (e: Exception) {
                 statusMessage.value = e.localizedMessage ?: "Could not rescan linked folders."
             } finally {
@@ -269,7 +297,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importSingleFile(uri: Uri, onReady: (String) -> Unit) {
-        viewModelScope.launch {
+        activeImportJob?.cancel()
+        activeImportJob = viewModelScope.launch {
             isScanning.update { true }
             try {
                 val imported = repository.importSingleFile(uri)
@@ -278,8 +307,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     statusMessage.value = "Could not open the selected CBZ/CBR file."
                 }
-            } catch (e: CancellationException) {
-                throw e
+            } catch (_: CancellationException) {
+                statusMessage.value = "File import cancelled."
             } catch (e: Exception) {
                 statusMessage.value = e.localizedMessage ?: "Failed to import file."
             } finally {
@@ -319,8 +348,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setAutoRotateWidePanels(enabled) }
     }
 
-    fun setPanelDragToPan(enabled: Boolean) {
-        viewModelScope.launch { repository.setPanelDragToPan(enabled) }
+    fun setPanelSwipeAction(action: PanelSwipeAction) {
+        viewModelScope.launch { repository.setPanelSwipeAction(action) }
     }
 
     fun setThemeMode(mode: AppThemeMode) {

@@ -80,6 +80,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -103,13 +105,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.local.ComicBookEntity
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import java.io.File
+import kotlin.math.roundToInt
 
 private enum class LibraryTab(
     val label: String,
@@ -144,13 +150,15 @@ fun LibraryScreen(
     onShowGuidesChange: (Boolean) -> Unit,
     onDimOutsideChange: (Boolean) -> Unit,
     onAutoRotateWidePanelsChange: (Boolean) -> Unit,
-    onPanelDragToPanChange: (Boolean) -> Unit,
+    onPanelSwipeActionChange: (PanelSwipeAction) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit = { _, _, _ -> },
+    onCancelImport: () -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -227,12 +235,13 @@ fun LibraryScreen(
                 .padding(innerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (state.isScanning) {
-                    LinearProgressIndicator(
+                if (state.isScanning || state.importProgress.isImporting) {
+                    ImportProgressBanner(
+                        progress = state.importProgress,
+                        onCancel = onCancelImport,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding(),
-                        color = MaterialTheme.colorScheme.primary
+                            .statusBarsPadding()
                     )
                 }
 
@@ -251,7 +260,8 @@ fun LibraryScreen(
                             onLinkFolder = { folderPickerLauncher.launch(null) },
                             onOpenSingleFile = { singleFileLauncher.launch(arrayOf("*/*")) },
                             onOpenBook = onOpenBook,
-                            onOpenBookSetup = onOpenBookSetup
+                            onOpenBookSetup = onOpenBookSetup,
+                            onRequestCover = onRequestCover
                         )
                     }
 
@@ -261,6 +271,7 @@ fun LibraryScreen(
                             onOpenPrefsSheet = { showPrefsSheet = true },
                             onOpenBook = onOpenBook,
                             onOpenBookSetup = onOpenBookSetup,
+                            onRequestCover = onRequestCover,
                             onGoToLibrary = { activeTab = LibraryTab.LIBRARY }
                         )
                     }
@@ -273,7 +284,8 @@ fun LibraryScreen(
                             onStatusFilterChange = onStatusFilterChange,
                             onOpenPrefsSheet = { showPrefsSheet = true },
                             onOpenBook = onOpenBook,
-                            onOpenBookSetup = onOpenBookSetup
+                            onOpenBookSetup = onOpenBookSetup,
+                            onRequestCover = onRequestCover
                         )
                     }
 
@@ -369,7 +381,7 @@ fun LibraryScreen(
             onShowGuidesChange = onShowGuidesChange,
             onDimOutsideChange = onDimOutsideChange,
             onAutoRotateWidePanelsChange = onAutoRotateWidePanelsChange,
-            onPanelDragToPanChange = onPanelDragToPanChange,
+            onPanelSwipeActionChange = onPanelSwipeActionChange,
             onThemeModeChange = onThemeModeChange,
             onDoubleTapZoomChange = onDoubleTapZoomChange,
             onPageTurnAnimationChange = onPageTurnAnimationChange,
@@ -377,6 +389,74 @@ fun LibraryScreen(
             onEInkModeChange = onEInkModeChange,
             onKeepScreenOnChange = onKeepScreenOnChange
         )
+    }
+}
+
+@Composable
+private fun ImportProgressBanner(
+    progress: com.example.data.repository.ImportProgressState,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        color = colorScheme.surfaceVariant,
+        tonalElevation = 2.dp,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val statusText = buildString {
+                    if (progress.phaseLabel.isNotBlank()) {
+                        append(progress.phaseLabel)
+                    } else {
+                        append("Importing comics")
+                    }
+                    if (progress.folderName.isNotBlank()) {
+                        append(" • ")
+                        append(progress.folderName)
+                    }
+                    if (progress.totalCount > 0) {
+                        append(" (${progress.processedCount}/${progress.totalCount})")
+                    } else if (progress.discoveredCount > 0) {
+                        append(" (${progress.discoveredCount} found)")
+                    }
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("cancel_import_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+            val fraction = progress.fraction
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colorScheme.primary
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colorScheme.primary
+                )
+            }
+        }
     }
 }
 
@@ -473,7 +553,8 @@ private fun LibraryHomeContent(
     onLinkFolder: () -> Unit,
     onOpenSingleFile: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
-    onOpenBookSetup: (ComicBookEntity) -> Unit
+    onOpenBookSetup: (ComicBookEntity) -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
@@ -550,7 +631,8 @@ private fun LibraryHomeContent(
                             ComicBookCoverTile(
                                 book = book,
                                 onClick = { onOpenBook(book) },
-                                onOpenSetup = { onOpenBookSetup(book) }
+                                onOpenSetup = { onOpenBookSetup(book) },
+                                onRequestCover = onRequestCover
                             )
                         }
                     }
@@ -635,7 +717,7 @@ private fun FilterAndSortRow(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(LibraryStatusFilter.entries) { status ->
+            items(LibraryStatusFilter.entries, key = { it.name }) { status ->
                 val selected = activeStatus == status
                 Surface(
                     onClick = { onStatusChange(status) },
@@ -718,7 +800,8 @@ private fun FilterAndSortRow(
 private fun ComicBookCoverTile(
     book: ComicBookEntity,
     onClick: () -> Unit,
-    onOpenSetup: () -> Unit
+    onOpenSetup: () -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val type = book.comicTypeEnum()
@@ -739,9 +822,8 @@ private fun ComicBookCoverTile(
                 )
         ) {
             BookCoverThumbnail(
-                coverPath = book.coverPath,
-                title = book.title,
-                format = book.format,
+                book = book,
+                onRequestCover = onRequestCover,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -815,6 +897,7 @@ private fun ReadingTabContent(
     onOpenPrefsSheet: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit,
     onGoToLibrary: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -887,7 +970,8 @@ private fun ReadingTabContent(
                             ContinueReadingCard(
                                 book = resumeBook,
                                 onContinue = { onOpenBook(resumeBook) },
-                                onConfigure = { onOpenBookSetup(resumeBook) }
+                                onConfigure = { onOpenBookSetup(resumeBook) },
+                                onRequestCover = onRequestCover
                             )
                         }
                     }
@@ -904,7 +988,8 @@ private fun ReadingTabContent(
                         ComicBookCoverTile(
                             book = book,
                             onClick = { onOpenBook(book) },
-                            onOpenSetup = { onOpenBookSetup(book) }
+                            onOpenSetup = { onOpenBookSetup(book) },
+                            onRequestCover = onRequestCover
                         )
                     }
                 }
@@ -921,7 +1006,8 @@ private fun SearchTabContent(
     onStatusFilterChange: (LibraryStatusFilter) -> Unit,
     onOpenPrefsSheet: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
-    onOpenBookSetup: (ComicBookEntity) -> Unit
+    onOpenBookSetup: (ComicBookEntity) -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
@@ -965,7 +1051,7 @@ private fun SearchTabContent(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(LibraryStatusFilter.entries) { status ->
+            items(LibraryStatusFilter.entries, key = { it.name }) { status ->
                 val selected = state.activeStatusFilter == status
                 Surface(
                     onClick = { onStatusFilterChange(status) },
@@ -1028,7 +1114,8 @@ private fun SearchTabContent(
                         ComicBookCoverTile(
                             book = book,
                             onClick = { onOpenBook(book) },
-                            onOpenSetup = { onOpenBookSetup(book) }
+                            onOpenSetup = { onOpenBookSetup(book) },
+                            onRequestCover = onRequestCover
                         )
                     }
                 }
@@ -1396,7 +1483,8 @@ private fun ModePillButton(
 private fun ContinueReadingCard(
     book: ComicBookEntity,
     onContinue: () -> Unit,
-    onConfigure: () -> Unit
+    onConfigure: () -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
     val mode = book.readingModeEnum()
     val type = book.comicTypeEnum()
@@ -1417,9 +1505,8 @@ private fun ContinueReadingCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             BookCoverThumbnail(
-                coverPath = book.coverPath,
-                title = book.title,
-                format = book.format,
+                book = book,
+                onRequestCover = onRequestCover,
                 modifier = Modifier
                     .width(76.dp)
                     .aspectRatio(0.68f)
@@ -1507,49 +1594,75 @@ private fun ContinueReadingCard(
 
 @Composable
 private fun BookCoverThumbnail(
-    coverPath: String?,
-    title: String,
-    format: String,
+    book: ComicBookEntity,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val file = coverPath?.let { File(it) }?.takeIf { it.exists() }
-    if (file != null) {
-        AsyncImage(
-            model = file,
-            contentDescription = stringResource(R.string.cd_book_cover),
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.primaryContainer
-                    )
-                )
-            ),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(12.dp)
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier) {
+        val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceIn(120, 420)
+        val heightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceIn(160, 620)
+        val coverPath = book.coverPath
+
+        LaunchedEffect(book.documentUri, book.fileSizeBytes, book.lastModifiedAt, coverPath, widthPx, heightPx) {
+            if (coverPath == null) {
+                onRequestCover(book, widthPx, heightPx)
+            }
+        }
+
+        var loadError by remember(coverPath) { mutableStateOf(false) }
+
+        if (coverPath != null && !loadError) {
+            val imageRequest = remember(context, coverPath, widthPx, heightPx) {
+                ImageRequest.Builder(context)
+                    .data(File(coverPath))
+                    .size(widthPx, heightPx)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = stringResource(R.string.cd_book_cover),
+                contentScale = ContentScale.Crop,
+                onError = { loadError = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.primaryContainer
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = format,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Text(
+                        text = book.format,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }

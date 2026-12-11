@@ -4,16 +4,24 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import com.example.model.ArchiveFormat
+import com.example.model.PageIndexEntry
 import com.github.junrar.Archive
 import com.github.junrar.exception.UnsupportedRarV5Exception
+import com.github.junrar.rarfile.FileHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -21,88 +29,242 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import kotlin.coroutines.coroutineContext
+import kotlin.math.max
 
 class UnsupportedArchiveException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class ArchivePermissionException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-data class OpenedBookSession(
-    val documentUri: String,
-    val archiveFile: File,
-    val detectedFormat: ArchiveFormat,
-    val pageEntries: List<String>
-) {
-    val pageCount: Int get() = pageEntries.size
-}
-
-data class ScanMetadata(
-    val pageCount: Int,
-    val coverPath: String?,
-    val format: ArchiveFormat
+data class CachedPageIndexData(
+    val format: ArchiveFormat,
+    val entries: List<PageIndexEntry>
 )
+
+class OpenedBookSession(
+    val documentUri: String,
+    val fileSizeBytes: Long,
+    val lastModifiedAt: Long,
+    val detectedFormat: ArchiveFormat,
+    val pageEntries: List<PageIndexEntry>,
+    private val zipFile: ZipFile? = null,
+    private val pfd: ParcelFileDescriptor? = null,
+    private val rarArchive: Archive? = null,
+    private val rarHeadersByName: Map<String, FileHeader> = emptyMap(),
+    private val localArchiveFile: File? = null
+) : Closeable {
+    val pageCount: Int get() = pageEntries.size
+    val ioMutex = Mutex()
+    @Volatile
+    private var closed = false
+
+    fun isClosed(): Boolean = closed
+
+    fun zipHandle(): ZipFile? = zipFile
+    fun rarHandle(): Archive? = rarArchive
+    fun rarHeader(entryName: String): FileHeader? = rarHeadersByName[entryName]
+    fun archiveFileOrNull(): File? = localArchiveFile
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { zipFile?.close() }
+        runCatching { rarArchive?.close() }
+        runCatching { pfd?.close() }
+    }
+}
 
 class ComicArchiveReader(private val context: Context) {
 
     private val archiveCacheDir = File(context.cacheDir, "archive_cache").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
     private val openMutex = Mutex()
-    private val decodeMutex = Mutex()
+    private val pageDecodeMutex = Mutex()
+    private val thumbnailSemaphore = Semaphore(2)
 
-    private val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
-        ((Runtime.getRuntime().maxMemory() / 1024L).toInt() / 4).coerceIn(16384, 98304)
+    private val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(32768)
+
+    // Byte-bounded page bitmap cache (~1/8 of heap)
+    val bitmapCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
+        (maxMemoryKb / 8).coerceIn(16384, 65536)
     ) {
         override fun sizeOf(key: String, value: Bitmap): Int {
-            return (value.byteCount / 1024).coerceAtLeast(1)
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
         }
     }
 
-    private val thumbnailCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(12288) {
+    // Separate small-dimension thumbnail cache
+    val thumbnailCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
+        (maxMemoryKb / 32).coerceIn(4096, 10240)
+    ) {
         override fun sizeOf(key: String, value: Bitmap): Int {
-            return (value.byteCount / 1024).coerceAtLeast(1)
+            return (value.allocationByteCount / 1024).coerceAtLeast(1)
         }
     }
 
-    suspend fun openSession(documentUri: String, hintFormat: ArchiveFormat? = null): OpenedBookSession =
-        withContext(Dispatchers.IO) {
-            openMutex.withLock {
-                val uri = Uri.parse(documentUri)
-                val cachedFile = ensureCachedArchive(uri)
-                val detectedFormat = sniffFormat(cachedFile, hintFormat)
-                val entries = listImageEntries(cachedFile, detectedFormat)
+    suspend fun openSession(
+        documentUri: String,
+        hintFormat: ArchiveFormat? = null,
+        fileSizeBytes: Long = 0L,
+        lastModifiedAt: Long = 0L,
+        cachedIndex: CachedPageIndexData? = null
+    ): OpenedBookSession = openMutex.withLock {
+        val uri = Uri.parse(documentUri)
+        val expectedFormat = cachedIndex?.format ?: withContext(Dispatchers.IO) {
+            sniffFormatFromUri(uri, hintFormat ?: ArchiveFormat.CBZ)
+        }
+
+        when (expectedFormat) {
+            ArchiveFormat.CBZ -> {
+                val (zip, pfd, localFile) = withContext(Dispatchers.IO) {
+                    openZipRandomAccess(uri, fileSizeBytes, lastModifiedAt)
+                }
+                val entries = if (cachedIndex != null && cachedIndex.entries.isNotEmpty()) {
+                    cachedIndex.entries
+                } else {
+                    val rawEntries = withContext(Dispatchers.IO) {
+                        extractZipIndexEntries(zip)
+                    }
+                    withContext(Dispatchers.Default) {
+                        rawEntries.sortedWith(compareBy(NaturalOrderComparator) { it.entryName })
+                    }
+                }
                 if (entries.isEmpty()) {
+                    runCatching { zip.close() }
+                    runCatching { pfd?.close() }
                     throw UnsupportedArchiveException("No readable comic image pages were found inside this archive.")
                 }
                 OpenedBookSession(
                     documentUri = documentUri,
-                    archiveFile = cachedFile,
-                    detectedFormat = detectedFormat,
-                    pageEntries = entries
+                    fileSizeBytes = fileSizeBytes,
+                    lastModifiedAt = lastModifiedAt,
+                    detectedFormat = ArchiveFormat.CBZ,
+                    pageEntries = entries,
+                    zipFile = zip,
+                    pfd = pfd,
+                    localArchiveFile = localFile
+                )
+            }
+
+            ArchiveFormat.CBR -> {
+                val rarFile = withContext(Dispatchers.IO) {
+                    ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
+                }
+                // Sniff again on file in case renamed CBR was actually CBZ
+                val actualFormat = withContext(Dispatchers.IO) {
+                    sniffFormatFromFile(rarFile, ArchiveFormat.CBR)
+                }
+                if (actualFormat == ArchiveFormat.CBZ) {
+                    val zip = withContext(Dispatchers.IO) { ZipFile(rarFile) }
+                    val entries = if (cachedIndex != null && cachedIndex.entries.isNotEmpty()) {
+                        cachedIndex.entries
+                    } else {
+                        val rawEntries = withContext(Dispatchers.IO) { extractZipIndexEntries(zip) }
+                        withContext(Dispatchers.Default) {
+                            rawEntries.sortedWith(compareBy(NaturalOrderComparator) { it.entryName })
+                        }
+                    }
+                    if (entries.isEmpty()) {
+                        runCatching { zip.close() }
+                        throw UnsupportedArchiveException("No readable comic image pages were found inside this archive.")
+                    }
+                    return@withLock OpenedBookSession(
+                        documentUri = documentUri,
+                        fileSizeBytes = fileSizeBytes,
+                        lastModifiedAt = lastModifiedAt,
+                        detectedFormat = ArchiveFormat.CBZ,
+                        pageEntries = entries,
+                        zipFile = zip,
+                        localArchiveFile = rarFile
+                    )
+                }
+
+                val (archive, headerMap, rawEntries) = withContext(Dispatchers.IO) {
+                    openRarArchiveAndIndex(rarFile)
+                }
+                val entries = if (cachedIndex != null && cachedIndex.entries.isNotEmpty()) {
+                    cachedIndex.entries
+                } else {
+                    withContext(Dispatchers.Default) {
+                        rawEntries.sortedWith(compareBy(NaturalOrderComparator) { it.entryName })
+                    }
+                }
+                if (entries.isEmpty()) {
+                    runCatching { archive.close() }
+                    throw UnsupportedArchiveException("No readable comic image pages were found inside this archive.")
+                }
+                OpenedBookSession(
+                    documentUri = documentUri,
+                    fileSizeBytes = fileSizeBytes,
+                    lastModifiedAt = lastModifiedAt,
+                    detectedFormat = ArchiveFormat.CBR,
+                    pageEntries = entries,
+                    rarArchive = archive,
+                    rarHeadersByName = headerMap,
+                    localArchiveFile = rarFile
                 )
             }
         }
+    }
 
     suspend fun decodePage(
         session: OpenedBookSession,
         pageIndex: Int,
-        maxDimension: Int = 3400
-    ): Bitmap = withContext(Dispatchers.IO) {
+        targetWidth: Int = 1440,
+        targetHeight: Int = 2160,
+        highRes: Boolean = false
+    ): Bitmap {
         if (pageIndex !in session.pageEntries.indices) {
             throw IndexOutOfBoundsException("Page $pageIndex out of bounds (${session.pageCount})")
         }
-        val cacheKey = "${session.documentUri}#$pageIndex"
-        bitmapCache.get(cacheKey)?.let { cached ->
-            if (!cached.isRecycled) return@withContext cached
+        val fitKey = buildPageCacheKey(session.documentUri, session.fileSizeBytes, session.lastModifiedAt, pageIndex, highRes = false)
+        val hiKey = buildPageCacheKey(session.documentUri, session.fileSizeBytes, session.lastModifiedAt, pageIndex, highRes = true)
+
+        bitmapCache.get(hiKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        if (!highRes) {
+            bitmapCache.get(fitKey)?.let { cached ->
+                if (!cached.isRecycled) return cached
+            }
         }
 
-        decodeMutex.withLock {
-            bitmapCache.get(cacheKey)?.let { cached ->
+        val reqW = if (highRes) {
+            max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+        } else {
+            targetWidth.coerceIn(720, 2200)
+        }
+        val reqH = if (highRes) {
+            max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+        } else {
+            targetHeight.coerceIn(960, 2600)
+        }
+
+        return pageDecodeMutex.withLock {
+            coroutineContext.ensureActive()
+            bitmapCache.get(hiKey)?.let { cached ->
                 if (!cached.isRecycled) return@withLock cached
             }
-            val entryName = session.pageEntries[pageIndex]
-            val imageBytes = extractEntryBytes(session.archiveFile, session.detectedFormat, entryName)
-            val bitmap = decodeSampledBitmap(imageBytes, maxDimension)
-                ?: throw UnsupportedArchiveException("Failed to decode image page: $entryName")
-            bitmapCache.put(cacheKey, bitmap)
+            if (!highRes) {
+                bitmapCache.get(fitKey)?.let { cached ->
+                    if (!cached.isRecycled) return@withLock cached
+                }
+            }
+
+            val entry = session.pageEntries[pageIndex]
+            val bitmap = decodeSessionEntryBitmap(
+                session = session,
+                entry = entry,
+                reqWidth = reqW,
+                reqHeight = reqH
+            ) ?: throw UnsupportedArchiveException("Failed to decode image page: ${entry.entryName}")
+
+            if (highRes) {
+                bitmapCache.put(hiKey, bitmap)
+                bitmapCache.remove(fitKey)
+            } else {
+                bitmapCache.put(fitKey, bitmap)
+            }
             bitmap
         }
     }
@@ -110,120 +272,395 @@ class ComicArchiveReader(private val context: Context) {
     suspend fun decodePageThumbnail(
         session: OpenedBookSession,
         pageIndex: Int,
-        maxDimension: Int = 200
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        if (pageIndex !in session.pageEntries.indices) return@withContext null
-        val thumbKey = "${session.documentUri}#thumb#$pageIndex"
+        targetSizePx: Int = 180
+    ): Bitmap? {
+        if (pageIndex !in session.pageEntries.indices) return null
+        val thumbKey = buildThumbCacheKey(session.documentUri, session.fileSizeBytes, session.lastModifiedAt, pageIndex)
         thumbnailCache.get(thumbKey)?.let { cached ->
-            if (!cached.isRecycled) return@withContext cached
+            if (!cached.isRecycled) return cached
         }
-        runCatching {
-            val entryName = session.pageEntries[pageIndex]
-            val imageBytes = extractEntryBytes(session.archiveFile, session.detectedFormat, entryName)
-            val bitmap = decodeSampledBitmap(imageBytes, maxDimension) ?: return@runCatching null
-            thumbnailCache.put(thumbKey, bitmap)
-            bitmap
-        }.getOrNull()
-    }
 
-    fun getCachedPageBitmap(documentUri: String, pageIndex: Int): Bitmap? {
-        val bmp = bitmapCache.get("$documentUri#$pageIndex")
-        return if (bmp != null && !bmp.isRecycled) bmp else null
-    }
-
-    fun getCachedThumbnailBitmap(documentUri: String, pageIndex: Int): Bitmap? {
-        val bmp = thumbnailCache.get("$documentUri#thumb#$pageIndex")
-        return if (bmp != null && !bmp.isRecycled) bmp else null
-    }
-
-    suspend fun extractScanMetadata(
-        documentUri: String,
-        hintFormat: ArchiveFormat
-    ): ScanMetadata = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(documentUri)
-        val hash = sha256(documentUri)
-        val coverFile = File(coversDir, "$hash.jpg")
-
-        // Peek magic bytes first to detect renamed archives accurately
-        val format = sniffFormatFromUri(uri, hintFormat)
-
-        return@withContext when (format) {
-            ArchiveFormat.CBZ -> extractCbzMetadataFast(uri, coverFile)
-            ArchiveFormat.CBR -> extractCbrMetadata(uri, coverFile)
-        }
-    }
-
-    private fun extractCbzMetadataFast(uri: Uri, coverFile: File): ScanMetadata {
-        val imageNames = mutableListOf<String>()
-        var bestEntryName: String? = null
-        var bestEntryBytes: ByteArray? = null
-
-        try {
-            val stream = if (uri.scheme == "file") {
-                uri.path?.let { FileInputStream(File(it)) }
-            } else {
-                context.contentResolver.openInputStream(uri)
+        return thumbnailSemaphore.withPermit {
+            coroutineContext.ensureActive()
+            thumbnailCache.get(thumbKey)?.let { cached ->
+                if (!cached.isRecycled) return@withPermit cached
             }
-            stream?.use { input ->
-                ZipInputStream(input.buffered()).use { zis ->
-                    var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null) {
-                        val name = entry.name
-                        if (!entry.isDirectory && isSupportedImageEntry(name)) {
-                            imageNames.add(name)
-                            if (bestEntryName == null || NaturalOrderComparator.compare(name, bestEntryName!!) < 0) {
-                                // Read candidate cover bytes only if smaller natural-order name
-                                val bytes = readStreamBytes(zis)
-                                if (bytes.isNotEmpty()) {
-                                    bestEntryName = name
-                                    bestEntryBytes = bytes
-                                }
+            runCatching {
+                val entry = session.pageEntries[pageIndex]
+                val bitmap = decodeSessionEntryBitmap(
+                    session = session,
+                    entry = entry,
+                    reqWidth = targetSizePx,
+                    reqHeight = targetSizePx
+                ) ?: return@runCatching null
+                thumbnailCache.put(thumbKey, bitmap)
+                bitmap
+            }.getOrNull()
+        }
+    }
+
+    fun getCachedPageBitmap(
+        documentUri: String,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        pageIndex: Int
+    ): Bitmap? {
+        val hiKey = buildPageCacheKey(documentUri, fileSizeBytes, lastModifiedAt, pageIndex, highRes = true)
+        bitmapCache.get(hiKey)?.let { if (!it.isRecycled) return it }
+        val fitKey = buildPageCacheKey(documentUri, fileSizeBytes, lastModifiedAt, pageIndex, highRes = false)
+        bitmapCache.get(fitKey)?.let { if (!it.isRecycled) return it }
+        return null
+    }
+
+    fun getCachedThumbnailBitmap(
+        documentUri: String,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        pageIndex: Int
+    ): Bitmap? {
+        val key = buildThumbCacheKey(documentUri, fileSizeBytes, lastModifiedAt, pageIndex)
+        val bmp = thumbnailCache.get(key)
+        return if (bmp != null && !bmp.isRecycled) bmp else null
+    }
+
+    /**
+     * Extracts ONLY the cover (first natural-order image) decoded directly to a small thumbnail.
+     * Never decompresses all pages and never throws to abort library import.
+     */
+    suspend fun extractCoverThumbnailOnly(
+        documentUri: String,
+        hintFormat: ArchiveFormat,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        targetWidthPx: Int = 260,
+        targetHeightPx: Int = 380
+    ): Pair<String?, ArchiveFormat> {
+        val uri = Uri.parse(documentUri)
+        val hash = sha256("$documentUri#$fileSizeBytes#$lastModifiedAt")
+        val coverFile = File(coversDir, "$hash.jpg")
+        if (coverFile.exists() && coverFile.length() > 0L) {
+            return coverFile.absolutePath to hintFormat
+        }
+
+        val format = withContext(Dispatchers.IO) {
+            runCatching { sniffFormatFromUri(uri, hintFormat) }.getOrDefault(hintFormat)
+        }
+
+        val coverPath = when (format) {
+            ArchiveFormat.CBZ -> extractCbzCoverOnly(uri, coverFile, targetWidthPx, targetHeightPx)
+            ArchiveFormat.CBR -> extractCbrCoverOnly(uri, fileSizeBytes, lastModifiedAt, coverFile, targetWidthPx, targetHeightPx)
+        }
+        return coverPath to format
+    }
+
+    private suspend fun extractCbzCoverOnly(
+        uri: Uri,
+        coverFile: File,
+        targetWidthPx: Int,
+        targetHeightPx: Int
+    ): String? {
+        // 1. Try direct random-access ZipFile (file:// or seekable SAF FD) -> reads ONLY central directory + 1st image!
+        val seekablePair = withContext(Dispatchers.IO) {
+            runCatching { openZipRandomAccessIfSeekable(uri) }.getOrNull()
+        }
+        if (seekablePair != null) {
+            val (zip, pfd) = seekablePair
+            return try {
+                val firstEntryName = withContext(Dispatchers.Default) {
+                    var best: String? = null
+                    val entriesEnum = zip.entries()
+                    while (entriesEnum.hasMoreElements()) {
+                        coroutineContext.ensureActive()
+                        val entry = entriesEnum.nextElement()
+                        if (!entry.isDirectory && isSupportedImageEntry(entry.name)) {
+                            if (best == null || NaturalOrderComparator.compare(entry.name, best) < 0) {
+                                best = entry.name
                             }
                         }
-                        zis.closeEntry()
-                        entry = zis.nextEntry
+                    }
+                    best
+                } ?: return null
+
+                withContext(Dispatchers.IO) {
+                    val entry = zip.getEntry(firstEntryName) ?: return@withContext null
+                    val thumb = decodeZipEntrySampledBitmap(zip, entry, targetWidthPx, targetHeightPx)
+                        ?: return@withContext null
+                    saveThumbnailBitmap(thumb, coverFile)
+                }
+            } finally {
+                runCatching { zip.close() }
+                runCatching { pfd?.close() }
+            }
+        }
+
+        // 2. Fallback for non-seekable SAF providers: stream only until first image entry is found (avoid copying 500 pages)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { raw ->
+                    ZipInputStream(BufferedInputStream(raw, 32 * 1024)).use { zis ->
+                        var bestName: String? = null
+                        var bestBytes: ByteArray? = null
+                        var checkedImages = 0
+                        var entry: ZipEntry? = zis.nextEntry
+                        while (entry != null) {
+                            coroutineContext.ensureActive()
+                            val name = entry.name
+                            if (!entry.isDirectory && isSupportedImageEntry(name)) {
+                                checkedImages++
+                                if (bestName == null || NaturalOrderComparator.compare(name, bestName!!) < 0) {
+                                    val bytes = readStreamBytes(zis)
+                                    if (bytes.isNotEmpty()) {
+                                        bestName = name
+                                        bestBytes = bytes
+                                    }
+                                }
+                                // Stop early once we inspected initial candidates to avoid streaming a 500-page file
+                                if (checkedImages >= 4 && bestBytes != null) break
+                            }
+                            entry = zis.nextEntry
+                        }
+                        val bytes = bestBytes ?: return@runCatching null
+                        val thumb = decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
+                            ?: return@runCatching null
+                        saveThumbnailBitmap(thumb, coverFile)
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun extractCbrCoverOnly(
+        uri: Uri,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        coverFile: File,
+        targetWidthPx: Int,
+        targetHeightPx: Int
+    ): String? {
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
+                Archive(cached).use { archive ->
+                    if (archive.isEncrypted) return@runCatching null
+                    var bestHeader: FileHeader? = null
+                    for (header in archive.fileHeaders) {
+                        coroutineContext.ensureActive()
+                        if (!header.isDirectory && isSupportedImageEntry(header.fileName)) {
+                            if (bestHeader == null ||
+                                NaturalOrderComparator.compare(header.fileName, bestHeader.fileName) < 0
+                            ) {
+                                bestHeader = header
+                            }
+                        }
+                    }
+                    val targetHeader = bestHeader ?: return@runCatching null
+                    val estSize = targetHeader.fullUnpackSize.toInt().coerceIn(4096, 16 * 1024 * 1024)
+                    val out = ByteArrayOutputStream(estSize)
+                    archive.extractFile(targetHeader, out)
+                    val bytes = out.toByteArray()
+                    val thumb = decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
+                        ?: return@runCatching null
+                    saveThumbnailBitmap(thumb, coverFile)
+                }
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun decodeSessionEntryBitmap(
+        session: OpenedBookSession,
+        entry: PageIndexEntry,
+        reqWidth: Int,
+        reqHeight: Int
+    ): Bitmap? {
+        return withContext(Dispatchers.IO) {
+            session.ioMutex.withLock {
+                coroutineContext.ensureActive()
+                when (session.detectedFormat) {
+                    ArchiveFormat.CBZ -> {
+                        val zip = session.zipHandle() ?: return@withLock null
+                        val zipEntry = zip.getEntry(entry.entryName)
+                            ?: throw UnsupportedArchiveException("Missing page entry: ${entry.entryName}")
+                        decodeZipEntrySampledBitmap(zip, zipEntry, reqWidth, reqHeight)
+                    }
+
+                    ArchiveFormat.CBR -> {
+                        val archive = session.rarHandle() ?: return@withLock null
+                        val header = session.rarHeader(entry.entryName)
+                            ?: throw UnsupportedArchiveException("Missing page entry: ${entry.entryName}")
+                        val estSize = header.fullUnpackSize.toInt().coerceIn(4096, 20 * 1024 * 1024)
+                        val out = ByteArrayOutputStream(estSize)
+                        try {
+                            archive.extractFile(header, out)
+                        } catch (e: UnsupportedRarV5Exception) {
+                            throw UnsupportedArchiveException(
+                                "This CBR file uses RAR5 compression, which isn't supported yet.",
+                                e
+                            )
+                        }
+                        val bytes = out.toByteArray()
+                        withContext(Dispatchers.Default) {
+                            decodeSampledBitmapFromBytes(bytes, reqWidth, reqHeight)
+                        }
                     }
                 }
             }
+        }
+    }
+
+    private fun decodeZipEntrySampledBitmap(
+        zip: ZipFile,
+        entry: ZipEntry,
+        reqWidth: Int,
+        reqHeight: Int
+    ): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        zip.getInputStream(entry).use { stream ->
+            BufferedInputStream(stream, 16 * 1024).use { buffered ->
+                BitmapFactory.decodeStream(buffered, null, bounds)
+            }
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return zip.getInputStream(entry).use { stream ->
+            BufferedInputStream(stream, 32 * 1024).use { buffered ->
+                BitmapFactory.decodeStream(buffered, null, opts)
+            }
+        }
+    }
+
+    private fun decodeSampledBitmapFromBytes(
+        bytes: ByteArray,
+        reqWidth: Int,
+        reqHeight: Int
+    ): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun openZipRandomAccessIfSeekable(uri: Uri): Pair<ZipFile, ParcelFileDescriptor?>? {
+        if (uri.scheme == "file") {
+            val localFile = uri.path?.let { File(it) }
+            if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                return ZipFile(localFile) to null
+            }
+            throw UnsupportedArchiveException("Imported archive file could not be found.")
+        }
+
+        val pfd = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
         } catch (e: SecurityException) {
             throw ArchivePermissionException(
-                "Storage permission for this archive expired. Please re-link the folder.",
+                "Permission to read this file from storage was revoked or expired. Please re-link its folder.",
+                e
+            )
+        } catch (_: Throwable) {
+            return null
+        } ?: return null
+
+        return try {
+            val fdFile = File("/proc/self/fd/${pfd.fd}")
+            val zip = ZipFile(fdFile)
+            zip.size()
+            zip to pfd
+        } catch (_: Throwable) {
+            runCatching { pfd.close() }
+            null
+        }
+    }
+
+    private fun openZipRandomAccess(
+        uri: Uri,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long
+    ): Triple<ZipFile, ParcelFileDescriptor?, File?> {
+        openZipRandomAccessIfSeekable(uri)?.let { (zip, pfd) ->
+            return Triple(zip, pfd, null)
+        }
+        val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
+        return Triple(ZipFile(cached), null, cached)
+    }
+
+    private fun extractZipIndexEntries(zip: ZipFile): List<PageIndexEntry> {
+        val list = mutableListOf<PageIndexEntry>()
+        val entriesEnum = zip.entries()
+        var idx = 0
+        while (entriesEnum.hasMoreElements()) {
+            val entry = entriesEnum.nextElement()
+            if (!entry.isDirectory && isSupportedImageEntry(entry.name)) {
+                list.add(
+                    PageIndexEntry(
+                        entryName = entry.name,
+                        uncompressedSize = entry.size,
+                        entryIndex = idx
+                    )
+                )
+            }
+            idx++
+        }
+        return list
+    }
+
+    private fun openRarArchiveAndIndex(
+        file: File
+    ): Triple<Archive, Map<String, FileHeader>, List<PageIndexEntry>> {
+        return try {
+            val archive = Archive(file)
+            if (archive.isEncrypted) {
+                runCatching { archive.close() }
+                throw UnsupportedArchiveException("Password-protected CBR archives are not supported.")
+            }
+            val headersMap = HashMap<String, FileHeader>()
+            val entries = mutableListOf<PageIndexEntry>()
+            val headers = archive.fileHeaders
+            for ((idx, header) in headers.withIndex()) {
+                if (!header.isDirectory && isSupportedImageEntry(header.fileName)) {
+                    headersMap[header.fileName] = header
+                    entries.add(
+                        PageIndexEntry(
+                            entryName = header.fileName,
+                            uncompressedSize = header.fullUnpackSize,
+                            entryIndex = idx
+                        )
+                    )
+                }
+            }
+            Triple(archive, headersMap, entries)
+        } catch (e: UnsupportedRarV5Exception) {
+            throw UnsupportedArchiveException(
+                "This CBR file uses RAR5 compression, which isn't supported yet. Please convert it to CBZ or RAR4.",
+                e
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnsupportedArchiveException) {
+            throw e
+        } catch (e: Exception) {
+            throw UnsupportedArchiveException(
+                "Could not open CBR archive (${e.localizedMessage ?: "unsupported format"}).",
                 e
             )
         }
-
-        val savedCover = bestEntryBytes?.let { bytes ->
-            saveThumbnail(bytes, coverFile)
-        }
-        return ScanMetadata(
-            pageCount = imageNames.size,
-            coverPath = savedCover,
-            format = ArchiveFormat.CBZ
-        )
     }
 
-    private fun extractCbrMetadata(uri: Uri, coverFile: File): ScanMetadata {
-        return try {
-            val cached = ensureCachedArchive(uri)
-            val entries = listImageEntries(cached, ArchiveFormat.CBR)
-            val coverPath = if (entries.isNotEmpty()) {
-                val bytes = extractEntryBytes(cached, ArchiveFormat.CBR, entries.first())
-                saveThumbnail(bytes, coverFile)
-            } else {
-                null
-            }
-            ScanMetadata(
-                pageCount = entries.size,
-                coverPath = coverPath,
-                format = ArchiveFormat.CBR
-            )
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            ScanMetadata(pageCount = 0, coverPath = null, format = ArchiveFormat.CBR)
-        }
-    }
-
-    private fun ensureCachedArchive(uri: Uri): File {
+    private fun ensureCachedArchive(
+        uri: Uri,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long
+    ): File {
         if (uri.scheme == "file") {
             val path = uri.path
             if (path != null) {
@@ -235,19 +672,27 @@ class ComicArchiveReader(private val context: Context) {
             throw UnsupportedArchiveException("Imported archive file could not be found.")
         }
 
-        val target = File(archiveCacheDir, "${sha256(uri.toString())}.archive")
+        val hash = sha256(uri.toString())
+        val target = File(archiveCacheDir, "$hash.archive")
+        val metaFile = File(archiveCacheDir, "$hash.meta")
+        val expectedStamp = "$fileSizeBytes:$lastModifiedAt"
+
         if (target.exists() && target.length() > 0L) {
-            target.setLastModified(System.currentTimeMillis())
-            return target
+            val storedStamp = runCatching { if (metaFile.exists()) metaFile.readText().trim() else "" }.getOrDefault("")
+            val stampMatches = (fileSizeBytes <= 0L && lastModifiedAt <= 0L) || storedStamp == expectedStamp
+            if (stampMatches) {
+                target.setLastModified(System.currentTimeMillis())
+                return target
+            }
         }
 
         trimArchiveCacheIfNeeded()
 
-        val temp = File(archiveCacheDir, "${sha256(uri.toString())}.tmp")
+        val temp = File(archiveCacheDir, "$hash.tmp")
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(temp).use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
             } ?: throw UnsupportedArchiveException("Unable to read archive from storage.")
         } catch (e: SecurityException) {
@@ -264,6 +709,7 @@ class ComicArchiveReader(private val context: Context) {
         }
         if (target.exists()) target.delete()
         temp.renameTo(target)
+        runCatching { metaFile.writeText(expectedStamp) }
         return target
     }
 
@@ -273,12 +719,14 @@ class ComicArchiveReader(private val context: Context) {
             ?.sortedBy { it.lastModified() }
             ?: return
         var totalSize = files.sumOf { it.length() }
-        val maxCacheBytes = 350L * 1024L * 1024L
+        val maxCacheBytes = 400L * 1024L * 1024L
         var index = 0
         while ((files.size - index > 4 || totalSize > maxCacheBytes) && index < files.size) {
             val victim = files[index]
             totalSize -= victim.length()
+            val metaVictim = File(archiveCacheDir, victim.name.removeSuffix(".archive") + ".meta")
             victim.delete()
+            metaVictim.delete()
             index++
         }
     }
@@ -298,20 +746,16 @@ class ComicArchiveReader(private val context: Context) {
                 e
             )
         }
-        if (read >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()) {
-            return ArchiveFormat.CBZ
-        }
-        if (read >= 4 && header[0] == 0x52.toByte() && header[1] == 0x61.toByte() &&
-            header[2] == 0x72.toByte() && header[3] == 0x21.toByte()
-        ) {
-            return ArchiveFormat.CBR
-        }
-        return fallback
+        return parseMagicFormat(header, read) ?: fallback
     }
 
-    private fun sniffFormat(file: File, fallback: ArchiveFormat?): ArchiveFormat {
+    private fun sniffFormatFromFile(file: File, fallback: ArchiveFormat): ArchiveFormat {
         val header = ByteArray(4)
         val read = FileInputStream(file).use { it.read(header) }
+        return parseMagicFormat(header, read) ?: fallback
+    }
+
+    private fun parseMagicFormat(header: ByteArray, read: Int): ArchiveFormat? {
         if (read >= 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()) {
             return ArchiveFormat.CBZ
         }
@@ -320,112 +764,23 @@ class ComicArchiveReader(private val context: Context) {
         ) {
             return ArchiveFormat.CBR
         }
-        return fallback ?: ArchiveFormat.CBZ
+        return null
     }
 
-    private fun listImageEntries(file: File, format: ArchiveFormat): List<String> {
-        return when (format) {
-            ArchiveFormat.CBZ -> {
-                ZipFile(file).use { zip ->
-                    zip.entries().asSequence()
-                        .filter { !it.isDirectory && isSupportedImageEntry(it.name) }
-                        .map { it.name }
-                        .sortedWith(NaturalOrderComparator)
-                        .toList()
-                }
-            }
-            ArchiveFormat.CBR -> {
-                try {
-                    Archive(file).use { archive ->
-                        if (archive.isEncrypted) {
-                            throw UnsupportedArchiveException("Password-protected CBR archives are not supported.")
-                        }
-                        archive.fileHeaders
-                            .filter { !it.isDirectory && isSupportedImageEntry(it.fileName) }
-                            .map { it.fileName }
-                            .sortedWith(NaturalOrderComparator)
-                    }
-                } catch (e: UnsupportedRarV5Exception) {
-                    throw UnsupportedArchiveException(
-                        "This CBR file uses RAR5 compression, which isn't supported yet. Please convert it to CBZ or RAR4.",
-                        e
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: UnsupportedArchiveException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw UnsupportedArchiveException(
-                        "Could not open CBR archive (${e.localizedMessage ?: "unsupported format"}).",
-                        e
-                    )
-                }
-            }
-        }
-    }
-
-    private fun extractEntryBytes(file: File, format: ArchiveFormat, entryName: String): ByteArray {
-        return when (format) {
-            ArchiveFormat.CBZ -> {
-                ZipFile(file).use { zip ->
-                    val entry = zip.getEntry(entryName)
-                        ?: throw UnsupportedArchiveException("Missing page entry: $entryName")
-                    zip.getInputStream(entry).use { readStreamBytes(it) }
-                }
-            }
-            ArchiveFormat.CBR -> {
-                try {
-                    Archive(file).use { archive ->
-                        val header = archive.fileHeaders.firstOrNull { it.fileName == entryName }
-                            ?: throw UnsupportedArchiveException("Missing page entry: $entryName")
-                        val out = ByteArrayOutputStream()
-                        archive.extractFile(header, out)
-                        out.toByteArray()
-                    }
-                } catch (e: UnsupportedRarV5Exception) {
-                    throw UnsupportedArchiveException(
-                        "This CBR file uses RAR5 compression, which isn't supported yet.",
-                        e
-                    )
-                }
-            }
-        }
-    }
-
-    private fun saveThumbnail(bytes: ByteArray, destFile: File): String? {
-        val thumb = decodeSampledBitmap(bytes, maxDimension = 420) ?: return null
+    private fun saveThumbnailBitmap(thumb: Bitmap, destFile: File): String? {
         return try {
-            FileOutputStream(destFile).use { fos ->
-                thumb.compress(Bitmap.CompressFormat.JPEG, 84, fos)
+            val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
+            FileOutputStream(tmp).use { fos ->
+                thumb.compress(Bitmap.CompressFormat.JPEG, 82, fos)
             }
-            thumb.recycle()
+            if (destFile.exists()) destFile.delete()
+            tmp.renameTo(destFile)
             destFile.absolutePath
         } catch (_: Throwable) {
-            thumb.recycle()
             null
+        } finally {
+            thumb.recycle()
         }
-    }
-
-    private fun decodeSampledBitmap(bytes: ByteArray, maxDimension: Int): Bitmap? {
-        if (bytes.isEmpty()) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-        var sampleSize = 1
-        var w = bounds.outWidth
-        var h = bounds.outHeight
-        while (w / 2 >= maxDimension || h / 2 >= maxDimension) {
-            w /= 2
-            h /= 2
-            sampleSize *= 2
-        }
-
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
     private fun readStreamBytes(input: java.io.InputStream): ByteArray {
@@ -455,5 +810,37 @@ class ComicArchiveReader(private val context: Context) {
 
     companion object {
         private val SUPPORTED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
+
+        fun calculateInSampleSize(
+            srcWidth: Int,
+            srcHeight: Int,
+            reqWidth: Int,
+            reqHeight: Int
+        ): Int {
+            var inSampleSize = 1
+            if (srcHeight > reqHeight || srcWidth > reqWidth) {
+                val halfHeight = srcHeight / 2
+                val halfWidth = srcWidth / 2
+                while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+                    inSampleSize *= 2
+                }
+            }
+            return inSampleSize.coerceAtLeast(1)
+        }
+
+        fun buildPageCacheKey(
+            documentUri: String,
+            fileSizeBytes: Long,
+            lastModifiedAt: Long,
+            pageIndex: Int,
+            highRes: Boolean
+        ): String = "$documentUri#$fileSizeBytes#$lastModifiedAt#$pageIndex#${if (highRes) "hi" else "fit"}"
+
+        fun buildThumbCacheKey(
+            documentUri: String,
+            fileSizeBytes: Long,
+            lastModifiedAt: Long,
+            pageIndex: Int
+        ): String = "$documentUri#$fileSizeBytes#$lastModifiedAt#thumb#$pageIndex"
     }
 }

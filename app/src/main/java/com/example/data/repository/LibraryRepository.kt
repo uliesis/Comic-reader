@@ -4,36 +4,80 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.util.LruCache
+import androidx.compose.runtime.Immutable
 import androidx.documentfile.provider.DocumentFile
+import com.example.data.archive.CachedPageIndexData
 import com.example.data.archive.ComicArchiveReader
 import com.example.data.archive.FolderScanner
 import com.example.data.archive.OpenedBookSession
 import com.example.data.local.AppDatabase
+import com.example.data.local.BookPageIndexEntity
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.CustomPagePanelsEntity
+import com.example.data.local.DetectedPagePanelsEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.model.AppThemeMode
+import com.example.model.ArchiveFormat
 import com.example.model.ComicType
 import com.example.model.NormalizedRect
+import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
+
+@Immutable
+data class ImportProgressState(
+    val isImporting: Boolean = false,
+    val folderName: String = "",
+    val discoveredCount: Int = 0,
+    val processedCount: Int = 0,
+    val totalCount: Int = 0,
+    val phaseLabel: String = ""
+) {
+    val fraction: Float?
+        get() = when {
+            totalCount > 0 -> (processedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+            else -> null
+        }
+}
 
 class LibraryRepository(context: Context) {
 
     private val appContext = context.applicationContext
-    private val dao = AppDatabase.getInstance(appContext).libraryDao()
+    private val database = AppDatabase.getInstance(appContext)
+    private val dao = database.libraryDao()
     private val prefsStore = ReaderPreferencesStore(appContext)
     private val scanner = FolderScanner(appContext)
     private val archiveReader = ComicArchiveReader(appContext)
+
+    private val coverSemaphore = Semaphore(3)
+    private val inFlightOrAttemptedCovers = ConcurrentHashMap.newKeySet<String>()
+
+    // In-memory LRU cache for auto-detected panel bounding boxes per comic + file version + page
+    private val detectedPanelMemoryCache = LruCache<String, List<NormalizedRect>>(150)
+
+    private val _importProgress = MutableStateFlow(ImportProgressState())
+    val importProgress: StateFlow<ImportProgressState> = _importProgress.asStateFlow()
 
     val folders: Flow<List<LinkedFolderEntity>> = dao.observeFolders()
     val books: Flow<List<ComicBookEntity>> = dao.observeAllBooks()
@@ -73,6 +117,8 @@ class LibraryRepository(context: Context) {
         val currentFolders = dao.getAllFoldersOnce()
         for (folder in currentFolders) {
             if (folder.treeUri !in persistedReadUris) {
+                val folderBooks = dao.getBooksForFolderOnce(folder.treeUri)
+                deleteCoverFiles(folderBooks)
                 dao.deleteBooksForFolder(folder.treeUri)
                 dao.deleteFolder(folder.treeUri)
                 removed++
@@ -85,11 +131,11 @@ class LibraryRepository(context: Context) {
             if (isLocalFile) {
                 val localExists = Uri.parse(book.documentUri).path?.let { File(it).exists() } == true
                 if (!localExists) {
-                    dao.deleteBook(book.documentUri)
+                    deleteBookAndCaches(book)
                     removed++
                 }
             } else if (book.documentUri !in persistedReadUris) {
-                dao.deleteBook(book.documentUri)
+                deleteBookAndCaches(book)
                 removed++
             }
         }
@@ -100,74 +146,224 @@ class LibraryRepository(context: Context) {
         pruneUnpermittedEntries()
         val currentFolders = dao.getAllFoldersOnce()
         var totalFound = 0
-        for (folder in currentFolders) {
-            try {
-                totalFound += scanFolder(Uri.parse(folder.treeUri))
-            } catch (_: SecurityException) {
-                dao.deleteBooksForFolder(folder.treeUri)
-                dao.deleteFolder(folder.treeUri)
+        try {
+            for ((index, folder) in currentFolders.withIndex()) {
+                ensureActive()
+                try {
+                    totalFound += scanFolder(
+                        treeUri = Uri.parse(folder.treeUri),
+                        folderStepPrefix = if (currentFolders.size > 1) "${index + 1}/${currentFolders.size}: " else "",
+                        manageProgressLifecycle = false
+                    )
+                } catch (_: SecurityException) {
+                    val folderBooks = dao.getBooksForFolderOnce(folder.treeUri)
+                    deleteCoverFiles(folderBooks)
+                    dao.deleteBooksForFolder(folder.treeUri)
+                    dao.deleteFolder(folder.treeUri)
+                }
             }
+        } finally {
+            _importProgress.value = ImportProgressState()
         }
         totalFound
     }
 
-    suspend fun scanFolder(treeUri: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun scanFolder(
+        treeUri: Uri,
+        folderStepPrefix: String = "",
+        manageProgressLifecycle: Boolean = true
+    ): Int = withContext(Dispatchers.IO) {
         val treeUriString = treeUri.toString()
         val now = System.currentTimeMillis()
-        val scanResult = scanner.scanTreeFolder(treeUri)
-        val existingBooks = dao.getBooksForFolderOnce(treeUriString).associateBy { it.documentUri }
-        val prefs = prefsStore.preferences.first()
+        var lastProgressEmitMs = 0L
 
-        val updatedBooks = scanResult.files.map { file ->
-            val prev = existingBooks[file.documentUri]
-            val needsCoverOrCount = prev == null ||
-                prev.pageCount <= 0 ||
-                prev.coverPath == null ||
-                !File(prev.coverPath).exists()
-
-            val metadata = if (needsCoverOrCount) {
-                archiveReader.extractScanMetadata(file.documentUri, file.format)
-            } else {
-                null
+        fun emitThrottled(state: ImportProgressState, force: Boolean = false) {
+            val elapsed = SystemClock.elapsedRealtime() - lastProgressEmitMs
+            if (force || elapsed >= PROGRESS_THROTTLE_MS) {
+                lastProgressEmitMs = SystemClock.elapsedRealtime()
+                _importProgress.value = state
             }
+        }
 
-            ComicBookEntity(
-                documentUri = file.documentUri,
-                folderUri = treeUriString,
-                title = prev?.title ?: file.title,
-                fileName = file.fileName,
-                format = (metadata?.format ?: file.format).name,
-                fileSizeBytes = file.fileSizeBytes,
-                pageCount = metadata?.pageCount ?: prev?.pageCount ?: 0,
-                currentPage = prev?.currentPage ?: 0,
-                currentPanelIndex = prev?.currentPanelIndex ?: 0,
-                readingMode = prev?.readingMode ?: prefs.defaultReadingMode.name,
-                comicType = prev?.comicType ?: prefs.defaultComicType.name,
-                coverPath = metadata?.coverPath ?: prev?.coverPath,
-                lastReadAt = prev?.lastReadAt ?: 0L,
-                addedAt = prev?.addedAt ?: now
+        if (manageProgressLifecycle) {
+            emitThrottled(
+                ImportProgressState(
+                    isImporting = true,
+                    folderName = "${folderStepPrefix}Scanning folder...",
+                    phaseLabel = "Listing files"
+                ),
+                force = true
             )
         }
 
-        val existingFolder = dao.getAllFoldersOnce().firstOrNull { it.treeUri == treeUriString }
-        dao.upsertFolder(
-            LinkedFolderEntity(
+        try {
+            val scanResult = scanner.scanTreeFolder(treeUri) { discoveredCount ->
+                emitThrottled(
+                    ImportProgressState(
+                        isImporting = true,
+                        folderName = "$folderStepPrefix${treeUri.lastPathSegment ?: "Folder"}",
+                        discoveredCount = discoveredCount,
+                        phaseLabel = "Found $discoveredCount comics"
+                    )
+                )
+            }
+
+            ensureActive()
+
+            emitThrottled(
+                ImportProgressState(
+                    isImporting = true,
+                    folderName = "$folderStepPrefix${scanResult.folderDisplayName}",
+                    discoveredCount = scanResult.files.size,
+                    processedCount = 0,
+                    totalCount = scanResult.files.size,
+                    phaseLabel = "Saving library metadata"
+                ),
+                force = true
+            )
+
+            val existingBooks = dao.getBooksForFolderOnce(treeUriString).associateBy { it.documentUri }
+            val prefs = prefsStore.preferences.first()
+            val scannedUris = HashSet<String>(scanResult.files.size)
+            val staleCacheUris = mutableListOf<String>()
+
+            val updatedBooks = withContext(Dispatchers.Default) {
+                scanResult.files.mapIndexed { idx, file ->
+                    coroutineContext.ensureActive()
+                    scannedUris.add(file.documentUri)
+
+                    val prev = existingBooks[file.documentUri]
+                    val isUnchanged = prev != null &&
+                        prev.fileSizeBytes == file.fileSizeBytes &&
+                        prev.lastModifiedAt == file.lastModifiedAt
+
+                    if (prev != null && !isUnchanged) {
+                        staleCacheUris.add(file.documentUri)
+                        prev.coverPath?.let { oldCover -> runCatching { File(oldCover).delete() } }
+                        inFlightOrAttemptedCovers.remove(
+                            coverAttemptKey(file.documentUri, file.fileSizeBytes, file.lastModifiedAt)
+                        )
+                    }
+
+                    if ((idx + 1) % 50 == 0 || idx + 1 == scanResult.files.size) {
+                        emitThrottled(
+                            ImportProgressState(
+                                isImporting = true,
+                                folderName = "$folderStepPrefix${scanResult.folderDisplayName}",
+                                discoveredCount = scanResult.files.size,
+                                processedCount = idx + 1,
+                                totalCount = scanResult.files.size,
+                                phaseLabel = "Preparing batch (${idx + 1}/${scanResult.files.size})"
+                            )
+                        )
+                    }
+
+                    if (isUnchanged && prev != null) {
+                        prev.copy(fileName = file.fileName)
+                    } else {
+                        ComicBookEntity(
+                            documentUri = file.documentUri,
+                            folderUri = treeUriString,
+                            title = prev?.title ?: file.title,
+                            fileName = file.fileName,
+                            format = file.format.name,
+                            fileSizeBytes = file.fileSizeBytes,
+                            lastModifiedAt = file.lastModifiedAt,
+                            pageCount = 0,
+                            currentPage = prev?.currentPage ?: 0,
+                            currentPanelIndex = prev?.currentPanelIndex ?: 0,
+                            readingMode = prev?.readingMode ?: prefs.defaultReadingMode.name,
+                            comicType = prev?.comicType ?: prefs.defaultComicType.name,
+                            coverPath = null,
+                            lastReadAt = prev?.lastReadAt ?: 0L,
+                            addedAt = prev?.addedAt ?: now
+                        )
+                    }
+                }
+            }
+
+            ensureActive()
+
+            val removedBooks = existingBooks.values.filter { it.documentUri !in scannedUris }
+            deleteCoverFiles(removedBooks)
+            val removedUris = removedBooks.map { it.documentUri }
+
+            val existingFolder = dao.getAllFoldersOnce().firstOrNull { it.treeUri == treeUriString }
+            val folderEntity = LinkedFolderEntity(
                 treeUri = treeUriString,
                 displayName = scanResult.folderDisplayName,
                 addedAt = existingFolder?.addedAt ?: now,
                 lastScannedAt = now,
                 fileCount = updatedBooks.size
             )
-        )
 
-        if (updatedBooks.isEmpty()) {
-            dao.deleteBooksForFolder(treeUriString)
-        } else {
-            dao.upsertBooks(updatedBooks)
-            dao.deleteMissingBooksInFolder(treeUriString, updatedBooks.map { it.documentUri })
+            // Single atomic Room transaction with batched upserts and deletes
+            dao.commitFolderScanBatch(
+                folder = folderEntity,
+                booksToUpsert = updatedBooks,
+                removedBookUris = removedUris,
+                staleCacheBookUris = staleCacheUris
+            )
+
+            updatedBooks.size
+        } finally {
+            if (manageProgressLifecycle) {
+                _importProgress.value = ImportProgressState()
+            }
         }
+    }
 
-        updatedBooks.size
+    /**
+     * Lazily extracts ONLY the first cover image at small thumbnail bounds using a Semaphore(3).
+     * Failures on any individual file are isolated and never interrupt the rest of the library.
+     */
+    suspend fun ensureCoverThumbnail(
+        book: ComicBookEntity,
+        targetWidthPx: Int = 260,
+        targetHeightPx: Int = 380
+    ) {
+        val attemptKey = coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
+        val existingCover = book.coverPath
+        if (existingCover != null) {
+            val exists = withContext(Dispatchers.IO) { File(existingCover).exists() }
+            if (exists) return
+        }
+        if (!inFlightOrAttemptedCovers.add(attemptKey)) return
+
+        try {
+            coverSemaphore.withPermit {
+                coroutineContext.ensureActive()
+                val latestBook = withContext(Dispatchers.IO) { dao.getBookOnce(book.documentUri) } ?: return@withPermit
+                if (latestBook.coverPath != null && withContext(Dispatchers.IO) { File(latestBook.coverPath).exists() }) {
+                    return@withPermit
+                }
+                val (coverPath, detectedFormat) = archiveReader.extractCoverThumbnailOnly(
+                    documentUri = latestBook.documentUri,
+                    hintFormat = latestBook.archiveFormatEnum(),
+                    fileSizeBytes = latestBook.fileSizeBytes,
+                    lastModifiedAt = latestBook.lastModifiedAt,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx
+                )
+                withContext(Dispatchers.IO) {
+                    if (coverPath != null) {
+                        dao.updateBookCover(latestBook.documentUri, coverPath)
+                    }
+                    if (detectedFormat.name != latestBook.format) {
+                        dao.updateBookPageCountAndFormat(
+                            latestBook.documentUri,
+                            latestBook.pageCount,
+                            detectedFormat.name
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            inFlightOrAttemptedCovers.remove(attemptKey)
+            throw e
+        } catch (_: Throwable) {
+            // Keep attempted key recorded for this file version so corrupt books aren't retried in a loop
+        }
     }
 
     suspend fun importSingleFile(uri: Uri): ComicBookEntity? = withContext(Dispatchers.IO) {
@@ -180,40 +376,43 @@ class LibraryRepository(context: Context) {
         val finalUriString = if (isPersisted) {
             uri.toString()
         } else {
-            // Provider gave a temporary grant; copy into app storage so it never expires
             val importedDir = File(appContext.filesDir, "imported_books").apply { mkdirs() }
             val ext = inspected.format.extension.lowercase()
             val hash = sha256(uri.toString())
             val destFile = File(importedDir, "$hash.$ext")
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
             } ?: return@withContext null
             Uri.fromFile(destFile).toString()
         }
 
         val existing = dao.getBookOnce(finalUriString)
-        if (existing != null) return@withContext existing
+        if (existing != null &&
+            existing.fileSizeBytes == inspected.fileSizeBytes &&
+            existing.lastModifiedAt == inspected.lastModifiedAt
+        ) {
+            return@withContext existing
+        }
 
-        val metadata = archiveReader.extractScanMetadata(finalUriString, inspected.format)
         val prefs = prefsStore.preferences.first()
-
         val entity = ComicBookEntity(
             documentUri = finalUriString,
             folderUri = SINGLE_FILES_FOLDER_URI,
-            title = inspected.title,
+            title = existing?.title ?: inspected.title,
             fileName = inspected.fileName,
-            format = metadata.format.name,
+            format = inspected.format.name,
             fileSizeBytes = inspected.fileSizeBytes,
-            pageCount = metadata.pageCount,
-            currentPage = 0,
-            currentPanelIndex = 0,
-            readingMode = prefs.defaultReadingMode.name,
-            comicType = prefs.defaultComicType.name,
-            coverPath = metadata.coverPath,
-            lastReadAt = 0L,
-            addedAt = System.currentTimeMillis()
+            lastModifiedAt = inspected.lastModifiedAt,
+            pageCount = 0,
+            currentPage = existing?.currentPage ?: 0,
+            currentPanelIndex = existing?.currentPanelIndex ?: 0,
+            readingMode = existing?.readingMode ?: prefs.defaultReadingMode.name,
+            comicType = existing?.comicType ?: prefs.defaultComicType.name,
+            coverPath = null,
+            lastReadAt = existing?.lastReadAt ?: 0L,
+            addedAt = existing?.addedAt ?: System.currentTimeMillis()
         )
         dao.upsertBook(entity)
         entity
@@ -226,6 +425,15 @@ class LibraryRepository(context: Context) {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (_: Throwable) {
+        }
+        val booksToRemove = dao.getBooksForFolderOnce(treeUri)
+        deleteCoverFiles(booksToRemove)
+        val uris = booksToRemove.map { it.documentUri }
+        if (uris.isNotEmpty()) {
+            uris.chunked(400).forEach { chunk ->
+                dao.deleteBookPageIndexesByUris(chunk)
+                dao.deleteAllDetectedPanelsByUris(chunk)
+            }
         }
         dao.deleteBooksForFolder(treeUri)
         dao.deleteFolder(treeUri)
@@ -240,13 +448,23 @@ class LibraryRepository(context: Context) {
             deletedPhysical = deletePhysicalFile(book.documentUri)
         }
         if (!deleteFromDevice || deletedPhysical) {
-            book.coverPath?.let { path ->
-                runCatching { File(path).delete() }
-            }
-            dao.deleteBook(book.documentUri)
-            dao.deleteAllCustomPanelsForBook(book.documentUri)
+            deleteBookAndCaches(book)
         }
         deletedPhysical
+    }
+
+    private suspend fun deleteBookAndCaches(book: ComicBookEntity) {
+        book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        dao.deleteBook(book.documentUri)
+        dao.deleteAllCustomPanelsForBook(book.documentUri)
+        dao.deleteBookPageIndex(book.documentUri)
+        dao.deleteAllDetectedPanelsForBook(book.documentUri)
+    }
+
+    private fun deleteCoverFiles(books: List<ComicBookEntity>) {
+        for (book in books) {
+            book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        }
     }
 
     private fun deletePhysicalFile(documentUri: String): Boolean {
@@ -274,11 +492,6 @@ class LibraryRepository(context: Context) {
     private fun sha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }.take(24)
-    }
-
-    suspend fun removeBook(documentUri: String) {
-        dao.deleteBook(documentUri)
-        dao.deleteAllCustomPanelsForBook(documentUri)
     }
 
     suspend fun updateBookReadingSettings(
@@ -309,28 +522,97 @@ class LibraryRepository(context: Context) {
     }
 
     suspend fun openBookSession(documentUri: String): OpenedBookSession {
-        val book = dao.getBookOnce(documentUri)
-        return archiveReader.openSession(documentUri, book?.archiveFormatEnum())
+        val book = withContext(Dispatchers.IO) { dao.getBookOnce(documentUri) }
+        val fileSize = book?.fileSizeBytes ?: 0L
+        val lastMod = book?.lastModifiedAt ?: 0L
+
+        val cachedEntity = withContext(Dispatchers.IO) { dao.getBookPageIndex(documentUri) }
+        val cachedData = if (cachedEntity != null &&
+            cachedEntity.fileSizeBytes == fileSize &&
+            cachedEntity.lastModifiedAt == lastMod
+        ) {
+            val entries = withContext(Dispatchers.Default) { cachedEntity.toEntries() }
+            if (entries.isNotEmpty()) {
+                val fmt = runCatching { ArchiveFormat.valueOf(cachedEntity.format) }
+                    .getOrDefault(book?.archiveFormatEnum() ?: ArchiveFormat.CBZ)
+                CachedPageIndexData(fmt, entries)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val session = archiveReader.openSession(
+            documentUri = documentUri,
+            hintFormat = book?.archiveFormatEnum(),
+            fileSizeBytes = fileSize,
+            lastModifiedAt = lastMod,
+            cachedIndex = cachedData
+        )
+
+        if (cachedData == null) {
+            val encodedJson = withContext(Dispatchers.Default) {
+                BookPageIndexEntity.encodeEntriesJson(session.pageEntries)
+            }
+            withContext(Dispatchers.IO) {
+                dao.upsertBookPageIndex(
+                    BookPageIndexEntity(
+                        documentUri = documentUri,
+                        fileSizeBytes = fileSize,
+                        lastModifiedAt = lastMod,
+                        format = session.detectedFormat.name,
+                        entriesJson = encodedJson,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                if (book != null && (book.pageCount != session.pageCount || book.format != session.detectedFormat.name)) {
+                    dao.updateBookPageCountAndFormat(documentUri, session.pageCount, session.detectedFormat.name)
+                }
+            }
+        } else if (book != null && book.pageCount != session.pageCount) {
+            withContext(Dispatchers.IO) {
+                dao.updateBookPageCountAndFormat(documentUri, session.pageCount, session.detectedFormat.name)
+            }
+        }
+
+        return session
     }
 
-    suspend fun decodePage(session: OpenedBookSession, pageIndex: Int): Bitmap {
-        return archiveReader.decodePage(session, pageIndex)
+    suspend fun decodePage(
+        session: OpenedBookSession,
+        pageIndex: Int,
+        targetWidth: Int = 1440,
+        targetHeight: Int = 2160,
+        highRes: Boolean = false
+    ): Bitmap {
+        return archiveReader.decodePage(session, pageIndex, targetWidth, targetHeight, highRes)
     }
 
     suspend fun decodePageThumbnail(session: OpenedBookSession, pageIndex: Int): Bitmap? {
         return archiveReader.decodePageThumbnail(session, pageIndex)
     }
 
-    fun getCachedPageBitmap(documentUri: String, pageIndex: Int): Bitmap? {
-        return archiveReader.getCachedPageBitmap(documentUri, pageIndex)
+    fun getCachedPageBitmap(session: OpenedBookSession, pageIndex: Int): Bitmap? {
+        return archiveReader.getCachedPageBitmap(
+            documentUri = session.documentUri,
+            fileSizeBytes = session.fileSizeBytes,
+            lastModifiedAt = session.lastModifiedAt,
+            pageIndex = pageIndex
+        )
     }
 
-    fun getCachedThumbnailBitmap(documentUri: String, pageIndex: Int): Bitmap? {
-        return archiveReader.getCachedThumbnailBitmap(documentUri, pageIndex)
+    fun getCachedThumbnailBitmap(session: OpenedBookSession, pageIndex: Int): Bitmap? {
+        return archiveReader.getCachedThumbnailBitmap(
+            documentUri = session.documentUri,
+            fileSizeBytes = session.fileSizeBytes,
+            lastModifiedAt = session.lastModifiedAt,
+            pageIndex = pageIndex
+        )
     }
 
     suspend fun getCustomPagePanels(documentUri: String, pageIndex: Int): List<NormalizedRect>? {
-        val entity = dao.getCustomPagePanels(documentUri, pageIndex) ?: return null
+        val entity = withContext(Dispatchers.IO) { dao.getCustomPagePanels(documentUri, pageIndex) } ?: return null
         val rects = entity.toNormalizedRects()
         return rects.takeIf { it.isNotEmpty() }
     }
@@ -342,19 +624,76 @@ class LibraryRepository(context: Context) {
     ) {
         if (documentUri.isBlank()) return
         val json = CustomPagePanelsEntity.encodeCustomPanelsJson(panels)
-        dao.upsertCustomPagePanels(
-            CustomPagePanelsEntity(
-                documentUri = documentUri,
-                pageIndex = pageIndex,
-                panelsJson = json,
-                updatedAt = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            dao.upsertCustomPagePanels(
+                CustomPagePanelsEntity(
+                    documentUri = documentUri,
+                    pageIndex = pageIndex,
+                    panelsJson = json,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
-        )
+        }
     }
 
     suspend fun clearCustomPagePanels(documentUri: String, pageIndex: Int) {
         if (documentUri.isBlank()) return
-        dao.deleteCustomPagePanels(documentUri, pageIndex)
+        withContext(Dispatchers.IO) {
+            dao.deleteCustomPagePanels(documentUri, pageIndex)
+        }
+    }
+
+    suspend fun getCachedDetectedPanels(
+        documentUri: String,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        pageIndex: Int
+    ): List<NormalizedRect>? {
+        if (documentUri.isBlank()) return null
+        val memKey = panelCacheKey(documentUri, fileSizeBytes, lastModifiedAt, pageIndex)
+        detectedPanelMemoryCache.get(memKey)?.let { cached ->
+            if (cached.isNotEmpty()) return cached
+        }
+        val entity = withContext(Dispatchers.IO) {
+            dao.getDetectedPagePanels(documentUri, pageIndex)
+        } ?: return null
+
+        if (entity.fileSizeBytes != fileSizeBytes || entity.lastModifiedAt != lastModifiedAt) {
+            withContext(Dispatchers.IO) { dao.deleteDetectedPagePanels(documentUri, pageIndex) }
+            return null
+        }
+
+        val rects = entity.toNormalizedRects()
+        if (rects.isNotEmpty()) {
+            detectedPanelMemoryCache.put(memKey, rects)
+            return rects
+        }
+        return null
+    }
+
+    suspend fun saveCachedDetectedPanels(
+        documentUri: String,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        pageIndex: Int,
+        panels: List<NormalizedRect>
+    ) {
+        if (documentUri.isBlank() || panels.isEmpty()) return
+        val memKey = panelCacheKey(documentUri, fileSizeBytes, lastModifiedAt, pageIndex)
+        detectedPanelMemoryCache.put(memKey, panels)
+        val json = CustomPagePanelsEntity.encodeCustomPanelsJson(panels)
+        withContext(Dispatchers.IO) {
+            dao.upsertDetectedPagePanels(
+                DetectedPagePanelsEntity(
+                    documentUri = documentUri,
+                    pageIndex = pageIndex,
+                    fileSizeBytes = fileSizeBytes,
+                    lastModifiedAt = lastModifiedAt,
+                    panelsJson = json,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     suspend fun setDefaultReadingMode(mode: ReadingMode) = prefsStore.setDefaultReadingMode(mode)
@@ -362,16 +701,23 @@ class LibraryRepository(context: Context) {
     suspend fun setShowPanelGuides(enabled: Boolean) = prefsStore.setShowPanelGuides(enabled)
     suspend fun setDimOutsidePanel(enabled: Boolean) = prefsStore.setDimOutsidePanel(enabled)
     suspend fun setAutoRotateWidePanels(enabled: Boolean) = prefsStore.setAutoRotateWidePanels(enabled)
-    suspend fun setPanelDragToPan(enabled: Boolean) = prefsStore.setPanelDragToPan(enabled)
+    suspend fun setPanelSwipeAction(action: PanelSwipeAction) = prefsStore.setPanelSwipeAction(action)
     suspend fun setThemeMode(mode: AppThemeMode) = prefsStore.setThemeMode(mode)
     suspend fun setVolumeKeysNavigate(enabled: Boolean) = prefsStore.setVolumeKeysNavigate(enabled)
     suspend fun setDoubleTapZoomScale(scale: Float) = prefsStore.setDoubleTapZoomScale(scale)
-    suspend fun setPageTurnAnimation(animation: com.example.model.PageTurnAnimation) = prefsStore.setPageTurnAnimation(animation)
+    suspend fun setPageTurnAnimation(animation: PageTurnAnimation) = prefsStore.setPageTurnAnimation(animation)
     suspend fun setPanelTransitionAnimated(animated: Boolean) = prefsStore.setPanelTransitionAnimated(animated)
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"
+        private const val PROGRESS_THROTTLE_MS = 150L
+
+        private fun coverAttemptKey(uri: String, size: Long, lastMod: Long): String =
+            "$uri#$size#$lastMod"
+
+        private fun panelCacheKey(uri: String, size: Long, lastMod: Long, page: Int): String =
+            "$uri#$size#$lastMod#$page"
     }
 }

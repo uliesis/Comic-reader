@@ -97,10 +97,12 @@ import com.example.R
 import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.DoubleTapZoomSelectorBlock
 import com.example.ui.library.PageTurnAnimationSelectorBlock
+import com.example.ui.library.PanelSwipeActionDropdownBlock
 import com.example.ui.library.PanelTransitionSelectorBlock
 import com.example.ui.library.ReadingModeSelectorBlock
 import kotlinx.coroutines.delay
@@ -113,6 +115,8 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
+    onPageNext: () -> Unit = {},
+    onPagePrev: () -> Unit = {},
     onJumpToPage: (Int) -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onComicTypeChange: (ComicType) -> Unit,
@@ -120,13 +124,14 @@ fun ReaderScreen(
     onTogglePanelGuides: () -> Unit,
     onToggleDimOutside: () -> Unit,
     onToggleAutoRotateWidePanels: () -> Unit,
-    onTogglePanelDragToPan: () -> Unit,
+    onPanelSwipeActionChange: (PanelSwipeAction) -> Unit,
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
-    onLightweightBubbleModeChange: (Boolean) -> Unit = {},
+    onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
+    onRequestHighRes: () -> Unit = {},
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onToggleGuidedMode: () -> Unit,
@@ -283,7 +288,7 @@ fun ReaderScreen(
                     showPanelGuides = state.showPanelGuides,
                     dimOutsidePanel = state.dimOutsidePanel,
                     autoRotateWidePanels = state.autoRotateWidePanels,
-                    panelDragToPan = state.panelDragToPan,
+                    panelSwipeAction = state.panelSwipeAction,
                     doubleTapZoomScale = state.doubleTapZoomScale,
                     pageTurnAnimation = state.pageTurnAnimation,
                     panelTransitionAnimated = state.panelTransitionAnimated,
@@ -294,6 +299,10 @@ fun ReaderScreen(
                     secondaryAccentColor = colorScheme.tertiary,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,
+                    onPageNext = onPageNext,
+                    onPagePrev = onPagePrev,
+                    onViewportSizeChanged = onViewportSizeChanged,
+                    onRequestHighRes = onRequestHighRes,
                     onToggleGuidedMode = onToggleGuidedMode,
                     onToggleHud = { showHud = !showHud }
                 )
@@ -741,25 +750,10 @@ fun ReaderScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Drag to Pan in Panel Mode", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "On: drag moves the image freely • Off: drag changes panel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.panelDragToPan,
-                        onCheckedChange = { onTogglePanelDragToPan() },
-                        modifier = Modifier.testTag("setting_panel_drag_to_pan")
-                    )
-                }
+                PanelSwipeActionDropdownBlock(
+                    selectedAction = state.panelSwipeAction,
+                    onSelectAction = onPanelSwipeActionChange
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

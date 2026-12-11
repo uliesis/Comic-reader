@@ -63,6 +63,7 @@ import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
+import com.example.model.PanelSwipeAction
 import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
 import kotlinx.coroutines.Job
@@ -97,7 +98,7 @@ fun ReaderViewport(
     showPanelGuides: Boolean,
     dimOutsidePanel: Boolean,
     autoRotateWidePanels: Boolean,
-    panelDragToPan: Boolean,
+    panelSwipeAction: PanelSwipeAction,
     doubleTapZoomScale: Float = 2.5f,
     pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     panelTransitionAnimated: Boolean = true,
@@ -108,6 +109,10 @@ fun ReaderViewport(
     secondaryAccentColor: Color,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
+    onPageNext: () -> Unit = {},
+    onPagePrev: () -> Unit = {},
+    onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
+    onRequestHighRes: () -> Unit = {},
     onToggleGuidedMode: () -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier
@@ -246,6 +251,19 @@ fun ReaderViewport(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        LaunchedEffect(boxW, boxH) {
+            onViewportSizeChanged(boxW.roundToInt(), boxH.roundToInt())
+        }
+
+        val isZoomedOrGuided = readingMode == ReadingMode.PANEL_BY_PANEL ||
+            manualScale > 1.08f ||
+            panelExtraScale > 1.05f
+        LaunchedEffect(currentPage, isZoomedOrGuided) {
+            if (isZoomedOrGuided) {
+                onRequestHighRes()
+            }
+        }
 
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
@@ -418,10 +436,12 @@ fun ReaderViewport(
         val latestComicType by rememberUpdatedState(comicType)
         val latestBasePose by rememberUpdatedState(basePose)
         val latestIsPanelRotated by rememberUpdatedState(isPanelRotated)
-        val latestPanelDragToPan by rememberUpdatedState(panelDragToPan)
+        val latestPanelSwipeAction by rememberUpdatedState(panelSwipeAction)
         val latestDoubleTapZoomScale by rememberUpdatedState(doubleTapZoomScale)
         val latestOnStepNext by rememberUpdatedState(onStepNext)
         val latestOnStepPrev by rememberUpdatedState(onStepPrev)
+        val latestOnPageNext by rememberUpdatedState(onPageNext)
+        val latestOnPagePrev by rememberUpdatedState(onPagePrev)
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
 
@@ -726,7 +746,7 @@ fun ReaderViewport(
                         do {
                             val curBasePose = latestBasePose
                             val curRotated = latestIsPanelRotated
-                            val curDragToPan = latestPanelDragToPan
+                            val curDragToPan = (latestPanelSwipeAction == PanelSwipeAction.DRAG_TO_PAN)
 
                             val event = awaitPointerEvent()
                             val zoomChange = event.calculateZoom()
@@ -800,11 +820,21 @@ fun ReaderViewport(
                             }
                         } while (event.changes.any { it.pressed })
 
-                        if (!didZoomOrPan && !latestPanelDragToPan && panelExtraScale <= 1.03f && abs(swipeAxis) > 80f) {
-                            if (swipeAxis > 0f) {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepNext() else latestOnStepPrev()
+                        val releasedSwipeAction = latestPanelSwipeAction
+                        if (!didZoomOrPan && releasedSwipeAction != PanelSwipeAction.DRAG_TO_PAN && panelExtraScale <= 1.03f && abs(swipeAxis) > 80f) {
+                            val moveForward = if (swipeAxis > 0f) {
+                                latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT
                             } else {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepPrev() else latestOnStepNext()
+                                latestComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT
+                            }
+                            when (releasedSwipeAction) {
+                                PanelSwipeAction.CHANGE_PAGE -> {
+                                    if (moveForward) latestOnPageNext() else latestOnPagePrev()
+                                }
+                                PanelSwipeAction.CHANGE_PANEL -> {
+                                    if (moveForward) latestOnStepNext() else latestOnStepPrev()
+                                }
+                                PanelSwipeAction.DRAG_TO_PAN -> Unit
                             }
                         }
                     }
@@ -866,8 +896,11 @@ fun ReaderViewport(
                         }
                     }
 
-                    // Optional numbered sequence overlay
-                    if (showPanelGuides && analysis != null) {
+                    // Optional numbered sequence overlay (in Panel-by-Panel mode, only visible on full-page overview / full-page peek)
+                    val shouldDrawGuides = showPanelGuides &&
+                        analysis != null &&
+                        (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview || isFullPagePeek)
+                    if (shouldDrawGuides && analysis != null) {
                         val guideBoxes: List<Pair<Int, NormalizedRect>> =
                             analysis.panels.map { it.index to it.bounds }
                         val activeGuideIndex = activePanelStep?.panelIndex

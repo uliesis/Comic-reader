@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -42,11 +43,17 @@ interface LibraryDao {
     @Query("DELETE FROM comic_books WHERE folderUri = :folderUri")
     suspend fun deleteBooksForFolder(folderUri: String)
 
-    @Query("DELETE FROM comic_books WHERE folderUri = :folderUri AND documentUri NOT IN (:keepUris)")
-    suspend fun deleteMissingBooksInFolder(folderUri: String, keepUris: List<String>)
+    @Query("DELETE FROM comic_books WHERE documentUri IN (:uris)")
+    suspend fun deleteBooksByUris(uris: List<String>)
 
     @Query("DELETE FROM comic_books WHERE documentUri = :documentUri")
     suspend fun deleteBook(documentUri: String)
+
+    @Query("UPDATE comic_books SET coverPath = :coverPath WHERE documentUri = :documentUri")
+    suspend fun updateBookCover(documentUri: String, coverPath: String?)
+
+    @Query("UPDATE comic_books SET pageCount = :pageCount, format = :format WHERE documentUri = :documentUri")
+    suspend fun updateBookPageCountAndFormat(documentUri: String, pageCount: Int, format: String)
 
     @Query(
         "UPDATE comic_books SET currentPage = :page, currentPanelIndex = :panelIndex, pageCount = :pageCount, lastReadAt = :lastReadAt WHERE documentUri = :documentUri"
@@ -80,5 +87,58 @@ interface LibraryDao {
     @Query("DELETE FROM custom_page_panels WHERE documentUri = :documentUri")
     suspend fun deleteAllCustomPanelsForBook(documentUri: String)
 
+    @Query("SELECT * FROM book_page_index WHERE documentUri = :documentUri LIMIT 1")
+    suspend fun getBookPageIndex(documentUri: String): BookPageIndexEntity?
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookPageIndex(entity: BookPageIndexEntity)
+
+    @Query("DELETE FROM book_page_index WHERE documentUri = :documentUri")
+    suspend fun deleteBookPageIndex(documentUri: String)
+
+    @Query("DELETE FROM book_page_index WHERE documentUri IN (:uris)")
+    suspend fun deleteBookPageIndexesByUris(uris: List<String>)
+
+    @Query("SELECT * FROM detected_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getDetectedPagePanels(documentUri: String, pageIndex: Int): DetectedPagePanelsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDetectedPagePanels(entity: DetectedPagePanelsEntity)
+
+    @Query("DELETE FROM detected_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex")
+    suspend fun deleteDetectedPagePanels(documentUri: String, pageIndex: Int)
+
+    @Query("DELETE FROM detected_page_panels WHERE documentUri = :documentUri")
+    suspend fun deleteAllDetectedPanelsForBook(documentUri: String)
+
+    @Query("DELETE FROM detected_page_panels WHERE documentUri IN (:uris)")
+    suspend fun deleteAllDetectedPanelsByUris(uris: List<String>)
+
+    @Transaction
+    suspend fun commitFolderScanBatch(
+        folder: LinkedFolderEntity,
+        booksToUpsert: List<ComicBookEntity>,
+        removedBookUris: List<String>,
+        staleCacheBookUris: List<String>
+    ) {
+        upsertFolder(folder)
+        if (booksToUpsert.isNotEmpty()) {
+            booksToUpsert.chunked(200).forEach { chunk ->
+                upsertBooks(chunk)
+            }
+        }
+        if (removedBookUris.isNotEmpty()) {
+            removedBookUris.chunked(400).forEach { chunk ->
+                deleteBooksByUris(chunk)
+                deleteBookPageIndexesByUris(chunk)
+                deleteAllDetectedPanelsByUris(chunk)
+            }
+        }
+        if (staleCacheBookUris.isNotEmpty()) {
+            staleCacheBookUris.chunked(400).forEach { chunk ->
+                deleteBookPageIndexesByUris(chunk)
+                deleteAllDetectedPanelsByUris(chunk)
+            }
+        }
+    }
 }
