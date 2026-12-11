@@ -65,9 +65,9 @@ jobs:
         run: |
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs PanelFlow-release.apk | grep -E "Signer #1 certificate SHA-256|Signer #1 certificate DN"
+            "$APKSIGNER" verify --print-certs PanelFlow-release.apk | grep -Ei "certificate (SHA-256|DN)" || true
           else
-            keytool -printcert -jarfile PanelFlow-release.apk | grep -E "SHA256:|Owner:"
+            keytool -printcert -jarfile PanelFlow-release.apk | grep -E "SHA256:|Owner:" || true
           fi
 
       - name: Upload APK artifact

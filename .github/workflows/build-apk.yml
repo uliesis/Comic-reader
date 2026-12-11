@@ -40,14 +40,18 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      # Paso solo informativo: nunca debe tumbar la compilación.
+      # El formato de salida de apksigner varía según la versión de
+      # build-tools ("Signer #1 certificate..." o "V2 Signer: certificate..."),
+      # por eso el grep es amplio y lleva || true.
       - name: Print APK signing certificate SHA-256
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_PATH" | grep -E "Signer #1 certificate SHA-256|Signer #1 certificate DN"
+            "$APKSIGNER" verify --print-certs "$APK_PATH" | grep -Ei "certificate (SHA-256|DN)" || true
           else
-            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA256:|Owner:"
+            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA256:|Owner:" || true
           fi
 
       - name: Upload APK
