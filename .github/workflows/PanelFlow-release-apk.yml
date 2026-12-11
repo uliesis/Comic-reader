@@ -1,0 +1,85 @@
+name: Release APK
+
+# Se dispara al publicar un tag como v1.0, o a mano desde Actions.
+# A mano: genera el artefacto PanelFlow-release para descargar.
+# Con tag v*: además publica el APK en la página de Releases del repo.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK platform 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+
+      # El keystore release vive como secreto KEYSTORE_BASE64 en el repo.
+      # Nunca se sube el archivo .jks al repositorio.
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Falta el secreto KEYSTORE_BASE64 en Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+
+      # La firma release del proyecto lee KEYSTORE_PATH, STORE_PASSWORD
+      # y KEY_PASSWORD del entorno (ver app/build.gradle.kts), alias "upload".
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Faltan los secretos STORE_PASSWORD o KEY_PASSWORD."
+            exit 1
+          fi
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk PanelFlow-release.apk
+
+      - name: Print APK signing certificate SHA-256
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs PanelFlow-release.apk | grep -E "Signer #1 certificate SHA-256|Signer #1 certificate DN"
+          else
+            keytool -printcert -jarfile PanelFlow-release.apk | grep -E "SHA256:|Owner:"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PanelFlow-release
+          path: PanelFlow-release.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PanelFlow-release.apk
+          generate_release_notes: true
