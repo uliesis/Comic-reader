@@ -324,7 +324,7 @@ class ComicArchiveReader(private val context: Context) {
     }
 
     /**
-     * Extracts ONLY the cover (first natural-order image) decoded directly to a small thumbnail.
+     * Extracts ONLY the cover (first natural-order image, page 1) decoded directly to a small thumbnail.
      * Never decompresses all pages and never throws to abort library import.
      */
     suspend fun extractCoverThumbnailOnly(
@@ -332,12 +332,14 @@ class ComicArchiveReader(private val context: Context) {
         hintFormat: ArchiveFormat,
         fileSizeBytes: Long,
         lastModifiedAt: Long,
-        targetWidthPx: Int = 260,
-        targetHeightPx: Int = 380
+        targetWidthPx: Int = 300,
+        targetHeightPx: Int = 440
     ): Pair<String?, ArchiveFormat> {
+        val reqW = targetWidthPx.coerceAtLeast(300)
+        val reqH = targetHeightPx.coerceAtLeast(440)
         val uri = Uri.parse(documentUri)
-        val hash = sha256("$documentUri#$fileSizeBytes#$lastModifiedAt")
-        val coverFile = File(coversDir, "$hash.jpg")
+        val hash = sha256("p1_v2#$documentUri#$fileSizeBytes#$lastModifiedAt")
+        val coverFile = File(coversDir, "page1_v2_$hash.jpg")
         if (coverFile.exists() && coverFile.length() > 0L) {
             return coverFile.absolutePath to hintFormat
         }
@@ -347,10 +349,47 @@ class ComicArchiveReader(private val context: Context) {
         }
 
         val coverPath = when (format) {
-            ArchiveFormat.CBZ -> extractCbzCoverOnly(uri, coverFile, targetWidthPx, targetHeightPx)
-            ArchiveFormat.CBR -> extractCbrCoverOnly(uri, fileSizeBytes, lastModifiedAt, coverFile, targetWidthPx, targetHeightPx)
+            ArchiveFormat.CBZ -> extractCbzCoverOnly(uri, coverFile, reqW, reqH)
+            ArchiveFormat.CBR -> extractCbrCoverOnly(uri, fileSizeBytes, lastModifiedAt, coverFile, reqW, reqH)
         }
         return coverPath to format
+    }
+
+    /**
+     * Saves the user's chosen reading page bitmap as a dedicated custom cover thumbnail
+     * without recycling the caller's sourceBitmap.
+     */
+    suspend fun saveBitmapAsCustomCover(
+        documentUri: String,
+        sourceBitmap: Bitmap,
+        oldCoverPath: String?,
+        maxWidthPx: Int = 380,
+        maxHeightPx: Int = 560
+    ): String? = withContext(Dispatchers.IO) {
+        if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
+            return@withContext null
+        }
+        val scale = minOf(
+            maxWidthPx.toFloat() / sourceBitmap.width.toFloat(),
+            maxHeightPx.toFloat() / sourceBitmap.height.toFloat(),
+            1f
+        )
+        val dstW = (sourceBitmap.width * scale).toInt().coerceAtLeast(1)
+        val dstH = (sourceBitmap.height * scale).toInt().coerceAtLeast(1)
+        val thumb = withContext(Dispatchers.Default) {
+            if (dstW == sourceBitmap.width && dstH == sourceBitmap.height) {
+                sourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(sourceBitmap, dstW, dstH, true)
+            }
+        }
+        val hash = sha256(documentUri)
+        val destFile = File(coversDir, "custom_cover_${hash}_${System.currentTimeMillis()}.jpg")
+        val savedPath = saveThumbnailBitmap(thumb, destFile)
+        if (savedPath != null && !oldCoverPath.isNullOrBlank() && oldCoverPath != savedPath) {
+            runCatching { File(oldCoverPath).delete() }
+        }
+        savedPath
     }
 
     private suspend fun extractCbzCoverOnly(
@@ -359,33 +398,38 @@ class ComicArchiveReader(private val context: Context) {
         targetWidthPx: Int,
         targetHeightPx: Int
     ): String? {
-        // 1. Try direct random-access ZipFile (file:// or seekable SAF FD) -> reads ONLY central directory + 1st image!
+        // 1. Try direct random-access ZipFile (file:// or seekable SAF FD) -> reads ONLY central directory + 1st page!
         val seekablePair = withContext(Dispatchers.IO) {
             runCatching { openZipRandomAccessIfSeekable(uri) }.getOrNull()
         }
         if (seekablePair != null) {
             val (zip, pfd) = seekablePair
             return try {
-                val firstEntryName = withContext(Dispatchers.Default) {
-                    var best: String? = null
+                val sortedEntryNames = withContext(Dispatchers.Default) {
+                    val names = mutableListOf<String>()
                     val entriesEnum = zip.entries()
                     while (entriesEnum.hasMoreElements()) {
                         coroutineContext.ensureActive()
                         val entry = entriesEnum.nextElement()
                         if (!entry.isDirectory && isSupportedImageEntry(entry.name)) {
-                            if (best == null || NaturalOrderComparator.compare(entry.name, best) < 0) {
-                                best = entry.name
-                            }
+                            names.add(entry.name)
                         }
                     }
-                    best
-                } ?: return null
+                    names.sortedWith(NaturalOrderComparator)
+                }
+                if (sortedEntryNames.isEmpty()) return null
 
                 withContext(Dispatchers.IO) {
-                    val entry = zip.getEntry(firstEntryName) ?: return@withContext null
-                    val thumb = decodeZipEntrySampledBitmap(zip, entry, targetWidthPx, targetHeightPx)
-                        ?: return@withContext null
-                    saveThumbnailBitmap(thumb, coverFile)
+                    // Always prefer index 0 (true Page 1); only try next if index 0 fails to decode
+                    for (candidate in sortedEntryNames.take(3)) {
+                        coroutineContext.ensureActive()
+                        val entry = zip.getEntry(candidate) ?: continue
+                        val thumb = decodeZipEntrySampledBitmap(zip, entry, targetWidthPx, targetHeightPx)
+                        if (thumb != null) {
+                            return@withContext saveThumbnailBitmap(thumb, coverFile)
+                        }
+                    }
+                    null
                 }
             } finally {
                 runCatching { zip.close() }
@@ -393,29 +437,27 @@ class ComicArchiveReader(private val context: Context) {
             }
         }
 
-        // 2. Fallback for non-seekable SAF providers: stream only until first image entry is found (avoid copying 500 pages)
+        // 2. Fallback for non-seekable SAF providers: inspect ALL entry names so we strictly pick Page 1,
+        //    only reading payload bytes when an entry sorts earlier than the current best candidate.
         return withContext(Dispatchers.IO) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { raw ->
                     ZipInputStream(BufferedInputStream(raw, 32 * 1024)).use { zis ->
                         var bestName: String? = null
                         var bestBytes: ByteArray? = null
-                        var checkedImages = 0
                         var entry: ZipEntry? = zis.nextEntry
                         while (entry != null) {
                             coroutineContext.ensureActive()
                             val name = entry.name
                             if (!entry.isDirectory && isSupportedImageEntry(name)) {
-                                checkedImages++
-                                if (bestName == null || NaturalOrderComparator.compare(name, bestName!!) < 0) {
+                                val currentBest = bestName
+                                if (currentBest == null || NaturalOrderComparator.compare(name, currentBest) < 0) {
                                     val bytes = readStreamBytes(zis)
                                     if (bytes.isNotEmpty()) {
                                         bestName = name
                                         bestBytes = bytes
                                     }
                                 }
-                                // Stop early once we inspected initial candidates to avoid streaming a 500-page file
-                                if (checkedImages >= 4 && bestBytes != null) break
                             }
                             entry = zis.nextEntry
                         }
@@ -442,25 +484,24 @@ class ComicArchiveReader(private val context: Context) {
                 val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
                 Archive(cached).use { archive ->
                     if (archive.isEncrypted) return@runCatching null
-                    var bestHeader: FileHeader? = null
-                    for (header in archive.fileHeaders) {
+                    val sortedHeaders = archive.fileHeaders
+                        .filter { !it.isDirectory && isSupportedImageEntry(it.fileName) }
+                        .sortedWith(compareBy(NaturalOrderComparator) { it.fileName })
+                    if (sortedHeaders.isEmpty()) return@runCatching null
+
+                    // Always prefer index 0 (true Page 1); only try next if index 0 fails to decode
+                    for (targetHeader in sortedHeaders.take(3)) {
                         coroutineContext.ensureActive()
-                        if (!header.isDirectory && isSupportedImageEntry(header.fileName)) {
-                            if (bestHeader == null ||
-                                NaturalOrderComparator.compare(header.fileName, bestHeader.fileName) < 0
-                            ) {
-                                bestHeader = header
-                            }
+                        val estSize = targetHeader.fullUnpackSize.toInt().coerceIn(4096, 16 * 1024 * 1024)
+                        val out = ByteArrayOutputStream(estSize)
+                        archive.extractFile(targetHeader, out)
+                        val bytes = out.toByteArray()
+                        val thumb = decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
+                        if (thumb != null) {
+                            return@runCatching saveThumbnailBitmap(thumb, coverFile)
                         }
                     }
-                    val targetHeader = bestHeader ?: return@runCatching null
-                    val estSize = targetHeader.fullUnpackSize.toInt().coerceIn(4096, 16 * 1024 * 1024)
-                    val out = ByteArrayOutputStream(estSize)
-                    archive.extractFile(targetHeader, out)
-                    val bytes = out.toByteArray()
-                    val thumb = decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
-                        ?: return@runCatching null
-                    saveThumbnailBitmap(thumb, coverFile)
+                    null
                 }
             }.getOrNull()
         }

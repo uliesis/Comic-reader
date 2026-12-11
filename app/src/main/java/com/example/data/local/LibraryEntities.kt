@@ -37,6 +37,7 @@ data class ComicBookEntity(
     val readingMode: String = ReadingMode.FULL_PAGE.name,
     val comicType: String = ComicType.COMIC.name,
     val coverPath: String? = null,
+    val hasCustomCover: Boolean = false,
     val lastReadAt: Long = 0L,
     val addedAt: Long = System.currentTimeMillis()
 ) {

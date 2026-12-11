@@ -49,8 +49,8 @@ interface LibraryDao {
     @Query("DELETE FROM comic_books WHERE documentUri = :documentUri")
     suspend fun deleteBook(documentUri: String)
 
-    @Query("UPDATE comic_books SET coverPath = :coverPath WHERE documentUri = :documentUri")
-    suspend fun updateBookCover(documentUri: String, coverPath: String?)
+    @Query("UPDATE comic_books SET coverPath = :coverPath, hasCustomCover = :hasCustomCover WHERE documentUri = :documentUri")
+    suspend fun updateBookCover(documentUri: String, coverPath: String?, hasCustomCover: Boolean = false)
 
     @Query("UPDATE comic_books SET pageCount = :pageCount, format = :format WHERE documentUri = :documentUri")
     suspend fun updateBookPageCountAndFormat(documentUri: String, pageCount: Int, format: String)

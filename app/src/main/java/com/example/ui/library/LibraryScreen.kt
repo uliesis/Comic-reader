@@ -1604,9 +1604,19 @@ private fun BookCoverThumbnail(
         val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceIn(120, 420)
         val heightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceIn(160, 620)
         val coverPath = book.coverPath
+        val needsAutoPage1Cover = !book.hasCustomCover &&
+            (coverPath == null || !coverPath.contains("page1_v2_"))
 
-        LaunchedEffect(book.documentUri, book.fileSizeBytes, book.lastModifiedAt, coverPath, widthPx, heightPx) {
-            if (coverPath == null) {
+        LaunchedEffect(
+            book.documentUri,
+            book.fileSizeBytes,
+            book.lastModifiedAt,
+            coverPath,
+            book.hasCustomCover,
+            widthPx,
+            heightPx
+        ) {
+            if (needsAutoPage1Cover) {
                 onRequestCover(book, widthPx, heightPx)
             }
         }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
@@ -61,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -132,6 +134,8 @@ fun ReaderScreen(
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
     onRequestHighRes: () -> Unit = {},
+    onSetCurrentPageAsCover: () -> Unit = {},
+    onResetCoverToFirstPage: () -> Unit = {},
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onToggleGuidedMode: () -> Unit,
@@ -512,6 +516,31 @@ fun ReaderScreen(
                                 .weight(0.85f)
                                 .testTag("reader_type_manga_button")
                         )
+                        Surface(
+                            onClick = onSetCurrentPageAsCover,
+                            enabled = bmp != null && !bmp.isRecycled && !state.isLoading,
+                            shape = CircleShape,
+                            color = if (state.hasCustomCover) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (state.hasCustomCover) 1.5.dp else 1.dp,
+                                color = if (state.hasCustomCover) colorScheme.primary else colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("reader_set_cover_button")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = "Set current page as library cover",
+                                    tint = if (state.hasCustomCover) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -795,7 +824,77 @@ fun ReaderScreen(
                     )
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Library Cover",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (state.hasCustomCover) {
+                                        "Custom cover selected (by default Page 1 is used)"
+                                    } else {
+                                        "Currently showing Page 1 in your library"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onSetCurrentPageAsCover()
+                                showReaderSettings = false
+                            },
+                            enabled = state.bitmap.let { it != null && !it.isRecycled } && !state.isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("sheet_set_cover_button")
+                        ) {
+                            Text("Set Page ${state.currentPage + 1} as Cover")
+                        }
+
+                        if (state.hasCustomCover) {
+                            OutlinedButton(
+                                onClick = {
+                                    onResetCoverToFirstPage()
+                                    showReaderSettings = false
+                                },
+                                enabled = !state.isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sheet_reset_cover_button")
+                            ) {
+                                Text("Restore Page 1 as Cover")
+                            }
+                        }
+                    }
+                }
             }
         }
     }

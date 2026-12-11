@@ -239,10 +239,12 @@ class LibraryRepository(context: Context) {
 
                     if (prev != null && !isUnchanged) {
                         staleCacheUris.add(file.documentUri)
-                        prev.coverPath?.let { oldCover -> runCatching { File(oldCover).delete() } }
-                        inFlightOrAttemptedCovers.remove(
-                            coverAttemptKey(file.documentUri, file.fileSizeBytes, file.lastModifiedAt)
-                        )
+                        if (!prev.hasCustomCover) {
+                            prev.coverPath?.let { oldCover -> runCatching { File(oldCover).delete() } }
+                            inFlightOrAttemptedCovers.remove(
+                                coverAttemptKey(file.documentUri, file.fileSizeBytes, file.lastModifiedAt)
+                            )
+                        }
                     }
 
                     if ((idx + 1) % 50 == 0 || idx + 1 == scanResult.files.size) {
@@ -259,7 +261,12 @@ class LibraryRepository(context: Context) {
                     }
 
                     if (isUnchanged && prev != null) {
-                        prev.copy(fileName = file.fileName)
+                        val validAutoCover = prev.hasCustomCover ||
+                            (prev.coverPath != null && prev.coverPath.contains("page1_v2_"))
+                        prev.copy(
+                            fileName = file.fileName,
+                            coverPath = if (validAutoCover) prev.coverPath else null
+                        )
                     } else {
                         ComicBookEntity(
                             documentUri = file.documentUri,
@@ -274,7 +281,8 @@ class LibraryRepository(context: Context) {
                             currentPanelIndex = prev?.currentPanelIndex ?: 0,
                             readingMode = prev?.readingMode ?: prefs.defaultReadingMode.name,
                             comicType = prev?.comicType ?: prefs.defaultComicType.name,
-                            coverPath = null,
+                            coverPath = if (prev?.hasCustomCover == true) prev.coverPath else null,
+                            hasCustomCover = prev?.hasCustomCover ?: false,
                             lastReadAt = prev?.lastReadAt ?: 0L,
                             addedAt = prev?.addedAt ?: now
                         )
@@ -319,13 +327,18 @@ class LibraryRepository(context: Context) {
      */
     suspend fun ensureCoverThumbnail(
         book: ComicBookEntity,
-        targetWidthPx: Int = 260,
-        targetHeightPx: Int = 380
+        targetWidthPx: Int = 300,
+        targetHeightPx: Int = 440
     ) {
         val attemptKey = coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
         val existingCover = book.coverPath
         if (existingCover != null) {
-            val exists = withContext(Dispatchers.IO) { File(existingCover).exists() }
+            val isFreshOrCustom = book.hasCustomCover || existingCover.contains("page1_v2_")
+            val exists = if (isFreshOrCustom) {
+                withContext(Dispatchers.IO) { File(existingCover).exists() }
+            } else {
+                false
+            }
             if (exists) return
         }
         if (!inFlightOrAttemptedCovers.add(attemptKey)) return
@@ -334,8 +347,11 @@ class LibraryRepository(context: Context) {
             coverSemaphore.withPermit {
                 coroutineContext.ensureActive()
                 val latestBook = withContext(Dispatchers.IO) { dao.getBookOnce(book.documentUri) } ?: return@withPermit
-                if (latestBook.coverPath != null && withContext(Dispatchers.IO) { File(latestBook.coverPath).exists() }) {
-                    return@withPermit
+                if (latestBook.coverPath != null) {
+                    val isFreshOrCustom = latestBook.hasCustomCover || latestBook.coverPath.contains("page1_v2_")
+                    if (isFreshOrCustom && withContext(Dispatchers.IO) { File(latestBook.coverPath).exists() }) {
+                        return@withPermit
+                    }
                 }
                 val (coverPath, detectedFormat) = archiveReader.extractCoverThumbnailOnly(
                     documentUri = latestBook.documentUri,
@@ -347,7 +363,7 @@ class LibraryRepository(context: Context) {
                 )
                 withContext(Dispatchers.IO) {
                     if (coverPath != null) {
-                        dao.updateBookCover(latestBook.documentUri, coverPath)
+                        dao.updateBookCover(latestBook.documentUri, coverPath, hasCustomCover = false)
                     }
                     if (detectedFormat.name != latestBook.format) {
                         dao.updateBookPageCountAndFormat(
@@ -364,6 +380,49 @@ class LibraryRepository(context: Context) {
         } catch (_: Throwable) {
             // Keep attempted key recorded for this file version so corrupt books aren't retried in a loop
         }
+    }
+
+    suspend fun setCustomCoverFromBitmap(documentUri: String, bitmap: Bitmap): Boolean {
+        val book = withContext(Dispatchers.IO) { dao.getBookOnce(documentUri) } ?: return false
+        val savedPath = archiveReader.saveBitmapAsCustomCover(
+            documentUri = documentUri,
+            sourceBitmap = bitmap,
+            oldCoverPath = book.coverPath
+        ) ?: return false
+
+        inFlightOrAttemptedCovers.remove(
+            coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
+        )
+        withContext(Dispatchers.IO) {
+            dao.updateBookCover(documentUri, savedPath, hasCustomCover = true)
+        }
+        return true
+    }
+
+    suspend fun resetCoverToFirstPage(documentUri: String): Boolean {
+        val book = withContext(Dispatchers.IO) { dao.getBookOnce(documentUri) } ?: return false
+        withContext(Dispatchers.IO) {
+            book.coverPath?.let { old -> runCatching { File(old).delete() } }
+            dao.updateBookCover(documentUri, null, hasCustomCover = false)
+        }
+        inFlightOrAttemptedCovers.remove(
+            coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
+        )
+        val (page1Path, detectedFormat) = archiveReader.extractCoverThumbnailOnly(
+            documentUri = book.documentUri,
+            hintFormat = book.archiveFormatEnum(),
+            fileSizeBytes = book.fileSizeBytes,
+            lastModifiedAt = book.lastModifiedAt
+        )
+        withContext(Dispatchers.IO) {
+            if (page1Path != null) {
+                dao.updateBookCover(documentUri, page1Path, hasCustomCover = false)
+            }
+            if (detectedFormat.name != book.format) {
+                dao.updateBookPageCountAndFormat(book.documentUri, book.pageCount, detectedFormat.name)
+            }
+        }
+        return page1Path != null
     }
 
     suspend fun importSingleFile(uri: Uri): ComicBookEntity? = withContext(Dispatchers.IO) {
@@ -410,7 +469,8 @@ class LibraryRepository(context: Context) {
             currentPanelIndex = existing?.currentPanelIndex ?: 0,
             readingMode = existing?.readingMode ?: prefs.defaultReadingMode.name,
             comicType = existing?.comicType ?: prefs.defaultComicType.name,
-            coverPath = null,
+            coverPath = if (existing?.hasCustomCover == true) existing.coverPath else null,
+            hasCustomCover = existing?.hasCustomCover ?: false,
             lastReadAt = existing?.lastReadAt ?: 0L,
             addedAt = existing?.addedAt ?: System.currentTimeMillis()
         )

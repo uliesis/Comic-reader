@@ -65,7 +65,8 @@ data class ReaderUiState(
     val selectedEditPanelIndex: Int = -1,
     val hasPendingRedetectClear: Boolean = false,
     val isRedetectingPanels: Boolean = false,
-    val hasCustomPanelsOnPage: Boolean = false
+    val hasCustomPanelsOnPage: Boolean = false,
+    val hasCustomCover: Boolean = false
 )
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
@@ -203,7 +204,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
                         eInkMode = prefs.eInkMode,
-                        keepScreenOn = prefs.keepScreenOn
+                        keepScreenOn = prefs.keepScreenOn,
+                        hasCustomCover = book?.hasCustomCover ?: false
                     )
                 }
 
@@ -723,6 +725,44 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearDirectionToast() {
         _uiState.update { it.copy(directionToastMessage = null) }
+    }
+
+    fun setCurrentPageAsCover() {
+        val state = _uiState.value
+        val uri = state.documentUri
+        val bmp = state.bitmap
+        if (uri.isBlank() || bmp == null || bmp.isRecycled || state.isLoading) return
+
+        val pageNum = state.currentPage + 1
+        viewModelScope.launch {
+            val saved = repository.setCustomCoverFromBitmap(uri, bmp)
+            _uiState.update {
+                if (saved) {
+                    it.copy(
+                        hasCustomCover = true,
+                        directionToastMessage = "Page $pageNum set as library cover"
+                    )
+                } else {
+                    it.copy(directionToastMessage = "Couldn't update cover")
+                }
+            }
+        }
+    }
+
+    fun resetCoverToFirstPage() {
+        val state = _uiState.value
+        val uri = state.documentUri
+        if (uri.isBlank() || state.isLoading) return
+
+        viewModelScope.launch {
+            repository.resetCoverToFirstPage(uri)
+            _uiState.update {
+                it.copy(
+                    hasCustomCover = false,
+                    directionToastMessage = "Cover restored to Page 1"
+                )
+            }
+        }
     }
 
     fun enterPanelEditMode() {

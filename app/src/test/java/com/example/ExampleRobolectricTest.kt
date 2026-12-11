@@ -530,4 +530,71 @@ class ExampleRobolectricTest {
             archiveFile.delete()
         }
     }
+
+    @Test
+    fun `library cover always picks natural page 1 and custom page cover persists and restores`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val archiveFile = java.io.File.createTempFile("cover_order_test_", ".cbz", context.cacheDir)
+        try {
+            fun makeSolidPng(color: Int): ByteArray {
+                val bmp = Bitmap.createBitmap(120, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+                return java.io.ByteArrayOutputStream().use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    bmp.recycle()
+                    out.toByteArray()
+                }
+            }
+            val page1Red = makeSolidPng(Color.RED)
+            val page2Blue = makeSolidPng(Color.BLUE)
+            val page10Green = makeSolidPng(Color.GREEN)
+
+            // Write pages intentionally out of order: page_10 first, page_2 second, page_1 last
+            java.util.zip.ZipOutputStream(java.io.FileOutputStream(archiveFile)).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("page_10.png"))
+                zos.write(page10Green)
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("page_2.png"))
+                zos.write(page2Blue)
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("page_1.png"))
+                zos.write(page1Red)
+                zos.closeEntry()
+            }
+
+            val reader = com.example.data.archive.ComicArchiveReader(context)
+            val uriString = android.net.Uri.fromFile(archiveFile).toString()
+            val (coverPath, _) = reader.extractCoverThumbnailOnly(
+                documentUri = uriString,
+                hintFormat = com.example.model.ArchiveFormat.CBZ,
+                fileSizeBytes = archiveFile.length(),
+                lastModifiedAt = archiveFile.lastModified()
+            )
+            assertTrue(coverPath != null && java.io.File(coverPath).exists())
+            assertTrue(coverPath!!.contains("page1_v2_"))
+            val decodedCover = android.graphics.BitmapFactory.decodeFile(coverPath)
+            val centerPixel = decodedCover.getPixel(decodedCover.width / 2, decodedCover.height / 2)
+            assertTrue(Color.red(centerPixel) > 200 && Color.green(centerPixel) < 50 && Color.blue(centerPixel) < 50)
+            decodedCover.recycle()
+
+            // Verify custom cover saved from reading page does not recycle caller bitmap and persists
+            val page2Bmp = Bitmap.createBitmap(120, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+            val customPath = reader.saveBitmapAsCustomCover(
+                documentUri = uriString,
+                sourceBitmap = page2Bmp,
+                oldCoverPath = coverPath
+            )
+            assertTrue(!page2Bmp.isRecycled)
+            assertTrue(customPath != null && java.io.File(customPath).exists())
+            assertTrue(customPath!!.contains("custom_cover_"))
+            val customDecoded = android.graphics.BitmapFactory.decodeFile(customPath)
+            val customPixel = customDecoded.getPixel(customDecoded.width / 2, customDecoded.height / 2)
+            assertTrue(Color.blue(customPixel) > 200 && Color.red(customPixel) < 50)
+            customDecoded.recycle()
+            page2Bmp.recycle()
+            java.io.File(customPath).delete()
+        } finally {
+            archiveFile.delete()
+        }
+        Unit
+    }
 }

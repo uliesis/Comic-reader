@@ -127,6 +127,8 @@ fun PanelFlowNavHost(
                 onKeepScreenOnChange = readerViewModel::setKeepScreenOn,
                 onViewportSizeChanged = readerViewModel::updateViewportSize,
                 onRequestHighRes = { readerViewModel.requestHighResForZoom(readerState.currentPage) },
+                onSetCurrentPageAsCover = readerViewModel::setCurrentPageAsCover,
+                onResetCoverToFirstPage = readerViewModel::resetCoverToFirstPage,
                 onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
                 onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
