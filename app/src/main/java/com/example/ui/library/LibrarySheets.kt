@@ -15,11 +15,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewCarousel
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS
 import com.example.data.local.LinkedFolderEntity
@@ -1128,17 +1130,52 @@ fun DeleteBookDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MoveToSeriesDialog(
-    book: ComicBookEntity,
+    targetBooks: List<ComicBookEntity>,
     currentSeriesName: String?,
     availableSeries: List<SeriesSummary>,
     onDismiss: () -> Unit,
     onConfirmMove: (String) -> Unit
 ) {
-    var seriesNameInput by remember(book.documentUri) {
+    val targetKey = remember(targetBooks) { targetBooks.joinToString("|") { it.documentUri } }
+    var searchQuery by remember(targetKey) { mutableStateOf("") }
+    var seriesNameInput by remember(targetKey) {
         mutableStateOf(currentSeriesName ?: "")
+    }
+
+    val normalizedQuery = remember(searchQuery) {
+        SeriesNameParser.normalizeForSearch(searchQuery)
+    }
+    val filteredSeries = remember(availableSeries, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            availableSeries
+        } else {
+            availableSeries.filter { summary ->
+                SeriesNameParser.normalizeForSearch(summary.displayName).contains(normalizedQuery)
+            }
+        }
+    }
+
+    val trimmedSearch = searchQuery.trim()
+    val hasExactExistingMatch = remember(availableSeries, trimmedSearch) {
+        if (trimmedSearch.isEmpty()) {
+            true
+        } else {
+            val key = SeriesNameParser.normalizeSeriesKey(trimmedSearch)
+            availableSeries.any {
+                it.seriesKey == key ||
+                    SeriesNameParser.normalizeForSearch(it.displayName) ==
+                    SeriesNameParser.normalizeForSearch(trimmedSearch)
+            }
+        }
+    }
+
+    val isMulti = targetBooks.size > 1
+    val subtitleText = when {
+        targetBooks.isEmpty() -> ""
+        isMulti -> "${targetBooks.size} selected volumes"
+        else -> "Volume: ${targetBooks.first().title}"
     }
 
     AlertDialog(
@@ -1152,31 +1189,183 @@ fun MoveToSeriesDialog(
         },
         title = {
             Text(
-                text = "Move to Another Series",
+                text = if (isMulti) "Assign ${targetBooks.size} Volumes to Series" else "Move to Series",
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Volume: ${book.title}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                if (subtitleText.isNotBlank()) {
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Top search bar for live case- & accent-insensitive filtering of existing series
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search existing series") },
+                    placeholder = { Text("Filter series by name...") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear series search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("series_picker_search_input")
                 )
+
+                if (availableSeries.isNotEmpty()) {
+                    Text(
+                        text = if (normalizedQuery.isBlank()) {
+                            "Existing series (${availableSeries.size})"
+                        } else {
+                            "Matching series (${filteredSeries.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (filteredSeries.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 184.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredSeries, key = { it.seriesKey }) { summary ->
+                                val isSelected = seriesNameInput.trim()
+                                    .equals(summary.displayName, ignoreCase = true)
+                                Surface(
+                                    onClick = { seriesNameInput = summary.displayName },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("series_picker_item_${summary.seriesKey}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Outlined.Check else Icons.Outlined.FolderOpen,
+                                            contentDescription = null,
+                                            tint = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = summary.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${summary.count}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "No existing series match \"$trimmedSearch\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (trimmedSearch.isNotEmpty() && !hasExactExistingMatch) {
+                    Surface(
+                        onClick = { seriesNameInput = trimmedSearch },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_series_from_search_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "New series: \"$trimmedSearch\"",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = seriesNameInput,
                     onValueChange = { seriesNameInput = it },
-                    label = { Text("Series name") },
-                    placeholder = { Text("Type a new or existing series") },
+                    label = { Text("Target or new series name") },
+                    placeholder = { Text("Type a new or selected series") },
                     singleLine = true,
                     trailingIcon = {
                         if (seriesNameInput.isNotEmpty()) {
@@ -1189,68 +1378,6 @@ fun MoveToSeriesDialog(
                         .fillMaxWidth()
                         .testTag("move_series_name_input")
                 )
-
-                if (availableSeries.isNotEmpty()) {
-                    Text(
-                        text = "Existing series",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        availableSeries.take(24).forEach { summary ->
-                            val isSelected = seriesNameInput.trim().equals(summary.displayName, ignoreCase = true)
-                            Surface(
-                                onClick = { seriesNameInput = summary.displayName },
-                                shape = MaterialTheme.shapes.small,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FolderOpen,
-                                        contentDescription = null,
-                                        tint = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "${summary.displayName} (${summary.count})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
@@ -1259,7 +1386,7 @@ fun MoveToSeriesDialog(
                 enabled = seriesNameInput.trim().isNotEmpty(),
                 modifier = Modifier.testTag("confirm_move_series_button")
             ) {
-                Text("Move")
+                Text(if (isMulti) "Assign (${targetBooks.size})" else "Move")
             }
         },
         dismissButton = {

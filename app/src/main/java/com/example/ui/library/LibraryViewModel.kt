@@ -362,7 +362,8 @@ data class LibraryUiState(
     val isScanning: Boolean = false,
     val importProgress: ImportProgressState = ImportProgressState(),
     val statusMessage: String? = null,
-    val bookForSetup: ComicBookEntity? = null
+    val bookForSetup: ComicBookEntity? = null,
+    val selectedBookUris: Set<String> = emptySet()
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -377,6 +378,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val isScanning = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
+    private val selectedBookUris = MutableStateFlow<Set<String>>(emptySet())
 
     private var activeImportJob: Job? = null
 
@@ -392,7 +394,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val scanning: Boolean,
         val progress: ImportProgressState,
         val status: String?,
-        val setupBook: ComicBookEntity?
+        val setupBook: ComicBookEntity?,
+        val selectedBookUris: Set<String>
     )
 
     private val querySortFlow = combine(
@@ -409,9 +412,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         isScanning,
         repository.importProgress,
         statusMessage,
-        bookForSetup
-    ) { s, p, m, b ->
-        ActionState(s, p, m, b)
+        bookForSetup,
+        selectedBookUris
+    ) { s, p, m, b, sel ->
+        ActionState(s, p, m, b, sel)
     }
 
     init {
@@ -456,6 +460,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val refreshedSetupBook = action.setupBook?.let { current ->
             books.firstOrNull { it.documentUri == current.documentUri } ?: current
         }
+        val validBookUris = books.asSequence().map { it.documentUri }.toHashSet()
+        val activeSelection = action.selectedBookUris.filterTo(LinkedHashSet()) { it in validBookUris }
 
         LibraryUiState(
             folders = folders,
@@ -476,7 +482,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isScanning = action.scanning,
             importProgress = action.progress,
             statusMessage = action.status,
-            bookForSetup = refreshedSetupBook
+            bookForSetup = refreshedSetupBook,
+            selectedBookUris = activeSelection
         )
     }
         .flowOn(Dispatchers.Default)
@@ -506,15 +513,37 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (mode == LibraryViewMode.ALL) {
             selectedSeriesKey.value = null
         }
+        selectedBookUris.value = emptySet()
         viewModelScope.launch { repository.setLibraryViewMode(mode) }
     }
 
     fun openSeries(seriesKey: String) {
+        selectedBookUris.value = emptySet()
         selectedSeriesKey.value = seriesKey
     }
 
     fun closeSeries() {
+        selectedBookUris.value = emptySet()
         selectedSeriesKey.value = null
+    }
+
+    fun startSelection(book: ComicBookEntity) {
+        selectedBookUris.update { it + book.documentUri }
+    }
+
+    fun toggleBookSelection(book: ComicBookEntity) {
+        selectedBookUris.update { current ->
+            if (book.documentUri in current) current - book.documentUri else current + book.documentUri
+        }
+    }
+
+    fun selectAllVisibleBooks(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        selectedBookUris.update { it + books.map { b -> b.documentUri } }
+    }
+
+    fun clearSelection() {
+        selectedBookUris.value = emptySet()
     }
 
     fun moveBookToSeries(book: ComicBookEntity, targetSeriesName: String) {
@@ -527,11 +556,32 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun moveSelectedBooksToSeries(books: List<ComicBookEntity>, targetSeriesName: String) {
+        val trimmed = targetSeriesName.trim()
+        if (trimmed.isEmpty() || books.isEmpty()) return
+        val uris = books.map { it.documentUri }
+        viewModelScope.launch {
+            repository.moveBooksToSeries(uris, trimmed)
+            selectedBookUris.value = emptySet()
+            statusMessage.value = "Assigned ${uris.size} ${if (uris.size == 1) "volume" else "volumes"} to \"$trimmed\"."
+        }
+    }
+
     fun removeBookFromSeries(book: ComicBookEntity) {
         viewModelScope.launch {
             repository.removeBookFromSeries(book.documentUri)
             bookForSetup.value = null
             statusMessage.value = "\"${book.title}\" is now a standalone volume."
+        }
+    }
+
+    fun removeSelectedBooksFromSeries(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        val uris = books.map { it.documentUri }
+        viewModelScope.launch {
+            repository.removeBooksFromSeries(uris)
+            selectedBookUris.value = emptySet()
+            statusMessage.value = "Removed ${uris.size} ${if (uris.size == 1) "volume" else "volumes"} from series."
         }
     }
 
@@ -552,6 +602,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.resetAllSeriesGrouping()
             selectedSeriesKey.value = null
+            selectedBookUris.value = emptySet()
             statusMessage.value = "Series grouping reset to automatic detection."
         }
     }
@@ -568,8 +619,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         bookForSetup.value = null
     }
 
-    fun requestBookCover(book: ComicBookEntity, targetWidthPx: Int = 260, targetHeightPx: Int = 380) {
-        if (book.coverPath != null) return
+    fun requestBookCover(
+        book: ComicBookEntity,
+        targetWidthPx: Int = 260,
+        targetHeightPx: Int = 380,
+        forceRetry: Boolean = false
+    ) {
+        if (!forceRetry && book.coverPath != null) return
         viewModelScope.launch {
             repository.ensureCoverThumbnail(book, targetWidthPx, targetHeightPx)
         }

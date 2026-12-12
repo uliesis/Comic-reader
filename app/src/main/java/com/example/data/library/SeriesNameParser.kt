@@ -132,6 +132,14 @@ object SeriesNameParser {
             .lowercase(Locale.ROOT)
     }
 
+    fun normalizeForSearch(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+        val withoutAccents = DIACRITICS_REGEX.replace(decomposed, "")
+        return MULTI_SPACE_REGEX.replace(withoutAccents, " ")
+            .trim()
+            .lowercase(Locale.ROOT)
+    }
+
     fun compareIssues(
         aInfo: ParsedSeriesInfo,
         aFileName: String,

@@ -163,6 +163,20 @@ class LibraryRepository(context: Context) {
                     dao.deleteFolder(folder.treeUri)
                 }
             }
+            val singleBooksMissingCover = dao.getBooksForFolderOnce(SINGLE_FILES_FOLDER_URI)
+                .filter { !hasWorkingCover(it) }
+            if (singleBooksMissingCover.isNotEmpty()) {
+                backfillMissingCovers(
+                    books = singleBooksMissingCover,
+                    folderLabel = "Imported files",
+                    totalBooksInScope = singleBooksMissingCover.size,
+                    emitProgress = { state, force ->
+                        if (force || state.processedCount == state.totalCount) {
+                            _importProgress.value = state
+                        }
+                    }
+                )
+            }
         } finally {
             _importProgress.value = ImportProgressState()
         }
@@ -293,6 +307,16 @@ class LibraryRepository(context: Context) {
                 }
             }
 
+            // Validate on IO whether existing cover files actually exist and are decodable (never overwriting working/custom covers)
+            val validatedBooks = updatedBooks.map { candidate ->
+                ensureActive()
+                if (candidate.coverPath != null && !archiveReader.isValidCoverFile(candidate.coverPath)) {
+                    candidate.copy(coverPath = null, hasCustomCover = false)
+                } else {
+                    candidate
+                }
+            }
+
             ensureActive()
 
             val removedBooks = existingBooks.values.filter { it.documentUri !in scannedUris }
@@ -305,23 +329,85 @@ class LibraryRepository(context: Context) {
                 displayName = scanResult.folderDisplayName,
                 addedAt = existingFolder?.addedAt ?: now,
                 lastScannedAt = now,
-                fileCount = updatedBooks.size
+                fileCount = validatedBooks.size
             )
 
             // Single atomic Room transaction with batched upserts and deletes
             dao.commitFolderScanBatch(
                 folder = folderEntity,
-                booksToUpsert = updatedBooks,
+                booksToUpsert = validatedBooks,
                 removedBookUris = removedUris,
                 staleCacheBookUris = staleCacheUris
             )
 
-            updatedBooks.size
+            val missingCovers = validatedBooks.filter { it.coverPath.isNullOrBlank() }
+            if (missingCovers.isNotEmpty()) {
+                backfillMissingCovers(
+                    books = missingCovers,
+                    folderLabel = "$folderStepPrefix${scanResult.folderDisplayName}",
+                    totalBooksInScope = validatedBooks.size,
+                    emitProgress = { state, force -> emitThrottled(state, force) }
+                )
+            }
+
+            validatedBooks.size
         } finally {
             if (manageProgressLifecycle) {
                 _importProgress.value = ImportProgressState()
             }
         }
+    }
+
+    private fun hasWorkingCover(book: ComicBookEntity): Boolean {
+        val path = book.coverPath ?: return false
+        val isFreshOrCustom = book.hasCustomCover || path.contains("page1_v2_")
+        return isFreshOrCustom && archiveReader.isValidCoverFile(path)
+    }
+
+    private suspend fun backfillMissingCovers(
+        books: List<ComicBookEntity>,
+        folderLabel: String,
+        totalBooksInScope: Int,
+        emitProgress: (ImportProgressState, Boolean) -> Unit
+    ) {
+        for (book in books) {
+            inFlightOrAttemptedCovers.remove(
+                coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
+            )
+        }
+        val total = books.size
+        books.forEachIndexed { index, book ->
+            coroutineContext.ensureActive()
+            emitProgress(
+                ImportProgressState(
+                    isImporting = true,
+                    folderName = folderLabel,
+                    discoveredCount = totalBooksInScope,
+                    processedCount = index,
+                    totalCount = total,
+                    phaseLabel = "Generating covers"
+                ),
+                index == 0
+            )
+            try {
+                ensureCoverThumbnail(book, targetWidthPx = 260, targetHeightPx = 380)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Skip unreadable or corrupt comic files without interrupting the remaining queue
+            }
+        }
+        emitProgress(
+            ImportProgressState(
+                isImporting = true,
+                folderName = folderLabel,
+                discoveredCount = totalBooksInScope,
+                processedCount = total,
+                totalCount = total,
+                phaseLabel = "Generating covers"
+            ),
+            true
+        )
     }
 
     /**
@@ -330,19 +416,19 @@ class LibraryRepository(context: Context) {
      */
     suspend fun ensureCoverThumbnail(
         book: ComicBookEntity,
-        targetWidthPx: Int = 300,
-        targetHeightPx: Int = 440
+        targetWidthPx: Int = 260,
+        targetHeightPx: Int = 380
     ) {
         val attemptKey = coverAttemptKey(book.documentUri, book.fileSizeBytes, book.lastModifiedAt)
         val existingCover = book.coverPath
         if (existingCover != null) {
             val isFreshOrCustom = book.hasCustomCover || existingCover.contains("page1_v2_")
-            val exists = if (isFreshOrCustom) {
-                withContext(Dispatchers.IO) { File(existingCover).exists() }
+            val valid = if (isFreshOrCustom) {
+                withContext(Dispatchers.IO) { archiveReader.isValidCoverFile(existingCover) }
             } else {
                 false
             }
-            if (exists) return
+            if (valid) return
         }
         if (!inFlightOrAttemptedCovers.add(attemptKey)) return
 
@@ -352,7 +438,7 @@ class LibraryRepository(context: Context) {
                 val latestBook = withContext(Dispatchers.IO) { dao.getBookOnce(book.documentUri) } ?: return@withPermit
                 if (latestBook.coverPath != null) {
                     val isFreshOrCustom = latestBook.hasCustomCover || latestBook.coverPath.contains("page1_v2_")
-                    if (isFreshOrCustom && withContext(Dispatchers.IO) { File(latestBook.coverPath).exists() }) {
+                    if (isFreshOrCustom && withContext(Dispatchers.IO) { archiveReader.isValidCoverFile(latestBook.coverPath) }) {
                         return@withPermit
                     }
                 }
@@ -788,6 +874,17 @@ class LibraryRepository(context: Context) {
         }
     }
 
+    suspend fun moveBooksToSeries(documentUris: List<String>, targetSeriesName: String) {
+        val trimmed = targetSeriesName.trim()
+        if (trimmed.isEmpty() || documentUris.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            dao.updateBooksManualSeriesBatch(
+                documentUris = documentUris,
+                manualSeriesName = trimmed
+            )
+        }
+    }
+
     suspend fun removeBookFromSeries(documentUri: String) {
         withContext(Dispatchers.IO) {
             dao.updateBookManualSeries(
@@ -798,16 +895,21 @@ class LibraryRepository(context: Context) {
         }
     }
 
+    suspend fun removeBooksFromSeries(documentUris: List<String>) {
+        if (documentUris.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            dao.removeBooksFromSeriesBatch(documentUris)
+        }
+    }
+
     suspend fun renameSeriesBooks(documentUris: List<String>, newSeriesName: String) {
         val trimmed = newSeriesName.trim()
         if (trimmed.isEmpty() || documentUris.isEmpty()) return
         withContext(Dispatchers.IO) {
-            documentUris.chunked(400).forEach { chunk ->
-                dao.updateBooksManualSeriesByUris(
-                    documentUris = chunk,
-                    manualSeriesName = trimmed
-                )
-            }
+            dao.updateBooksManualSeriesBatch(
+                documentUris = documentUris,
+                manualSeriesName = trimmed
+            )
         }
     }
 

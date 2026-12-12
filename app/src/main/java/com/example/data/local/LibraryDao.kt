@@ -92,6 +92,28 @@ interface LibraryDao {
         manualSeriesName: String?
     )
 
+    @Query(
+        "UPDATE comic_books SET manualSeriesName = NULL, seriesExcluded = 1 WHERE documentUri IN (:documentUris)"
+    )
+    suspend fun removeBooksFromSeriesByUris(documentUris: List<String>)
+
+    @Transaction
+    suspend fun updateBooksManualSeriesBatch(
+        documentUris: List<String>,
+        manualSeriesName: String
+    ) {
+        documentUris.chunked(400).forEach { chunk ->
+            updateBooksManualSeriesByUris(chunk, manualSeriesName)
+        }
+    }
+
+    @Transaction
+    suspend fun removeBooksFromSeriesBatch(documentUris: List<String>) {
+        documentUris.chunked(400).forEach { chunk ->
+            removeBooksFromSeriesByUris(chunk)
+        }
+    }
+
     @Query("UPDATE comic_books SET manualSeriesName = NULL, seriesExcluded = 0")
     suspend fun resetAllManualSeriesOverrides()
 
