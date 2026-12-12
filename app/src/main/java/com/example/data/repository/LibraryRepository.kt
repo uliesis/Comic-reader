@@ -29,6 +29,7 @@ import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanPreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -590,6 +591,44 @@ class LibraryRepository(context: Context) {
         dao.deleteFolder(treeUri)
     }
 
+    data class BatchDeleteResult(
+        val deletedCount: Int,
+        val failedCount: Int,
+        val deletedUris: Set<String>
+    )
+
+    suspend fun deleteBooks(
+        books: List<ComicBookEntity>,
+        deleteFromDevice: Boolean = true
+    ): BatchDeleteResult = withContext(Dispatchers.IO) {
+        if (books.isEmpty()) {
+            return@withContext BatchDeleteResult(0, 0, emptySet())
+        }
+        val deletedBooks = mutableListOf<ComicBookEntity>()
+        var failedCount = 0
+        for (book in books) {
+            val deletedPhysical = if (deleteFromDevice) {
+                deletePhysicalFile(book.documentUri)
+            } else {
+                true
+            }
+            if (!deleteFromDevice || deletedPhysical) {
+                deletedBooks.add(book)
+            } else {
+                failedCount++
+            }
+        }
+        if (deletedBooks.isNotEmpty()) {
+            deleteCoverFiles(deletedBooks)
+            dao.deleteBooksAndCachesBatch(deletedBooks.map { it.documentUri })
+        }
+        BatchDeleteResult(
+            deletedCount = deletedBooks.size,
+            failedCount = failedCount,
+            deletedUris = deletedBooks.mapTo(LinkedHashSet()) { it.documentUri }
+        )
+    }
+
     suspend fun deleteBook(
         book: ComicBookEntity,
         deleteFromDevice: Boolean
@@ -629,11 +668,13 @@ class LibraryRepository(context: Context) {
             if (deletedByContract) {
                 true
             } else {
-                DocumentFile.fromSingleUri(appContext, uri)?.delete() == true
+                val doc = DocumentFile.fromSingleUri(appContext, uri)
+                doc == null || !doc.exists() || doc.delete()
             }
         } catch (_: Exception) {
             try {
-                DocumentFile.fromSingleUri(appContext, uri)?.delete() == true
+                val doc = DocumentFile.fromSingleUri(appContext, uri)
+                doc == null || !doc.exists() || doc.delete()
             } catch (_: Exception) {
                 false
             }
@@ -648,12 +689,16 @@ class LibraryRepository(context: Context) {
     suspend fun updateBookReadingSettings(
         documentUri: String,
         readingMode: ReadingMode,
-        comicType: ComicType
+        comicType: ComicType,
+        scanPreset: ScanPreset,
+        scanContrast: Float
     ) {
         dao.updateBookSettings(
             documentUri = documentUri,
             readingMode = readingMode.name,
-            comicType = comicType.name
+            comicType = comicType.name,
+            scanPreset = scanPreset.name,
+            scanContrast = scanContrast
         )
     }
 

@@ -357,7 +357,8 @@ class SeriesGroupingTest {
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
                 AppDatabase.MIGRATION_3_4,
-                AppDatabase.MIGRATION_4_5
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -369,6 +370,8 @@ class SeriesGroupingTest {
             assertEquals(42, saved.pageCount)
             assertNull(saved.manualSeriesName)
             assertFalse(saved.seriesExcluded)
+            assertEquals("ORIGINAL", saved.scanPreset)
+            assertEquals(1.0f, saved.scanContrast, 0.001f)
         }
         migratedDb.close()
         context.deleteDatabase(dbName)

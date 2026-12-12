@@ -6,6 +6,7 @@ import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.ComicType
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -183,6 +184,7 @@ class ExampleRobolectricTest {
         assertEquals(com.example.model.ReadingMode.FULL_PAGE, defaults.defaultReadingMode)
         assertEquals(com.example.model.PageTurnAnimation.BOOK_FLIP, defaults.pageTurnAnimation)
         assertTrue(defaults.panelTransitionAnimated)
+        assertTrue(defaults.showPanelGuides)
         assertEquals(false, defaults.eInkMode)
         assertTrue(defaults.keepScreenOn)
 
@@ -251,6 +253,22 @@ class ExampleRobolectricTest {
             sortOrder = com.example.ui.library.LibrarySortOrder.RECENT
         )
         assertEquals(listOf("Beta Manga", "Alpha Comic", "Zeta Manga"), sortedRecent.map { it.title })
+    }
+
+    @Test
+    fun `showPanelGuides defaults to true when untouched and preserves explicit false`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = com.example.data.local.ReaderPreferencesStore(context)
+        val initial = store.preferences.first()
+        assertTrue(initial.showPanelGuides)
+
+        store.setShowPanelGuides(false)
+        val afterDisable = store.preferences.first()
+        assertEquals(false, afterDisable.showPanelGuides)
+
+        store.setShowPanelGuides(true)
+        val afterEnable = store.preferences.first()
+        assertTrue(afterEnable.showPanelGuides)
     }
 
     private fun createSyntheticDarkGutterPage(): Bitmap {

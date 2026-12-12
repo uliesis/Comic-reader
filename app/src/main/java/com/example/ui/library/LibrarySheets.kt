@@ -1,7 +1,9 @@
 package com.example.ui.library
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -55,6 +58,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -62,11 +66,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +88,9 @@ import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanEnhancementUtils
+import com.example.model.ScanPreset
+import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,8 +100,8 @@ fun BookSetupBottomSheet(
     currentSeriesName: String? = null,
     canRemoveFromSeries: Boolean = false,
     onDismiss: () -> Unit,
-    onSaveOnly: (ReadingMode, ComicType) -> Unit,
-    onSaveAndRead: (ReadingMode, ComicType) -> Unit,
+    onSaveOnly: (ReadingMode, ComicType, ScanPreset, Float) -> Unit,
+    onSaveAndRead: (ReadingMode, ComicType, ScanPreset, Float) -> Unit,
     onRequestMoveToSeries: () -> Unit = {},
     onRemoveFromSeries: () -> Unit = {},
     onRequestDelete: () -> Unit
@@ -100,6 +109,8 @@ fun BookSetupBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedMode by remember(book.documentUri) { mutableStateOf(book.readingModeEnum()) }
     var selectedType by remember(book.documentUri) { mutableStateOf(book.comicTypeEnum()) }
+    var selectedScanPreset by remember(book.documentUri) { mutableStateOf(book.scanPresetEnum()) }
+    var selectedScanContrast by remember(book.documentUri) { mutableFloatStateOf(book.scanContrast) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -155,6 +166,15 @@ fun BookSetupBottomSheet(
             ComicTypeSelectorBlock(
                 selectedType = selectedType,
                 onSelectType = { selectedType = it }
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            ScanEnhancementSelectorBlock(
+                selectedPreset = selectedScanPreset,
+                contrast = selectedScanContrast,
+                onSelectPreset = { selectedScanPreset = it },
+                onContrastChange = { selectedScanContrast = it }
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -229,7 +249,7 @@ fun BookSetupBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = { onSaveOnly(selectedMode, selectedType) },
+                    onClick = { onSaveOnly(selectedMode, selectedType, selectedScanPreset, selectedScanContrast) },
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
@@ -238,7 +258,7 @@ fun BookSetupBottomSheet(
                     Text("Save")
                 }
                 Button(
-                    onClick = { onSaveAndRead(selectedMode, selectedType) },
+                    onClick = { onSaveAndRead(selectedMode, selectedType, selectedScanPreset, selectedScanContrast) },
                     modifier = Modifier
                         .weight(1.4f)
                         .height(50.dp)
@@ -248,6 +268,86 @@ fun BookSetupBottomSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun ScanEnhancementSelectorBlock(
+    selectedPreset: ScanPreset,
+    contrast: Float,
+    onSelectPreset: (ScanPreset) -> Unit,
+    onContrastChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Mejora de escaneo",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ScanPreset.entries.forEach { preset ->
+                val selected = selectedPreset == preset
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { onSelectPreset(preset) }
+                        .testTag("scan_preset_${preset.name.lowercase()}")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Contraste: ${String.format(Locale.US, "%.2f", contrast)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "(0.80 - 1.40)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
+        }
+        Slider(
+            value = contrast.coerceIn(ScanEnhancementUtils.MIN_CONTRAST, ScanEnhancementUtils.MAX_CONTRAST),
+            onValueChange = { onContrastChange(ScanEnhancementUtils.sanitizeContrast(it)) },
+            valueRange = ScanEnhancementUtils.MIN_CONTRAST..ScanEnhancementUtils.MAX_CONTRAST,
+            steps = 11,
+            modifier = Modifier.testTag("scan_contrast_slider")
+        )
     }
 }
 
@@ -1125,6 +1225,69 @@ fun DeleteBookDialog(
                 ) {
                     Text("Cancel")
                 }
+            }
+        }
+    )
+}
+
+@Composable
+fun DeleteSelectedBooksDialog(
+    books: List<ComicBookEntity>,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    val count = books.size
+    val titleText = if (count == 1) "¿Borrar 1 cómic?" else "¿Borrar $count cómics?"
+    val bodyText = if (count == 1) {
+        "Se borrará el archivo del dispositivo, desaparecerá de la biblioteca y de su serie, y se eliminará su progreso guardado. Esta acción no se puede deshacer."
+    } else {
+        "Se borrarán los $count archivos del dispositivo, desaparecerán de la biblioteca y de sus series, y se eliminará su progreso guardado. Esta acción no se puede deshacer."
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = titleText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Text(
+                text = bodyText,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_multi_delete_button")
+            ) {
+                Text("Borrar")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_multi_delete_button")
+            ) {
+                Text("Cancelar")
             }
         }
     )

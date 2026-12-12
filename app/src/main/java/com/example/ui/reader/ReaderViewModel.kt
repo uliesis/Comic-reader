@@ -17,6 +17,8 @@ import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanEnhancementUtils
+import com.example.model.ScanPreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +51,7 @@ data class ReaderUiState(
     val isLoading: Boolean = true,
     val isAnalyzing: Boolean = false,
     val errorMessage: String? = null,
-    val showPanelGuides: Boolean = false,
+    val showPanelGuides: Boolean = true,
     val dimOutsidePanel: Boolean = true,
     val autoRotateWidePanels: Boolean = false,
     val panelSwipeAction: PanelSwipeAction = PanelSwipeAction.CHANGE_PANEL,
@@ -66,7 +68,10 @@ data class ReaderUiState(
     val hasPendingRedetectClear: Boolean = false,
     val isRedetectingPanels: Boolean = false,
     val hasCustomPanelsOnPage: Boolean = false,
-    val hasCustomCover: Boolean = false
+    val hasCustomCover: Boolean = false,
+    val scanPreset: ScanPreset = ScanPreset.ORIGINAL,
+    val scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
+    val sharpenedBitmap: Bitmap? = null
 )
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
@@ -82,6 +87,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var preloadJob: Job? = null
     private var analysisJob: Job? = null
     private var highResJob: Job? = null
+    private var sharpenJob: Job? = null
     private var persistJob: Job? = null
     private var pendingAnalysisStepDelta: Int = 0
     private var configuredGuidedMode: ReadingMode = ReadingMode.PANEL_BY_PANEL
@@ -118,6 +124,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         preloadJob?.cancel()
         analysisJob?.cancel()
         highResJob?.cancel()
+        sharpenJob?.cancel()
         persistJob?.cancel()
         activeSession?.close()
         activeSession = null
@@ -145,7 +152,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     highRes = true
                 )
                 if (_uiState.value.currentPage == pageIndex && !hiBmp.isRecycled) {
-                    _uiState.update { it.copy(bitmap = hiBmp) }
+                    _uiState.update { it.copy(bitmap = hiBmp, sharpenedBitmap = null) }
+                    scheduleSharpenCurrentPage(pageIndex, hiBmp)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -186,6 +194,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 val initialType = book?.comicTypeEnum() ?: prefs.defaultComicType
                 val initialPage = (book?.currentPage ?: 0).coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
                 val initialStep = (book?.currentPanelIndex ?: 0).coerceAtLeast(0)
+                val initialScanPreset = book?.scanPresetEnum() ?: ScanPreset.ORIGINAL
+                val initialScanContrast = ScanEnhancementUtils.sanitizeContrast(
+                    book?.scanContrast ?: ScanEnhancementUtils.DEFAULT_CONTRAST
+                )
 
                 _uiState.update {
                     it.copy(
@@ -205,7 +217,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
-                        hasCustomCover = book?.hasCustomCover ?: false
+                        hasCustomCover = book?.hasCustomCover ?: false,
+                        scanPreset = initialScanPreset,
+                        scanContrast = initialScanContrast,
+                        sharpenedBitmap = null
                     )
                 }
 
@@ -233,6 +248,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         preloadJob?.cancel()
         analysisJob?.cancel()
         highResJob?.cancel()
+        sharpenJob?.cancel()
     }
 
     private suspend fun loadPageInternal(
@@ -246,6 +262,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         preloadJob?.cancel()
         analysisJob?.cancel()
         highResJob?.cancel()
+        sharpenJob?.cancel()
 
         val initialCachedBmp = repository.getCachedPageBitmap(session, safePage)
         val cachedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
@@ -255,6 +272,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 currentPage = safePage,
                 bitmap = initialCachedBmp ?: it.bitmap,
+                sharpenedBitmap = null,
                 adjacentPrevBitmap = cachedPrev,
                 adjacentNextBitmap = cachedNext,
                 analysis = null,
@@ -293,6 +311,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false
                 )
             }
+
+            scheduleSharpenCurrentPage(safePage, bitmap)
 
             // Preload adjacent pages (+1, +2, -1) in background without blocking Page 1 render
             preloadAdjacentPages(session, safePage)
@@ -603,7 +623,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             if (state.documentUri.isNotBlank()) {
-                repository.updateBookReadingSettings(state.documentUri, targetMode, state.comicType)
+                repository.updateBookReadingSettings(
+                    documentUri = state.documentUri,
+                    readingMode = targetMode,
+                    comicType = state.comicType,
+                    scanPreset = state.scanPreset,
+                    scanContrast = state.scanContrast
+                )
                 persistProgress(state.currentPage, mappedStep, state.pageCount)
             }
         }
@@ -639,7 +665,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             if (state.documentUri.isNotBlank()) {
-                repository.updateBookReadingSettings(state.documentUri, state.readingMode, type)
+                repository.updateBookReadingSettings(
+                    documentUri = state.documentUri,
+                    readingMode = state.readingMode,
+                    comicType = type,
+                    scanPreset = state.scanPreset,
+                    scanContrast = state.scanContrast
+                )
             }
             val session = activeSession
             val bmp = state.bitmap
@@ -704,8 +736,71 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEInkMode(enabled: Boolean) {
-        _uiState.update { it.copy(eInkMode = enabled) }
+        _uiState.update {
+            it.copy(
+                eInkMode = enabled,
+                sharpenedBitmap = if (enabled) null else it.sharpenedBitmap
+            )
+        }
         viewModelScope.launch { repository.setEInkMode(enabled) }
+        if (!enabled) {
+            val cur = _uiState.value
+            val bmp = cur.bitmap
+            if (bmp != null && !bmp.isRecycled) {
+                scheduleSharpenCurrentPage(cur.currentPage, bmp)
+            }
+        }
+    }
+
+    fun setScanEnhancement(preset: ScanPreset, contrast: Float) {
+        val sanitized = ScanEnhancementUtils.sanitizeContrast(contrast)
+        val cur = _uiState.value
+        if (cur.scanPreset == preset && kotlin.math.abs(cur.scanContrast - sanitized) < 0.005f) return
+
+        _uiState.update {
+            it.copy(
+                scanPreset = preset,
+                scanContrast = sanitized,
+                sharpenedBitmap = if (preset == ScanPreset.CLEAN) it.sharpenedBitmap else null
+            )
+        }
+        val bmp = cur.bitmap
+        if (preset == ScanPreset.CLEAN && !cur.eInkMode && bmp != null && !bmp.isRecycled) {
+            scheduleSharpenCurrentPage(cur.currentPage, bmp)
+        } else {
+            sharpenJob?.cancel()
+        }
+        viewModelScope.launch {
+            if (cur.documentUri.isNotBlank()) {
+                repository.updateBookReadingSettings(
+                    documentUri = cur.documentUri,
+                    readingMode = cur.readingMode,
+                    comicType = cur.comicType,
+                    scanPreset = preset,
+                    scanContrast = sanitized
+                )
+            }
+        }
+    }
+
+    private fun scheduleSharpenCurrentPage(pageIndex: Int, sourceBitmap: Bitmap) {
+        sharpenJob?.cancel()
+        val snapshot = _uiState.value
+        if (snapshot.eInkMode || snapshot.scanPreset != ScanPreset.CLEAN || sourceBitmap.isRecycled) {
+            return
+        }
+        sharpenJob = viewModelScope.launch {
+            val sharpened = withContext(Dispatchers.Default) {
+                ScanEnhancementUtils.applySubtleSharpen(sourceBitmap, ScanEnhancementUtils.CLEAN_SHARPNESS)
+            }
+            if (sharpened != null &&
+                _uiState.value.currentPage == pageIndex &&
+                !_uiState.value.eInkMode &&
+                _uiState.value.scanPreset == ScanPreset.CLEAN
+            ) {
+                _uiState.update { it.copy(sharpenedBitmap = sharpened) }
+            }
+        }
     }
 
     fun setKeepScreenOn(enabled: Boolean) {

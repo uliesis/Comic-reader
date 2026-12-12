@@ -33,7 +33,7 @@ fun sanitizeDoubleTapZoomScale(value: Float): Float {
 data class ReaderPreferences(
     val defaultReadingMode: ReadingMode = ReadingMode.FULL_PAGE,
     val defaultComicType: ComicType = ComicType.COMIC,
-    val showPanelGuides: Boolean = false,
+    val showPanelGuides: Boolean = true,
     val dimOutsidePanel: Boolean = true,
     val autoRotateWidePanels: Boolean = false,
     val panelSwipeAction: PanelSwipeAction = PanelSwipeAction.CHANGE_PANEL,
@@ -96,7 +96,7 @@ class ReaderPreferencesStore(private val context: Context) {
         ReaderPreferences(
             defaultReadingMode = mode,
             defaultComicType = type,
-            showPanelGuides = prefs[Keys.SHOW_PANEL_GUIDES] ?: false,
+            showPanelGuides = prefs[Keys.SHOW_PANEL_GUIDES] ?: true,
             dimOutsidePanel = prefs[Keys.DIM_OUTSIDE_PANEL] ?: true,
             autoRotateWidePanels = prefs[Keys.AUTO_ROTATE_WIDE_PANELS] ?: false,
             panelSwipeAction = swipeAction,

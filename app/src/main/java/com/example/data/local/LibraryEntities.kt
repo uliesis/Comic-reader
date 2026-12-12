@@ -8,6 +8,7 @@ import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageIndexEntry
 import com.example.model.ReadingMode
+import com.example.model.ScanPreset
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,7 +42,9 @@ data class ComicBookEntity(
     val lastReadAt: Long = 0L,
     val addedAt: Long = System.currentTimeMillis(),
     val manualSeriesName: String? = null,
-    val seriesExcluded: Boolean = false
+    val seriesExcluded: Boolean = false,
+    val scanPreset: String = "ORIGINAL",
+    val scanContrast: Float = 1.0f
 ) {
     fun readingModeEnum(): ReadingMode =
         runCatching { ReadingMode.valueOf(readingMode) }.getOrDefault(ReadingMode.FULL_PAGE)
@@ -51,6 +54,9 @@ data class ComicBookEntity(
 
     fun archiveFormatEnum(): ArchiveFormat =
         runCatching { ArchiveFormat.valueOf(format) }.getOrDefault(ArchiveFormat.CBZ)
+
+    fun scanPresetEnum(): ScanPreset =
+        runCatching { ScanPreset.valueOf(scanPreset) }.getOrDefault(ScanPreset.ORIGINAL)
 
     val progressFraction: Float
         get() = if (pageCount <= 1) {

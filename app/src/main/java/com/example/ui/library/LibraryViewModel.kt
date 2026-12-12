@@ -19,6 +19,8 @@ import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanEnhancementUtils
+import com.example.model.ScanPreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -696,6 +698,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteSelectedBooks(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        viewModelScope.launch {
+            val result = repository.deleteBooks(books, deleteFromDevice = true)
+            selectedBookUris.value = emptySet()
+            if (bookForSetup.value?.documentUri in result.deletedUris) {
+                bookForSetup.value = null
+            }
+            statusMessage.value = when {
+                result.failedCount == 0 && result.deletedCount > 0 ->
+                    if (result.deletedCount == 1) {
+                        "1 cómic borrado del dispositivo y de la biblioteca."
+                    } else {
+                        "${result.deletedCount} cómics borrados del dispositivo y de la biblioteca."
+                    }
+                result.deletedCount > 0 && result.failedCount > 0 ->
+                    "${result.deletedCount} borrados; no se pudieron borrar ${result.failedCount} archivos (permiso de solo lectura)."
+                else ->
+                    "No se pudieron borrar los archivos del dispositivo (permiso de solo lectura)."
+            }
+        }
+    }
+
     fun importSingleFile(uri: Uri, onReady: (String) -> Unit) {
         activeImportJob?.cancel()
         activeImportJob = viewModelScope.launch {
@@ -720,10 +745,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun updateBookSettings(
         documentUri: String,
         readingMode: ReadingMode,
-        comicType: ComicType
+        comicType: ComicType,
+        scanPreset: ScanPreset,
+        scanContrast: Float
     ) {
+        val sanitizedContrast = ScanEnhancementUtils.sanitizeContrast(scanContrast)
         viewModelScope.launch {
-            repository.updateBookReadingSettings(documentUri, readingMode, comicType)
+            repository.updateBookReadingSettings(documentUri, readingMode, comicType, scanPreset, sanitizedContrast)
             bookForSetup.value = null
         }
     }

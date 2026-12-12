@@ -39,6 +39,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
@@ -65,6 +67,8 @@ import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
+import com.example.model.ScanEnhancementUtils
+import com.example.model.ScanPreset
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -98,6 +102,9 @@ fun ReaderViewport(
     pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     panelTransitionAnimated: Boolean = true,
     eInkMode: Boolean = false,
+    scanPreset: ScanPreset = ScanPreset.ORIGINAL,
+    scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
+    sharpenedBitmap: Bitmap? = null,
     isFullPagePeek: Boolean,
     accentColor: Color,
     onAccentColor: Color,
@@ -112,7 +119,24 @@ fun ReaderViewport(
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val activeBitmap = if (!eInkMode &&
+        scanPreset == ScanPreset.CLEAN &&
+        sharpenedBitmap != null &&
+        !sharpenedBitmap.isRecycled
+    ) {
+        sharpenedBitmap
+    } else {
+        bitmap
+    }
+    val imageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
+    val activeColorFilter = remember(eInkMode, scanPreset, scanContrast) {
+        if (eInkMode || ScanEnhancementUtils.isIdentity(scanPreset, scanContrast)) {
+            null
+        } else {
+            val androidMatrix = ScanEnhancementUtils.createColorMatrix(scanPreset, scanContrast)
+            ColorFilter.colorMatrix(ColorMatrix(androidMatrix.array))
+        }
+    }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -886,7 +910,8 @@ fun ReaderViewport(
                         srcSize = IntSize(imageBitmap.width, imageBitmap.height),
                         dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
                         dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                        filterQuality = FilterQuality.High
+                        filterQuality = FilterQuality.High,
+                        colorFilter = activeColorFilter
                     )
 
                     // Theater Scrim outside active panel/bubble using ClipOp.Difference (never erases image pixels!)

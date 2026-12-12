@@ -67,12 +67,14 @@ interface LibraryDao {
     )
 
     @Query(
-        "UPDATE comic_books SET readingMode = :readingMode, comicType = :comicType WHERE documentUri = :documentUri"
+        "UPDATE comic_books SET readingMode = :readingMode, comicType = :comicType, scanPreset = :scanPreset, scanContrast = :scanContrast WHERE documentUri = :documentUri"
     )
     suspend fun updateBookSettings(
         documentUri: String,
         readingMode: String,
-        comicType: String
+        comicType: String,
+        scanPreset: String,
+        scanContrast: Float
     )
 
     @Query(
@@ -129,6 +131,9 @@ interface LibraryDao {
     @Query("DELETE FROM custom_page_panels WHERE documentUri = :documentUri")
     suspend fun deleteAllCustomPanelsForBook(documentUri: String)
 
+    @Query("DELETE FROM custom_page_panels WHERE documentUri IN (:uris)")
+    suspend fun deleteAllCustomPanelsByUris(uris: List<String>)
+
     @Query("SELECT * FROM book_page_index WHERE documentUri = :documentUri LIMIT 1")
     suspend fun getBookPageIndex(documentUri: String): BookPageIndexEntity?
 
@@ -155,6 +160,17 @@ interface LibraryDao {
 
     @Query("DELETE FROM detected_page_panels WHERE documentUri IN (:uris)")
     suspend fun deleteAllDetectedPanelsByUris(uris: List<String>)
+
+    @Transaction
+    suspend fun deleteBooksAndCachesBatch(uris: List<String>) {
+        if (uris.isEmpty()) return
+        uris.chunked(400).forEach { chunk ->
+            deleteBooksByUris(chunk)
+            deleteAllCustomPanelsByUris(chunk)
+            deleteBookPageIndexesByUris(chunk)
+            deleteAllDetectedPanelsByUris(chunk)
+        }
+    }
 
     @Transaction
     suspend fun commitFolderScanBatch(

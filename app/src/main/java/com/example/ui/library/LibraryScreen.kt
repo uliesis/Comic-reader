@@ -83,8 +83,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -134,6 +136,7 @@ import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanPreset
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -160,7 +163,7 @@ fun LibraryScreen(
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onCloseBookSetup: () -> Unit,
-    onUpdateBookSettings: (String, ReadingMode, ComicType) -> Unit,
+    onUpdateBookSettings: (String, ReadingMode, ComicType, ScanPreset, Float) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onFilterChange: (LibraryFilter) -> Unit,
     onStatusFilterChange: (LibraryStatusFilter) -> Unit,
@@ -178,6 +181,7 @@ fun LibraryScreen(
     onClearSelection: () -> Unit = {},
     onMoveSelectedToSeries: (List<ComicBookEntity>, String) -> Unit = { _, _ -> },
     onRemoveSelectedFromSeries: (List<ComicBookEntity>) -> Unit = {},
+    onDeleteSelectedBooks: (List<ComicBookEntity>) -> Unit = {},
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
     onShowGuidesChange: (Boolean) -> Unit,
@@ -199,6 +203,7 @@ fun LibraryScreen(
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showPrefsSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<ComicBookEntity?>(null) }
+    var booksPendingMultiDelete by remember { mutableStateOf<List<ComicBookEntity>?>(null) }
     var booksToMoveSeries by remember { mutableStateOf<List<ComicBookEntity>?>(null) }
     var seriesToRename by remember { mutableStateOf<LibraryDisplayItem.SeriesFolderItem?>(null) }
 
@@ -335,6 +340,11 @@ fun LibraryScreen(
                                     onRemoveSelectedFromSeries(selectedBooks)
                                 }
                             },
+                            onDeleteSelected = {
+                                if (selectedBooks.isNotEmpty()) {
+                                    booksPendingMultiDelete = selectedBooks
+                                }
+                            },
                             onDefaultModeChange = onDefaultModeChange,
                             onDefaultTypeChange = onDefaultTypeChange,
                             onLinkFolder = { folderPickerLauncher.launch(null) },
@@ -379,6 +389,11 @@ fun LibraryScreen(
                             onRemoveSelectedFromSeries = {
                                 if (selectedBooks.isNotEmpty()) {
                                     onRemoveSelectedFromSeries(selectedBooks)
+                                }
+                            },
+                            onDeleteSelected = {
+                                if (selectedBooks.isNotEmpty()) {
+                                    booksPendingMultiDelete = selectedBooks
                                 }
                             },
                             onOpenBook = onOpenBook,
@@ -433,15 +448,17 @@ fun LibraryScreen(
             currentSeriesName = currentSeries,
             canRemoveFromSeries = canRemove,
             onDismiss = onCloseBookSetup,
-            onSaveOnly = { mode, type ->
-                onUpdateBookSettings(book.documentUri, mode, type)
+            onSaveOnly = { mode, type, preset, contrast ->
+                onUpdateBookSettings(book.documentUri, mode, type, preset, contrast)
             },
-            onSaveAndRead = { mode, type ->
-                onUpdateBookSettings(book.documentUri, mode, type)
+            onSaveAndRead = { mode, type, preset, contrast ->
+                onUpdateBookSettings(book.documentUri, mode, type, preset, contrast)
                 onOpenBook(
                     book.copy(
                         readingMode = mode.name,
-                        comicType = type.name
+                        comicType = type.name,
+                        scanPreset = preset.name,
+                        scanContrast = contrast
                     )
                 )
             },
@@ -500,6 +517,17 @@ fun LibraryScreen(
             onDeleteFromDevice = {
                 onDeleteBook(target, true)
                 bookToDelete = null
+            }
+        )
+    }
+
+    booksPendingMultiDelete?.takeIf { it.isNotEmpty() }?.let { targets ->
+        DeleteSelectedBooksDialog(
+            books = targets,
+            onDismiss = { booksPendingMultiDelete = null },
+            onConfirmDelete = {
+                onDeleteSelectedBooks(targets)
+                booksPendingMultiDelete = null
             }
         )
     }
@@ -801,6 +829,7 @@ private fun SelectionActionTopBar(
     onSelectAllVisible: () -> Unit,
     onAssignToSeries: () -> Unit,
     onRemoveFromSeries: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onCancel: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -879,52 +908,161 @@ private fun SelectionActionTopBar(
                 }
             }
 
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             ) {
-                Button(
-                    onClick = onAssignToSeries,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .heightIn(min = 44.dp)
-                        .testTag("selection_assign_series_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DriveFileMove,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Assign to series",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                val singleRowActions = maxWidth >= 520.dp
+                if (singleRowActions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onAssignToSeries,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("selection_assign_series_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DriveFileMove,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Assign to series",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                OutlinedButton(
-                    onClick = onRemoveFromSeries,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .testTag("selection_remove_series_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Remove series",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        FilledTonalButton(
+                            onClick = onDeleteSelected,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.errorContainer,
+                                contentColor = colorScheme.onErrorContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .heightIn(min = 48.dp)
+                                .testTag("selection_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Borrar ($selectedCount)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onRemoveFromSeries,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("selection_remove_series_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Remove series",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onAssignToSeries,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("selection_assign_series_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DriveFileMove,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Assign to series",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            FilledTonalButton(
+                                onClick = onDeleteSelected,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colorScheme.errorContainer,
+                                    contentColor = colorScheme.onErrorContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("selection_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Borrar ($selectedCount)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRemoveFromSeries,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .testTag("selection_remove_series_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Remove series",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -953,6 +1091,7 @@ private fun LibraryHomeContent(
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
     onLinkFolder: () -> Unit,
@@ -976,6 +1115,7 @@ private fun LibraryHomeContent(
             onClearSelection = onClearSelection,
             onAssignSelectedToSeries = onAssignSelectedToSeries,
             onRemoveSelectedFromSeries = onRemoveSelectedFromSeries,
+            onDeleteSelected = onDeleteSelected,
             onOpenBook = onOpenBook,
             onOpenBookSetup = onOpenBookSetup,
             onRequestCover = onRequestCover
@@ -1002,6 +1142,7 @@ private fun LibraryHomeContent(
                 onSelectAllVisible = { onSelectAllVisible(visibleSelectableBooks) },
                 onAssignToSeries = onAssignSelectedToSeries,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
+                onDeleteSelected = onDeleteSelected,
                 onCancel = onClearSelection
             )
         } else {
@@ -1375,6 +1516,7 @@ private fun SeriesDetailContent(
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit
@@ -1392,6 +1534,7 @@ private fun SeriesDetailContent(
                 onSelectAllVisible = onSelectAllVisible,
                 onAssignToSeries = onAssignSelectedToSeries,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
+                onDeleteSelected = onDeleteSelected,
                 onCancel = onClearSelection
             )
         } else {
@@ -1956,6 +2099,7 @@ private fun SearchTabContent(
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit
@@ -1976,6 +2120,7 @@ private fun SearchTabContent(
             onClearSelection = onClearSelection,
             onAssignSelectedToSeries = onAssignSelectedToSeries,
             onRemoveSelectedFromSeries = onRemoveSelectedFromSeries,
+            onDeleteSelected = onDeleteSelected,
             onOpenBook = onOpenBook,
             onOpenBookSetup = onOpenBookSetup,
             onRequestCover = onRequestCover
@@ -2001,6 +2146,7 @@ private fun SearchTabContent(
                 onSelectAllVisible = { onSelectAllVisible(visibleSelectableBooks) },
                 onAssignToSeries = onAssignSelectedToSeries,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
+                onDeleteSelected = onDeleteSelected,
                 onCancel = onClearSelection
             )
         } else {

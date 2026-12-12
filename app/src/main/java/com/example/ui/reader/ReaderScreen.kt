@@ -111,12 +111,14 @@ import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.ScanPreset
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.DoubleTapZoomSelectorBlock
 import com.example.ui.library.PageTurnAnimationSelectorBlock
 import com.example.ui.library.PanelSwipeActionDropdownBlock
 import com.example.ui.library.PanelTransitionSelectorBlock
 import com.example.ui.library.ReadingModeSelectorBlock
+import com.example.ui.library.ScanEnhancementSelectorBlock
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -142,6 +144,7 @@ fun ReaderScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onScanEnhancementChange: (ScanPreset, Float) -> Unit = { _, _ -> },
     onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
     onRequestHighRes: () -> Unit = {},
     onSetCurrentPageAsCover: () -> Unit = {},
@@ -308,6 +311,9 @@ fun ReaderScreen(
                     pageTurnAnimation = state.pageTurnAnimation,
                     panelTransitionAnimated = state.panelTransitionAnimated,
                     eInkMode = state.eInkMode,
+                    scanPreset = state.scanPreset,
+                    scanContrast = state.scanContrast,
+                    sharpenedBitmap = state.sharpenedBitmap,
                     isFullPagePeek = state.isFullPagePeek,
                     accentColor = colorScheme.primary,
                     onAccentColor = colorScheme.onPrimary,
@@ -691,6 +697,17 @@ fun ReaderScreen(
                     selectedType = state.comicType,
                     onSelectType = onComicTypeChange
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ScanEnhancementSelectorBlock(
+                    selectedPreset = state.scanPreset,
+                    contrast = state.scanContrast,
+                    onSelectPreset = { onScanEnhancementChange(it, state.scanContrast) },
+                    onContrastChange = { onScanEnhancementChange(state.scanPreset, it) }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 DoubleTapZoomSelectorBlock(
                     selectedZoom = state.doubleTapZoomScale,
