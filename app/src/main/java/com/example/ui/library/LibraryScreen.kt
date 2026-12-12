@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -697,7 +698,7 @@ private fun CompactLibraryHeader(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 8.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1028,20 +1029,27 @@ private fun LibraryHomeContent(
                 onRescanFolders = onRescanFolders
             )
         } else {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-            // Compact Row 1 (36.dp): Series|All mode toggle + All|Manga|Comics filter
-            CompactViewAndTypeRow(
+            // Selector Series | Todos con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
+            LibraryViewModeBar(
                 viewMode = state.preferences.libraryViewMode,
-                activeFilter = state.activeFilter,
                 onViewModeChange = onLibraryViewModeChange,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Filtro All | Manga | Comics con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
+            TypeSegmentedBar(
+                activeFilter = state.activeFilter,
                 onFilterChange = onFilterChange,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Compact Row 2 (32.dp): All|Reading|Unread chips + Sort dropdown
+            // Filtro de estado (All/Reading/Unread) y Ordenación con altura cómoda (42.dp)
             FilterAndSortRow(
                 activeStatus = state.activeStatusFilter,
                 sortOrder = state.sortOrder,
@@ -1049,6 +1057,8 @@ private fun LibraryHomeContent(
                 onSortOrderChange = onSortOrderChange,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val gridColumns = if (maxWidth < 600.dp) {
@@ -1131,122 +1141,66 @@ private fun LibraryHomeContent(
 }
 
 @Composable
-private fun CompactViewAndTypeRow(
+private fun LibraryViewModeBar(
     viewMode: LibraryViewMode,
-    activeFilter: LibraryFilter,
     onViewModeChange: (LibraryViewMode) -> Unit,
-    onFilterChange: (LibraryFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val typeOptions = remember { listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS) }
-
-    Row(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .height(50.dp)
     ) {
-        // Compact segmented View Mode toggle: Series | All
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-            modifier = Modifier.height(36.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LibraryViewMode.entries.forEach { option ->
-                    val selected = viewMode == option
-                    val icon = if (option == LibraryViewMode.SERIES) {
-                        Icons.Outlined.Folder
-                    } else {
-                        Icons.Outlined.GridView
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) colorScheme.primaryContainer else Color.Transparent)
-                            .clickable { onViewModeChange(option) }
-                            .padding(horizontal = 8.dp)
-                            .testTag("view_mode_${option.name.lowercase()}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(20.dp)
-                .background(colorScheme.outlineVariant)
-        )
-
-        // Horizontally scrollable Type Filter pills: All | Manga | Comics
         Row(
             modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            typeOptions.forEach { option ->
-                val selected = activeFilter == option
-                val label = when (option) {
-                    LibraryFilter.ALL -> "All"
-                    LibraryFilter.MANGA -> "Manga"
-                    LibraryFilter.COMICS -> "Comics"
+            LibraryViewMode.entries.forEach { option ->
+                val selected = viewMode == option
+                val icon = if (option == LibraryViewMode.SERIES) {
+                    Icons.Outlined.Folder
+                } else {
+                    Icons.Outlined.GridView
                 }
                 Surface(
+                    onClick = { onViewModeChange(option) },
                     shape = RoundedCornerShape(9.dp),
-                    color = if (selected) colorScheme.primary else colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) colorScheme.primary else colorScheme.outlineVariant
-                    ),
+                    color = if (selected) colorScheme.surface else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)) else null,
+                    shadowElevation = if (selected) 2.dp else 0.dp,
                     modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { onFilterChange(option) }
-                        .testTag("filter_${option.name.lowercase()}")
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("view_mode_${option.name.lowercase()}")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            text = option.label,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1507,17 +1461,21 @@ private fun TypeSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val options = listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS)
+    val options = remember { listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS) }
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceVariant,
-        modifier = modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             options.forEach { option ->
                 val selected = activeFilter == option
@@ -1528,17 +1486,20 @@ private fun TypeSegmentedBar(
                 }
                 Surface(
                     onClick = { onFilterChange(option) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     color = if (selected) colorScheme.surface else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)) else null,
                     shadowElevation = if (selected) 2.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 40.dp)
+                        .fillMaxHeight()
                         .testTag("filter_${option.name.lowercase()}")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp)
                     ) {
                         Text(
                             text = label,
@@ -1569,7 +1530,7 @@ private fun FilterAndSortRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(32.dp),
+            .height(42.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1590,18 +1551,18 @@ private fun FilterAndSortRow(
                         color = if (selected) colorScheme.primary else colorScheme.outlineVariant
                     ),
                     modifier = Modifier
-                        .height(30.dp)
+                        .height(36.dp)
                         .clip(CircleShape)
                         .clickable { onStatusChange(status) }
                         .testTag("status_filter_${status.name.lowercase()}")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 11.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = status.label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1618,19 +1579,19 @@ private fun FilterAndSortRow(
                 color = colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant),
                 modifier = Modifier
-                    .height(30.dp)
+                    .height(36.dp)
                     .clip(CircleShape)
                     .clickable { sortMenuExpanded = true }
                     .testTag("library_sort_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = sortOrder.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.primary,
                         maxLines = 1,
@@ -1640,7 +1601,7 @@ private fun FilterAndSortRow(
                         imageVector = Icons.Outlined.KeyboardArrowDown,
                         contentDescription = "Sort order",
                         tint = colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

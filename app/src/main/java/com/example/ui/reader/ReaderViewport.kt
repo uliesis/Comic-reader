@@ -383,7 +383,16 @@ fun ReaderViewport(
             }
         }
 
+        var prevStepKey by remember { mutableStateOf("$currentPage#$currentStepIndex") }
+        val currentStepKey = "$currentPage#$currentStepIndex"
+        val isStepTransition = remember(currentPage, currentStepIndex) {
+            val changed = (currentStepKey != prevStepKey)
+            prevStepKey = currentStepKey
+            changed
+        }
+
         val useInstantPanelSnap = eInkMode || (!panelTransitionAnimated &&
+            isStepTransition &&
             !isNormalFullPageMode &&
             readingMode != ReadingMode.FULL_PAGE &&
             panelExtraScale <= 1.03f &&
@@ -449,7 +458,7 @@ fun ReaderViewport(
                     shouldDetectLongPress = { true },
                     shouldAwaitDoubleTap = { _ ->
                         val isZoomed = (latestIsNormalFullPageMode && manualScale > 1.08f) ||
-                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek && panelExtraScale > 1.05f)
+                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek && (panelExtraScale > 1.03f || panelHasManualPan))
                         isZoomed ||
                             latestIsNormalFullPageMode ||
                             (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek)
@@ -476,7 +485,7 @@ fun ReaderViewport(
                                 }
                             }
                             curMode != ReadingMode.FULL_PAGE -> {
-                                if (panelExtraScale > 1.05f) {
+                                if (panelExtraScale > 1.03f || panelHasManualPan) {
                                     panelExtraScale = 1f
                                     panelExtraTx = 0f
                                     panelExtraTy = 0f
@@ -518,12 +527,31 @@ fun ReaderViewport(
                             latestOnToggleHud()
                             return@detectReaderTapGestures
                         }
-                        if (curMode != ReadingMode.FULL_PAGE && !curPeek && panelExtraScale > 1.05f) {
-                            latestOnToggleHud()
-                            return@detectReaderTapGestures
-                        }
+
+                        val isPanelMode = curMode != ReadingMode.FULL_PAGE && !curPeek
+                        val isPanelZoomed = isPanelMode && (panelExtraScale > 1.03f || panelHasManualPan)
 
                         val axisFrac = if (curRotated) offset.y / boxH else offset.x / boxW
+                        val isLateral = (offset.x < boxW * 0.28f || offset.x > boxW * 0.72f) ||
+                            (curRotated && (offset.y < boxH * 0.28f || offset.y > boxH * 0.72f))
+
+                        if (isPanelZoomed) {
+                            if (isLateral) {
+                                // Tap on lateral edge while zoomed in panel mode:
+                                // smoothly reset zoom to full panel view. Do NOT advance/retrocede, do NOT toggle HUD.
+                                panelExtraScale = 1f
+                                panelExtraTx = 0f
+                                panelExtraTy = 0f
+                                panelHasManualPan = false
+                                return@detectReaderTapGestures
+                            } else {
+                                // Tap in screen center while zoomed in panel mode:
+                                // toggle HUD controls.
+                                latestOnToggleHud()
+                                return@detectReaderTapGestures
+                            }
+                        }
+
                         when {
                             axisFrac < 0.28f -> {
                                 if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) {
