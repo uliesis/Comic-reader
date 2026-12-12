@@ -8,6 +8,12 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -43,6 +49,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -711,7 +718,7 @@ private fun CompactLibraryHeader(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.Bold,
                 color = colorScheme.onBackground,
                 maxLines = 1,
@@ -1029,36 +1036,70 @@ private fun LibraryHomeContent(
                 onRescanFolders = onRescanFolders
             )
         } else {
-            Spacer(modifier = Modifier.height(4.dp))
+            val gridState = rememberLazyGridState()
+            var controlsVisible by remember { mutableStateOf(true) }
+            var prevIndex by remember { mutableStateOf(0) }
+            var prevOffset by remember { mutableStateOf(0) }
 
-            // Selector Series | Todos con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
-            LibraryViewModeBar(
-                viewMode = state.preferences.libraryViewMode,
-                onViewModeChange = onLibraryViewModeChange,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+            LaunchedEffect(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) {
+                val curIndex = gridState.firstVisibleItemIndex
+                val curOffset = gridState.firstVisibleItemScrollOffset
+                if (curIndex == 0 && curOffset == 0) {
+                    controlsVisible = true
+                } else if (curIndex > prevIndex) {
+                    controlsVisible = false
+                } else if (curIndex < prevIndex) {
+                    controlsVisible = true
+                } else {
+                    val diff = curOffset - prevOffset
+                    if (diff > 12) {
+                        controlsVisible = false
+                    } else if (diff < -12) {
+                        controlsVisible = true
+                    }
+                }
+                prevIndex = curIndex
+                prevOffset = curOffset
+            }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(animationSpec = tween(200)) + expandVertically(animationSpec = tween(200)),
+                exit = fadeOut(animationSpec = tween(200)) + shrinkVertically(animationSpec = tween(200))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(4.dp))
 
-            // Filtro All | Manga | Comics con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
-            TypeSegmentedBar(
-                activeFilter = state.activeFilter,
-                onFilterChange = onFilterChange,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+                    // Selector Series | Todos con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
+                    LibraryViewModeBar(
+                        viewMode = state.preferences.libraryViewMode,
+                        onViewModeChange = onLibraryViewModeChange,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
 
-            Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
-            // Filtro de estado (All/Reading/Unread) y Ordenación con altura cómoda (42.dp)
-            FilterAndSortRow(
-                activeStatus = state.activeStatusFilter,
-                sortOrder = state.sortOrder,
-                onStatusChange = onStatusFilterChange,
-                onSortOrderChange = onSortOrderChange,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+                    // Filtro All | Manga | Comics con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
+                    TypeSegmentedBar(
+                        activeFilter = state.activeFilter,
+                        onFilterChange = onFilterChange,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
 
-            Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Filtro de estado (All/Reading/Unread) y Ordenación con altura cómoda (42.dp)
+                    FilterAndSortRow(
+                        activeStatus = state.activeStatusFilter,
+                        sortOrder = state.sortOrder,
+                        onStatusChange = onStatusFilterChange,
+                        onSortOrderChange = onSortOrderChange,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+            }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val gridColumns = if (maxWidth < 600.dp) {
@@ -1067,6 +1108,7 @@ private fun LibraryHomeContent(
                     GridCells.Adaptive(minSize = 128.dp)
                 }
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = gridColumns,
                     contentPadding = PaddingValues(
                         start = 16.dp,

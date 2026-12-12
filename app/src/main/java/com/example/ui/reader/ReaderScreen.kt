@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,8 +43,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -63,6 +70,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -162,6 +172,7 @@ fun ReaderScreen(
 
     var showHud by remember { mutableStateOf(true) }
     var showReaderSettings by remember { mutableStateOf(false) }
+    var showThumbnailSelector by remember { mutableStateOf(false) }
 
     // Automatically hide the HUD menu whenever exiting panel edit mode (Close, Save, or Back)
     var wasEditingPanels by remember { mutableStateOf(state.isEditingPanels) }
@@ -422,15 +433,15 @@ fun ReaderScreen(
                             }
                         }
 
-                        // Guided Panel Mode quick icon button
+                        // Page Thumbnail Selector button
                         IconButton(
-                            onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
-                            modifier = Modifier.testTag("reader_top_panel_toggle")
+                            onClick = { showThumbnailSelector = true },
+                            modifier = Modifier.testTag("reader_thumbnail_selector_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.GridView,
-                                contentDescription = "Toggle Panel-by-Panel mode",
-                                tint = if (state.readingMode == ReadingMode.PANEL_BY_PANEL) colorScheme.primary else colorScheme.onSurface
+                                imageVector = Icons.Outlined.Dashboard,
+                                contentDescription = "Page thumbnail selector",
+                                tint = colorScheme.onSurface
                             )
                         }
 
@@ -516,31 +527,6 @@ fun ReaderScreen(
                                 .weight(0.85f)
                                 .testTag("reader_type_manga_button")
                         )
-                        Surface(
-                            onClick = onSetCurrentPageAsCover,
-                            enabled = bmp != null && !bmp.isRecycled && !state.isLoading,
-                            shape = CircleShape,
-                            color = if (state.hasCustomCover) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                width = if (state.hasCustomCover) 1.5.dp else 1.dp,
-                                color = if (state.hasCustomCover) colorScheme.primary else colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("reader_set_cover_button")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Image,
-                                    contentDescription = "Set current page as library cover",
-                                    tint = if (state.hasCustomCover) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -891,6 +877,169 @@ fun ReaderScreen(
                                     .testTag("sheet_reset_cover_button")
                             ) {
                                 Text("Restore Page 1 as Cover")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showThumbnailSelector) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showThumbnailSelector = false },
+            sheetState = sheetState,
+            containerColor = colorScheme.surface
+        ) {
+            var jumpInput by remember { mutableStateOf("") }
+            var jumpError by remember { mutableStateOf(false) }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Page Selector (1 - ${state.pageCount})",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = { showThumbnailSelector = false }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = jumpInput,
+                        onValueChange = {
+                            jumpInput = it
+                            jumpError = false
+                        },
+                        label = { Text("Ir a página (1 - ${state.pageCount})") },
+                        isError = jumpError,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                val p = jumpInput.trim().toIntOrNull()
+                                if (p != null && p in 1..state.pageCount) {
+                                    jumpError = false
+                                    showThumbnailSelector = false
+                                    jumpInput = ""
+                                    onJumpToPage(p - 1)
+                                } else {
+                                    jumpError = true
+                                }
+                            }
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val p = jumpInput.trim().toIntOrNull()
+                            if (p != null && p in 1..state.pageCount) {
+                                jumpError = false
+                                showThumbnailSelector = false
+                                jumpInput = ""
+                                onJumpToPage(p - 1)
+                            } else {
+                                jumpError = true
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 56.dp)
+                    ) {
+                        Text("Ir")
+                    }
+                }
+                if (jumpError) {
+                    Text(
+                        text = "Número fuera de rango o inválido. Rango: 1 - ${state.pageCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.error
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(420.dp)
+                ) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(count = state.pageCount, key = { it }) { pageIdx ->
+                            val isCurrent = pageIdx == state.currentPage
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colorScheme.surfaceVariant,
+                                border = if (isCurrent) {
+                                    BorderStroke(2.dp, colorScheme.primary)
+                                } else {
+                                    BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                },
+                                modifier = Modifier
+                                    .aspectRatio(0.72f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onJumpToPage(pageIdx)
+                                        showThumbnailSelector = false
+                                    }
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    var thumbBitmap by remember(state.documentUri, pageIdx) {
+                                        mutableStateOf(onGetCachedPageThumbnail(pageIdx))
+                                    }
+                                    LaunchedEffect(state.documentUri, pageIdx) {
+                                        if (thumbBitmap == null || thumbBitmap?.isRecycled == true) {
+                                            thumbBitmap = onLoadPageThumbnail(pageIdx)
+                                        }
+                                    }
+                                    val bmp = thumbBitmap
+                                    if (bmp != null && !bmp.isRecycled) {
+                                        Image(
+                                            bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                            contentDescription = "Page ${pageIdx + 1}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .background(Color.Black.copy(alpha = 0.75f))
+                                            .padding(vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${pageIdx + 1}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
