@@ -3,11 +3,14 @@ package com.example
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.example.ui.reader.BookCurlScratchBuffers
 import com.example.ui.reader.drawRealisticBookPageCurl
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,7 +28,7 @@ class BookPageCurlTest {
         val composeCanvas = androidx.compose.ui.graphics.Canvas(nativeCanvas)
         val drawScope = CanvasDrawScope()
 
-        val progresses = listOf(0f, 0.15f, 0.45f, 0.75f, 0.99f)
+        val progresses = listOf(0f, 0.25f, 0.50f, 0.75f, 0.99f)
         val grabs = listOf(0.10f, 0.50f, 0.90f)
         val dirs = listOf(true, false)
 
@@ -48,6 +51,7 @@ class BookPageCurlTest {
                                 movingRightToLeft = rtl,
                                 turningOnLeftSide = leftSide,
                                 allowLiveViewportUnderneath = false,
+                                backgroundColor = Color.White,
                                 turningBitmap = live,
                                 underneathBitmap = next,
                                 liveBitmap = live
@@ -57,6 +61,9 @@ class BookPageCurlTest {
                 }
             }
         }
+
+        // Mask paint must adopt the active reader background color (white/light, dark, or e-ink)
+        assertEquals(Color.White.toArgb(), buffers.bgMaskPaint.color)
 
         live.recycle()
         next.recycle()
@@ -87,6 +94,7 @@ class BookPageCurlTest {
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
                 allowLiveViewportUnderneath = true,
+                backgroundColor = Color(0xFF14161A),
                 turningBitmap = recycled,
                 underneathBitmap = null,
                 liveBitmap = live
@@ -101,6 +109,7 @@ class BookPageCurlTest {
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
                 allowLiveViewportUnderneath = true,
+                backgroundColor = Color.White,
                 turningBitmap = recycled,
                 underneathBitmap = recycled,
                 liveBitmap = recycled

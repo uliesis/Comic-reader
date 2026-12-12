@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -950,6 +951,7 @@ fun ReaderViewport(
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
             if (curlActive && flipP < 0.999f) {
                 val curlBuffers = remember { BookCurlScratchBuffers() }
+                val readerBackgroundColor = MaterialTheme.colorScheme.background
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawRealisticBookPageCurl(
                         buffers = curlBuffers,
@@ -960,6 +962,7 @@ fun ReaderViewport(
                         movingRightToLeft = curlMovingRightToLeft,
                         turningOnLeftSide = curlTurningOnLeftSide,
                         allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
+                        backgroundColor = readerBackgroundColor,
                         turningBitmap = curlTurningBitmap,
                         underneathBitmap = curlUnderneathBitmap,
                         liveBitmap = bitmap

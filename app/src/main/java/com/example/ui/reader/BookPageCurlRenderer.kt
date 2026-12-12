@@ -11,38 +11,60 @@ import android.graphics.Shader
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+// -----------------------------------------------------------------------------
+// Tunable Book Page-Turn (BOOK_FLIP) Geometry & Shading Constants
+// -----------------------------------------------------------------------------
+
+/** Wide bend radius as a fraction of page width (0.35f..0.50f prevents tight tube rolling). */
+const val BOOK_CURL_RADIUS_RATIO = 0.42f
+
+/** Semi-rigid sheet stiffness (0f = floppy, 1f = flat board; keeps outer leaf mostly flat). */
+const val BOOK_PAGE_STIFFNESS = 0.82f
+
+/** Translucent paper opacity on the flipped backside (0f = invisible, 1f = opaque). */
+const val BOOK_BACKSIDE_PAPER_ALPHA = 0.76f
+
+/** Mirrored artwork ink intensity visible through the translucent backside (0f..1f). */
+const val BOOK_BACKSIDE_INK_ALPHA = 0.28f
+
+/** Maximum intensity of the wide, feathered drop shadow on the page beneath (0f..1f). */
+const val BOOK_SHADOW_INTENSITY = 0.30f
+
+/** Subtle broad highlight intensity across the curved region near the fold (0f..1f). */
+const val BOOK_HIGHLIGHT_INTENSITY = 0.20f
+
 /**
  * Reusable scratch buffers and paints for book page-turn curl rendering.
- * Keeps per-frame allocations at zero so animations stay smooth even on e-readers and low-power tablets.
+ * Keeps per-frame allocations at zero so animations stay fluid on low-power e-readers.
  */
 @Stable
 class BookCurlScratchBuffers {
     val leftPolyPath = Path()
     val rightPolyPath = Path()
     val flapPath = Path()
-    val crestPath = Path()
     val outerRimPath = Path()
 
     val androidLeftPoly: android.graphics.Path = leftPolyPath.asAndroidPath()
     val androidRightPoly: android.graphics.Path = rightPolyPath.asAndroidPath()
     val androidFlap: android.graphics.Path = flapPath.asAndroidPath()
-    val androidCrest: android.graphics.Path = crestPath.asAndroidPath()
     val androidOuterRim: android.graphics.Path = outerRimPath.asAndroidPath()
 
     val dstRect = RectF()
@@ -53,37 +75,43 @@ class BookCurlScratchBuffers {
     val shaderMatrix = Matrix()
 
     val bgMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF0E1014.toInt()
+        color = AndroidColor.WHITE
         style = Paint.Style.FILL
     }
 
     val pageBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    val dimOverlayPaint = Paint().apply {
-        color = AndroidColor.BLACK
-        style = Paint.Style.FILL
-    }
-
     val paperWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         // Translucent warm-white paper sheet so the page behind softly shows through
-        color = AndroidColor.argb(202, 252, 249, 243)
+        color = AndroidColor.argb(
+            (BOOK_BACKSIDE_PAPER_ALPHA * 255f).roundToInt().coerceIn(0, 255),
+            252,
+            249,
+            243
+        )
         style = Paint.Style.FILL
     }
 
     val reflectedInkPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         // Attenuated mirrored ink visible through the curled paper backside
-        alpha = 72
+        alpha = (BOOK_BACKSIDE_INK_ALPHA * 255f).roundToInt().coerceIn(0, 255)
     }
+
+    private val shadowPeak = (BOOK_SHADOW_INTENSITY * 255f).roundToInt().coerceIn(0, 255)
+    private val shadowMid = (BOOK_SHADOW_INTENSITY * 0.54f * 255f).roundToInt().coerceIn(0, 255)
+    private val shadowSoft = (BOOK_SHADOW_INTENSITY * 0.20f * 255f).roundToInt().coerceIn(0, 255)
+    private val shadowTail = (BOOK_SHADOW_INTENSITY * 0.05f * 255f).roundToInt().coerceIn(0, 255)
 
     val revealedShadowShader = LinearGradient(
         0f, 0f, 1f, 0f,
         intArrayOf(
-            AndroidColor.argb(132, 0, 0, 0),
-            AndroidColor.argb(72, 0, 0, 0),
-            AndroidColor.argb(24, 0, 0, 0),
+            AndroidColor.argb(shadowPeak, 0, 0, 0),
+            AndroidColor.argb(shadowMid, 0, 0, 0),
+            AndroidColor.argb(shadowSoft, 0, 0, 0),
+            AndroidColor.argb(shadowTail, 0, 0, 0),
             AndroidColor.TRANSPARENT
         ),
-        floatArrayOf(0f, 0.22f, 0.56f, 1f),
+        floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
         Shader.TileMode.CLAMP
     )
     val revealedShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -91,14 +119,17 @@ class BookCurlScratchBuffers {
         style = Paint.Style.FILL
     }
 
+    private val underPeak = (BOOK_SHADOW_INTENSITY * 0.45f * 255f).roundToInt().coerceIn(0, 255)
+    private val underSoft = (BOOK_SHADOW_INTENSITY * 0.16f * 255f).roundToInt().coerceIn(0, 255)
+
     val underFlapShadowShader = LinearGradient(
         0f, 0f, 1f, 0f,
         intArrayOf(
-            AndroidColor.argb(96, 0, 0, 0),
-            AndroidColor.argb(38, 0, 0, 0),
+            AndroidColor.argb(underPeak, 0, 0, 0),
+            AndroidColor.argb(underSoft, 0, 0, 0),
             AndroidColor.TRANSPARENT
         ),
-        floatArrayOf(0f, 0.38f, 1f),
+        floatArrayOf(0f, 0.42f, 1f),
         Shader.TileMode.CLAMP
     )
     val underFlapShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -106,17 +137,22 @@ class BookCurlScratchBuffers {
         style = Paint.Style.FILL
     }
 
+    private val creaseTrough = (BOOK_SHADOW_INTENSITY * 0.24f * 255f).roundToInt().coerceIn(0, 255)
+    private val hiPeak = (BOOK_HIGHLIGHT_INTENSITY * 255f).roundToInt().coerceIn(0, 255)
+    private val hiSoft = (BOOK_HIGHLIGHT_INTENSITY * 0.50f * 255f).roundToInt().coerceIn(0, 255)
+    private val edgeAmbient = (BOOK_SHADOW_INTENSITY * 0.16f * 255f).roundToInt().coerceIn(0, 255)
+
     val cylinderShadeShader = LinearGradient(
         0f, 0f, 1f, 0f,
         intArrayOf(
-            AndroidColor.argb(42, 28, 26, 24),
-            AndroidColor.argb(192, 255, 255, 255),
-            AndroidColor.argb(115, 255, 255, 255),
-            AndroidColor.argb(34, 224, 220, 212),
-            AndroidColor.argb(46, 32, 30, 28),
-            AndroidColor.argb(92, 24, 22, 20)
+            AndroidColor.argb(creaseTrough, 24, 22, 20),
+            AndroidColor.TRANSPARENT,
+            AndroidColor.argb(hiPeak, 255, 255, 255),
+            AndroidColor.argb(hiSoft, 255, 255, 255),
+            AndroidColor.TRANSPARENT,
+            AndroidColor.argb(edgeAmbient, 24, 22, 20)
         ),
-        floatArrayOf(0f, 0.16f, 0.38f, 0.68f, 0.90f, 1f),
+        floatArrayOf(0f, 0.08f, 0.24f, 0.48f, 0.80f, 1f),
         Shader.TileMode.CLAMP
     )
     val cylinderShadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -124,14 +160,8 @@ class BookCurlScratchBuffers {
         style = Paint.Style.FILL
     }
 
-    val crestStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.WHITE
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-
     val rimStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.BLACK
+        color = AndroidColor.argb(28, 30, 28, 26)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
@@ -186,6 +216,7 @@ fun DrawScope.drawRealisticBookPageCurl(
     movingRightToLeft: Boolean,
     turningOnLeftSide: Boolean,
     allowLiveViewportUnderneath: Boolean,
+    backgroundColor: Color,
     turningBitmap: Bitmap?,
     underneathBitmap: Bitmap?,
     liveBitmap: Bitmap
@@ -194,6 +225,8 @@ fun DrawScope.drawRealisticBookPageCurl(
     val validUnderneath = underneathBitmap?.takeIf { !it.isRecycled }
     val validLive = liveBitmap.takeIf { !it.isRecycled }
     val refBmp = validTurning ?: validUnderneath ?: validLive ?: return
+
+    buffers.bgMaskPaint.color = backgroundColor.toArgb()
 
     val refW = refBmp.width.toFloat().coerceAtLeast(1f)
     val refH = refBmp.height.toFloat().coerceAtLeast(1f)
@@ -206,28 +239,37 @@ fun DrawScope.drawRealisticBookPageCurl(
     val pageBottom = pageTop + pageH
 
     val p = progress.coerceIn(0f, 1f)
-    val curlStrength = sin(p * PI.toFloat()).coerceIn(0f, 1f)
-    val offsetBias = ((grabYFraction.coerceIn(0.06f, 0.94f) - 0.5f) * 2f).coerceIn(-0.88f, 0.88f)
-    val maxHalfSlant = min(pageW * 0.28f, pageH * 0.26f)
-    val halfSlant = maxHalfSlant * offsetBias * curlStrength
+    val smoothP = p * p * (3f - 2f * p)
+    // Gentle S-ease so at 25% the corner just lifts, 50% is halfway, and 75% is nearly flat across
+    val sweepT = (p * 0.65f + smoothP * 0.35f).coerceIn(0f, 1f)
+    val liftSin = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+    val liftEnvelope = liftSin.pow(1.6f).coerceIn(0f, 1f)
+
+    val stiffness = BOOK_PAGE_STIFFNESS.coerceIn(0f, 1f)
+    val radiusRatio = BOOK_CURL_RADIUS_RATIO.coerceIn(0.35f, 0.50f)
+    val curveRadius = pageW * radiusRatio
+
+    val offsetBias = ((grabYFraction.coerceIn(0.08f, 0.92f) - 0.5f) * 2f).coerceIn(-0.84f, 0.84f)
+    val maxHalfSlant = min(pageW * 0.13f, pageH * 0.10f) * (1.12f - 0.35f * stiffness)
+    val halfSlant = maxHalfSlant * offsetBias * liftEnvelope
 
     val foldMidX: Float
     val topX: Float
     val bottomX: Float
     if (movingRightToLeft) {
-        foldMidX = pageRight - p * pageW
+        foldMidX = pageRight - sweepT * pageW
         topX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
         bottomX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
     } else {
-        foldMidX = pageLeft + p * pageW
+        foldMidX = pageLeft + sweepT * pageW
         topX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
         bottomX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
     }
 
     val bowSign = if (movingRightToLeft) -1f else 1f
-    val bowAmount = min(pageW * 0.048f, 18.dp.toPx()) * curlStrength * bowSign
+    val bowAmount = min(pageW * 0.024f, 10.dp.toPx()) * (1.1f - 0.55f * stiffness) * liftEnvelope * bowSign
     val creaseCtrlX = ((topX + bottomX) * 0.5f + bowAmount)
-        .coerceIn(pageLeft - 24f, pageRight + 24f)
+        .coerceIn(pageLeft - 16f, pageRight + 16f)
     val creaseCtrlY = pageTop + pageH * 0.5f
 
     buffers.leftPolyPath.apply {
@@ -252,7 +294,7 @@ fun DrawScope.drawRealisticBookPageCurl(
     val androidTurning = if (turningOnLeftSide) buffers.androidLeftPoly else buffers.androidRightPoly
     val androidUnderneath = if (turningOnLeftSide) buffers.androidRightPoly else buffers.androidLeftPoly
 
-    // 1. Mask live viewport outside underneathPath or draw explicit preview page underneath
+    // 1. Preserve the reader's background outside the page & render underneath page cleanly
     val useExplicitUnderneath = (validUnderneath != null && validUnderneath !== liveBitmap) ||
         !allowLiveViewportUnderneath
 
@@ -296,28 +338,18 @@ fun DrawScope.drawRealisticBookPageCurl(
     val midCreaseX = (pTop.x + pBot.x) * 0.5f
     val midCreaseY = (pTop.y + pBot.y) * 0.5f
     val toRevealedSign = if (turningOnLeftSide) -1f else 1f
-    val toTurningSign = -toRevealedSign
+    val toTurningX = if (turningOnLeftSide) -1f else 1f
 
     drawIntoCanvas { canvas ->
         val native = canvas.nativeCanvas
 
-        // 2. Soft feathered shadow falling onto the revealed page underneath
-        val shadowWidth = (66.dp.toPx() * (0.30f + 0.70f * curlStrength)).coerceAtLeast(12f)
+        // 2. Wide, soft feathered shadow cast ONLY onto the revealed page underneath
+        val shadowWidth = (pageW * (0.14f + 0.14f * liftEnvelope)).coerceAtLeast(24.dp.toPx())
         native.save()
         native.clipPath(androidUnderneath)
 
-        val subtleDim = if (movingRightToLeft == turningOnLeftSide) {
-            0.05f * (1f - p)
-        } else {
-            0.05f * p
-        }
-        if (subtleDim > 0.002f) {
-            buffers.dimOverlayPaint.alpha = (subtleDim * 255f).roundToInt().coerceIn(0, 255)
-            native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.dimOverlayPaint)
-        }
-
-        val shadowStartX = midCreaseX - nx * (toRevealedSign * 4f)
-        val shadowStartY = midCreaseY - ny * (toRevealedSign * 4f)
+        val shadowStartX = midCreaseX - nx * (toRevealedSign * 2f)
+        val shadowStartY = midCreaseY - ny * (toRevealedSign * 2f)
         val shadowEndX = midCreaseX + nx * (toRevealedSign * shadowWidth)
         val shadowEndY = midCreaseY + ny * (toRevealedSign * shadowWidth)
         updateLinearShaderTransform(
@@ -328,7 +360,7 @@ fun DrawScope.drawRealisticBookPageCurl(
             endX = shadowEndX,
             endY = shadowEndY
         )
-        buffers.revealedShadowPaint.alpha = (255f * (0.25f + 0.75f * curlStrength)).roundToInt().coerceIn(0, 255)
+        buffers.revealedShadowPaint.alpha = (255f * (0.18f + 0.82f * liftEnvelope)).roundToInt().coerceIn(0, 255)
         native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.revealedShadowPaint)
         native.restore()
 
@@ -345,71 +377,62 @@ fun DrawScope.drawRealisticBookPageCurl(
                 buffers = buffers,
                 paint = buffers.pageBitmapPaint
             )
-            val bendShade = if (movingRightToLeft == turningOnLeftSide) p else (1f - p)
-            val bendAlpha = (0.08f * bendShade * 255f).roundToInt().coerceIn(0, 255)
-            if (bendAlpha > 0) {
-                buffers.dimOverlayPaint.alpha = bendAlpha
-                native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.dimOverlayPaint)
-            }
             native.restore()
         }
 
-        // 4. Curved cylindrical backside flap with translucent paper wash & mirrored ink bleed-through
-        val cornerEdgeX = if (turningOnLeftSide) pageRight else pageLeft
-        val maxFlapSpan = min(pageW * 0.30f, 126.dp.toPx()) * (0.28f + 0.72f * curlStrength)
+        // 4. Semi-rigid book page flap with wide curve radius (35%-50% of pageW) and almost-straight edges
+        val hingeDistance = if (movingRightToLeft) (pageRight - midCreaseX) else (midCreaseX - pageLeft)
+        val peeledSpan = (if (movingRightToLeft == turningOnLeftSide) hingeDistance else (pageW - hingeDistance))
+            .coerceAtLeast(0f)
 
-        fun computeFlapX(cx: Float, cy: Float): Float {
-            val signedD = (cx - pTop.x) * nx + (cy - pTop.y) * ny
-            val dist = abs(signedD)
-            val projX = cx - nx * signedD
-            val effectiveDist = dist / (1f + dist / maxFlapSpan.coerceAtLeast(1f))
-            return projX + nx * (toTurningSign * effectiveDist)
-        }
+        val flatCarryRatio = 0.78f + 0.16f * stiffness
+        val curveAllowance = curveRadius * 0.15f * (1f - 0.30f * stiffness) * liftEnvelope
+        val flapWidth = (peeledSpan * flatCarryRatio - curveAllowance * (peeledSpan / pageW))
+            .coerceAtLeast(peeledSpan * 0.68f)
 
-        fun computeFlapY(cx: Float, cy: Float): Float {
-            val signedD = (cx - pTop.x) * nx + (cy - pTop.y) * ny
-            val dist = abs(signedD)
-            val projY = cy - ny * signedD
-            val effectiveDist = dist / (1f + dist / maxFlapSpan.coerceAtLeast(1f))
-            return projY + ny * (toTurningSign * effectiveDist)
-        }
+        if (flapWidth > 2.5f) {
+            val flapTopX = pTop.x + toTurningX * flapWidth
+            val flapBotX = pBot.x + toTurningX * flapWidth
 
-        val flapTopX = computeFlapX(cornerEdgeX, pageTop)
-        val flapTopY = computeFlapY(cornerEdgeX, pageTop)
-        val flapBotX = computeFlapX(cornerEdgeX, pageBottom)
-        val flapBotY = computeFlapY(cornerEdgeX, pageBottom)
+            val baseLift = min(pageH * 0.016f, 11.dp.toPx()) * (1.06f - 0.36f * stiffness) * liftEnvelope
+            val bendArch = min(flapWidth * 0.055f, 10.dp.toPx()) * (1.10f - 0.45f * stiffness) * liftEnvelope
+            val topWeight = 0.48f + 0.52f * (-offsetBias).coerceAtLeast(0f)
+            val botWeight = 0.48f + 0.52f * offsetBias.coerceAtLeast(0f)
 
-        val midOuterX = (flapTopX + flapBotX) * 0.5f
-        val midOuterY = (flapTopY + flapBotY) * 0.5f
-        val flapThickness = hypot(midOuterX - midCreaseX, midOuterY - midCreaseY)
+            val flapTopY = pageTop - baseLift * topWeight
+            val flapBotY = pageBottom + baseLift * botWeight
 
-        if (flapThickness > 2.5f) {
-            val outerBow = abs(bowAmount) * 0.45f
-            val outerCtrlX = midOuterX + nx * (toTurningSign * outerBow)
-            val outerCtrlY = midOuterY + ny * (toTurningSign * outerBow)
+            val midOuterX = (flapTopX + flapBotX) * 0.5f
+            val midOuterY = (flapTopY + flapBotY) * 0.5f
+            val outerBow = min(pageW * 0.008f, 3.dp.toPx()) * (1f - 0.5f * stiffness) * liftEnvelope
+            val outerCtrlX = midOuterX + toTurningX * outerBow
+            val outerCtrlY = midOuterY
 
-            // Curved top and bottom paper arches around the rolled cylinder
-            val topLift = min(flapThickness * 0.22f, 14.dp.toPx()) *
-                curlStrength * (0.72f + 0.45f * (-offsetBias).coerceAtLeast(0f))
-            val botDrop = min(flapThickness * 0.22f, 14.dp.toPx()) *
-                curlStrength * (0.72f + 0.45f * offsetBias.coerceAtLeast(0f))
+            val spanTopX = flapTopX - pTop.x
+            val spanBotX = flapBotX - pBot.x
 
-            val topMidCtrlX = (pTop.x + flapTopX) * 0.5f
-            val topMidCtrlY = min(pTop.y, flapTopY) - topLift
-            val botMidCtrlX = (flapBotX + pBot.x) * 0.5f
-            val botMidCtrlY = max(flapBotY, pBot.y) + botDrop
+            // Cubic Beziers concentrate smooth bending near the crease while outer edges stay nearly straight
+            val topC1X = pTop.x + spanTopX * 0.28f
+            val topC1Y = pageTop - bendArch * topWeight
+            val topC2X = pTop.x + spanTopX * 0.65f
+            val topC2Y = flapTopY
+
+            val botC1X = pBot.x + spanBotX * 0.65f
+            val botC1Y = flapBotY
+            val botC2X = pBot.x + spanBotX * 0.28f
+            val botC2Y = pageBottom + bendArch * botWeight
 
             buffers.flapPath.apply {
                 reset()
                 moveTo(pTop.x, pTop.y)
-                quadraticTo(topMidCtrlX, topMidCtrlY, flapTopX, flapTopY)
+                cubicTo(topC1X, topC1Y, topC2X, topC2Y, flapTopX, flapTopY)
                 quadraticTo(outerCtrlX, outerCtrlY, flapBotX, flapBotY)
-                quadraticTo(botMidCtrlX, botMidCtrlY, pBot.x, pBot.y)
+                cubicTo(botC1X, botC1Y, botC2X, botC2Y, pBot.x, pBot.y)
                 quadraticTo(creaseCtrlX, creaseCtrlY, pTop.x, pTop.y)
                 close()
             }
 
-            val clipPadY = 24.dp.toPx()
+            val clipPadY = 20.dp.toPx()
             native.save()
             buffers.clipBounds.set(
                 pageLeft,
@@ -419,10 +442,9 @@ fun DrawScope.drawRealisticBookPageCurl(
             )
             native.clipRect(buffers.clipBounds)
 
-            // 4a. Ambient drop shadow cast by rolled flap onto unpeeled turning page
-            val underShadowReach = 26.dp.toPx() * curlStrength + 6f
-            val underShadowEndX = outerCtrlX + nx * (toTurningSign * underShadowReach)
-            val underShadowEndY = outerCtrlY + ny * (toTurningSign * underShadowReach)
+            // 4a. Soft ambient shadow cast by the lifted outer leaf onto the unpeeled turning page
+            val underShadowReach = (34.dp.toPx() * liftEnvelope + 8f)
+            val underShadowEndX = outerCtrlX + toTurningX * underShadowReach
             native.save()
             native.clipPath(androidTurning)
             updateLinearShaderTransform(
@@ -431,18 +453,20 @@ fun DrawScope.drawRealisticBookPageCurl(
                 startX = outerCtrlX,
                 startY = outerCtrlY,
                 endX = underShadowEndX,
-                endY = underShadowEndY
+                endY = outerCtrlY
             )
-            buffers.underFlapShadowPaint.alpha = (255f * (0.2f + 0.8f * curlStrength)).roundToInt().coerceIn(0, 255)
+            buffers.underFlapShadowPaint.alpha = (255f * (0.15f + 0.85f * liftEnvelope)).roundToInt().coerceIn(0, 255)
             native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.underFlapShadowPaint)
             native.restore()
 
-            // 4b. Translucent backside leaf with cylindrical compression & specular lighting
+            // 4b. Translucent backside leaf with preserved paper transparency & mirrored ink
             native.save()
             native.clipPath(buffers.androidFlap)
 
-            // Translucent bright paper layer allowing subtle bleed-through of the page underneath
-            buffers.paperWashPaint.alpha = (196 + (28 * (1f - curlStrength)).roundToInt()).coerceIn(185, 226)
+            val paperAlpha = (BOOK_BACKSIDE_PAPER_ALPHA * 255f + 16f * (1f - liftEnvelope))
+                .roundToInt()
+                .coerceIn(0, 255)
+            buffers.paperWashPaint.alpha = paperAlpha
             native.drawRect(
                 pageLeft - 24f,
                 (pageTop - clipPadY).coerceAtLeast(0f),
@@ -451,22 +475,23 @@ fun DrawScope.drawRealisticBookPageCurl(
                 buffers.paperWashPaint
             )
 
-            // Mirrored & cylindrically foreshortened backside artwork of the turning page
+            // Mirrored & gently foreshortened backside artwork of the turning page
             val reflectBmp = validTurning ?: validLive
             if (reflectBmp != null) {
                 val lineAngleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                // Mild horizontal foreshortening along the curl normal simulates cylinder wrap
-                val cylinderWrapScale = -(0.78f + 0.14f * (1f - curlStrength))
+                val semiRigidScale = -(0.86f + 0.10f * (1f - liftEnvelope))
                 native.save()
                 buffers.bitmapMatrix.reset()
                 buffers.bitmapMatrix.postTranslate(-pTop.x, -pTop.y)
                 buffers.bitmapMatrix.postRotate(-lineAngleDeg)
-                buffers.bitmapMatrix.postScale(1f, cylinderWrapScale)
+                buffers.bitmapMatrix.postScale(1f, semiRigidScale)
                 buffers.bitmapMatrix.postRotate(lineAngleDeg)
                 buffers.bitmapMatrix.postTranslate(pTop.x, pTop.y)
                 native.concat(buffers.bitmapMatrix)
 
-                buffers.reflectedInkPaint.alpha = (66f + 16f * curlStrength).roundToInt().coerceIn(48, 88)
+                buffers.reflectedInkPaint.alpha = (BOOK_BACKSIDE_INK_ALPHA * 255f * (0.90f + 0.14f * liftEnvelope))
+                    .roundToInt()
+                    .coerceIn(0, 255)
                 drawBitmapFittedInBox(
                     canvas = native,
                     bitmap = reflectBmp,
@@ -478,7 +503,7 @@ fun DrawScope.drawRealisticBookPageCurl(
                 native.restore()
             }
 
-            // Cylindrical lighting gradient & bright crest sheen perpendicular to the fold
+            // Wide, subtle curve highlight & ambient shading across the bend radius
             updateLinearShaderTransform(
                 shader = buffers.cylinderShadeShader,
                 matrix = buffers.shaderMatrix,
@@ -487,27 +512,18 @@ fun DrawScope.drawRealisticBookPageCurl(
                 endX = midOuterX,
                 endY = midOuterY
             )
-            buffers.cylinderShadePaint.alpha = (255f * (0.45f + 0.55f * curlStrength)).roundToInt().coerceIn(0, 255)
+            buffers.cylinderShadePaint.alpha = (255f * (0.35f + 0.65f * liftEnvelope)).roundToInt().coerceIn(0, 255)
             native.drawPath(buffers.androidFlap, buffers.cylinderShadePaint)
             native.restore()
 
-            // 4c. Specular edge along the curved fold crest & subtle outer rim stroke
-            buffers.crestPath.apply {
-                reset()
-                moveTo(pTop.x, pTop.y)
-                quadraticTo(creaseCtrlX, creaseCtrlY, pBot.x, pBot.y)
-            }
-            buffers.crestStrokePaint.strokeWidth = 1.6.dp.toPx()
-            buffers.crestStrokePaint.alpha = (0.78f * curlStrength * 255f).roundToInt().coerceIn(0, 255)
-            native.drawPath(buffers.androidCrest, buffers.crestStrokePaint)
-
+            // 4c. Whisper-thin outer paper edge so the sheet separates cleanly without harsh lines
             buffers.outerRimPath.apply {
                 reset()
                 moveTo(flapTopX, flapTopY)
                 quadraticTo(outerCtrlX, outerCtrlY, flapBotX, flapBotY)
             }
-            buffers.rimStrokePaint.strokeWidth = 1.1.dp.toPx()
-            buffers.rimStrokePaint.alpha = (0.20f * curlStrength * 255f).roundToInt().coerceIn(0, 255)
+            buffers.rimStrokePaint.strokeWidth = 0.75.dp.toPx()
+            buffers.rimStrokePaint.alpha = (22f * liftEnvelope).roundToInt().coerceIn(0, 255)
             native.drawPath(buffers.androidOuterRim, buffers.rimStrokePaint)
 
             native.restore()
