@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
@@ -42,7 +43,8 @@ data class ReaderPreferences(
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.SERIES
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -65,6 +67,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val PANEL_TRANSITION_ANIMATED = booleanPreferencesKey("panel_transition_animated")
         val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -103,7 +106,10 @@ class ReaderPreferencesStore(private val context: Context) {
             pageTurnAnimation = pageTurnAnim,
             panelTransitionAnimated = prefs[Keys.PANEL_TRANSITION_ANIMATED] ?: true,
             eInkMode = prefs[Keys.E_INK_MODE] ?: false,
-            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+            libraryViewMode = prefs[Keys.LIBRARY_VIEW_MODE]
+                ?.let { runCatching { LibraryViewMode.valueOf(it) }.getOrNull() }
+                ?: LibraryViewMode.SERIES
         )
     }
 
@@ -160,5 +166,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setLibraryViewMode(mode: LibraryViewMode) {
+        context.dataStore.edit { it[Keys.LIBRARY_VIEW_MODE] = mode.name }
     }
 }

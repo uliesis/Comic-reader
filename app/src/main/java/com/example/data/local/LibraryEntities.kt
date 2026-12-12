@@ -39,7 +39,9 @@ data class ComicBookEntity(
     val coverPath: String? = null,
     val hasCustomCover: Boolean = false,
     val lastReadAt: Long = 0L,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val manualSeriesName: String? = null,
+    val seriesExcluded: Boolean = false
 ) {
     fun readingModeEnum(): ReadingMode =
         runCatching { ReadingMode.valueOf(readingMode) }.getOrDefault(ReadingMode.FULL_PAGE)
@@ -56,6 +58,12 @@ data class ComicBookEntity(
         } else {
             (currentPage.toFloat() / (pageCount - 1).toFloat()).coerceIn(0f, 1f)
         }
+
+    fun isFinished(): Boolean = if (pageCount <= 1) {
+        currentPage > 0 && lastReadAt > 0L
+    } else {
+        currentPage >= pageCount - 1
+    }
 }
 
 @Entity(

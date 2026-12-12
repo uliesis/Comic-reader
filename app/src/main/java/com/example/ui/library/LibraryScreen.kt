@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -45,15 +46,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -111,6 +113,7 @@ import com.example.R
 import com.example.data.local.ComicBookEntity
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
@@ -145,6 +148,13 @@ fun LibraryScreen(
     onFilterChange: (LibraryFilter) -> Unit,
     onStatusFilterChange: (LibraryStatusFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
+    onLibraryViewModeChange: (LibraryViewMode) -> Unit = {},
+    onOpenSeries: (String) -> Unit = {},
+    onCloseSeries: () -> Unit = {},
+    onMoveBookToSeries: (ComicBookEntity, String) -> Unit = { _, _ -> },
+    onRemoveBookFromSeries: (ComicBookEntity) -> Unit = {},
+    onRenameSeries: (LibraryDisplayItem.SeriesFolderItem, String) -> Unit = { _, _ -> },
+    onResetSeriesGrouping: () -> Unit = {},
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
     onShowGuidesChange: (Boolean) -> Unit,
@@ -166,8 +176,18 @@ fun LibraryScreen(
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showPrefsSheet by remember { mutableStateOf(false) }
     var bookToDelete by remember { mutableStateOf<ComicBookEntity?>(null) }
+    var bookToMoveSeries by remember { mutableStateOf<ComicBookEntity?>(null) }
+    var seriesToRename by remember { mutableStateOf<LibraryDisplayItem.SeriesFolderItem?>(null) }
 
-    BackHandler(enabled = activeTab != LibraryTab.READING) {
+    val inSeriesDetail = (activeTab == LibraryTab.LIBRARY || activeTab == LibraryTab.SEARCH) &&
+        state.preferences.libraryViewMode == LibraryViewMode.SERIES &&
+        state.selectedSeries != null
+
+    BackHandler(enabled = inSeriesDetail) {
+        onCloseSeries()
+    }
+
+    BackHandler(enabled = !inSeriesDetail && activeTab != LibraryTab.READING) {
         activeTab = LibraryTab.READING
     }
 
@@ -255,6 +275,10 @@ fun LibraryScreen(
                             onFilterChange = onFilterChange,
                             onStatusFilterChange = onStatusFilterChange,
                             onSortOrderChange = onSortOrderChange,
+                            onLibraryViewModeChange = onLibraryViewModeChange,
+                            onOpenSeries = onOpenSeries,
+                            onCloseSeries = onCloseSeries,
+                            onRenameSeriesClick = { seriesToRename = it },
                             onDefaultModeChange = onDefaultModeChange,
                             onDefaultTypeChange = onDefaultTypeChange,
                             onLinkFolder = { folderPickerLauncher.launch(null) },
@@ -283,6 +307,9 @@ fun LibraryScreen(
                             onFilterChange = onFilterChange,
                             onStatusFilterChange = onStatusFilterChange,
                             onOpenPrefsSheet = { showPrefsSheet = true },
+                            onOpenSeries = onOpenSeries,
+                            onCloseSeries = onCloseSeries,
+                            onRenameSeriesClick = { seriesToRename = it },
                             onOpenBook = onOpenBook,
                             onOpenBookSetup = onOpenBookSetup,
                             onRequestCover = onRequestCover
@@ -307,7 +334,14 @@ fun LibraryScreen(
             // Floating Pill Bottom Navigation matching reference screenshot
             FloatingBottomNavigationPill(
                 activeTab = activeTab,
-                onSelectTab = { activeTab = it },
+                onSelectTab = { newTab ->
+                    if (newTab == activeTab && newTab == LibraryTab.LIBRARY && state.selectedSeries != null) {
+                        onCloseSeries()
+                    } else if (newTab != LibraryTab.LIBRARY && newTab != LibraryTab.SEARCH && state.selectedSeries != null) {
+                        onCloseSeries()
+                    }
+                    activeTab = newTab
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -317,8 +351,13 @@ fun LibraryScreen(
     }
 
     state.bookForSetup?.let { book ->
+        val currentSeries = state.bookSeriesLookup[book.documentUri]
+        val canRemove = !book.seriesExcluded &&
+            (currentSeries != null || !book.manualSeriesName.isNullOrBlank())
         BookSetupBottomSheet(
             book = book,
+            currentSeriesName = currentSeries,
+            canRemoveFromSeries = canRemove,
             onDismiss = onCloseBookSetup,
             onSaveOnly = { mode, type ->
                 onUpdateBookSettings(book.documentUri, mode, type)
@@ -332,9 +371,40 @@ fun LibraryScreen(
                     )
                 )
             },
+            onRequestMoveToSeries = {
+                onCloseBookSetup()
+                bookToMoveSeries = book
+            },
+            onRemoveFromSeries = {
+                onRemoveBookFromSeries(book)
+            },
             onRequestDelete = {
                 onCloseBookSetup()
                 bookToDelete = book
+            }
+        )
+    }
+
+    bookToMoveSeries?.let { target ->
+        MoveToSeriesDialog(
+            book = target,
+            currentSeriesName = state.bookSeriesLookup[target.documentUri],
+            availableSeries = state.availableSeries,
+            onDismiss = { bookToMoveSeries = null },
+            onConfirmMove = { seriesName ->
+                onMoveBookToSeries(target, seriesName)
+                bookToMoveSeries = null
+            }
+        )
+    }
+
+    seriesToRename?.let { targetSeries ->
+        RenameSeriesDialog(
+            series = targetSeries,
+            onDismiss = { seriesToRename = null },
+            onConfirmRename = { newName ->
+                onRenameSeries(targetSeries, newName)
+                seriesToRename = null
             }
         )
     }
@@ -387,7 +457,8 @@ fun LibraryScreen(
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
-            onKeepScreenOnChange = onKeepScreenOnChange
+            onKeepScreenOnChange = onKeepScreenOnChange,
+            onResetSeriesGrouping = onResetSeriesGrouping
         )
     }
 }
@@ -548,6 +619,10 @@ private fun LibraryHomeContent(
     onFilterChange: (LibraryFilter) -> Unit,
     onStatusFilterChange: (LibraryStatusFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
+    onLibraryViewModeChange: (LibraryViewMode) -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onCloseSeries: () -> Unit,
+    onRenameSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
     onLinkFolder: () -> Unit,
@@ -556,6 +631,19 @@ private fun LibraryHomeContent(
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
+    val activeSeries = state.selectedSeries
+    if (state.preferences.libraryViewMode == LibraryViewMode.SERIES && activeSeries != null) {
+        SeriesDetailContent(
+            series = activeSeries,
+            onBack = onCloseSeries,
+            onRenameClick = { onRenameSeriesClick(activeSeries) },
+            onOpenBook = onOpenBook,
+            onOpenBookSetup = onOpenBookSetup,
+            onRequestCover = onRequestCover
+        )
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
             title = "Library",
@@ -578,11 +666,18 @@ private fun LibraryHomeContent(
                 onRescanFolders = onRescanFolders
             )
         } else {
+            // View Mode Toggle: Series | All
+            LibraryViewModeBar(
+                viewMode = state.preferences.libraryViewMode,
+                onViewModeChange = onLibraryViewModeChange,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+
             // Segmented Toggle: All | Manga | Comics
             TypeSegmentedBar(
                 activeFilter = state.activeFilter,
                 onFilterChange = onFilterChange,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
             // Filter Pills (All | Reading | Unread) + Sort Dropdown
@@ -594,9 +689,16 @@ private fun LibraryHomeContent(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
-            // Series / Volumes Count
+            val isSeriesView = state.preferences.libraryViewMode == LibraryViewMode.SERIES
+            val summaryText = if (isSeriesView) {
+                val itemCount = state.seriesGridItems.size
+                val volCount = state.totalSeriesMatchedVolumes
+                "$itemCount ${if (itemCount == 1) "item" else "items"} • $volCount ${if (volCount == 1) "volume" else "volumes"}"
+            } else {
+                "${state.filteredBooks.size} ${if (state.filteredBooks.size == 1) "volume" else "volumes"}"
+            }
             Text(
-                text = "${state.filteredBooks.size} ${if (state.filteredBooks.size == 1) "volume" else "volumes"}",
+                text = summaryText,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
@@ -620,22 +722,333 @@ private fun LibraryHomeContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (state.filteredBooks.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            EmptyFilterNotice(
-                                text = "No matching volumes for the current filter."
-                            )
+                    if (isSeriesView) {
+                        if (state.seriesGridItems.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                EmptyFilterNotice(
+                                    text = "No matching series or volumes for the current filter."
+                                )
+                            }
+                        } else {
+                            items(state.seriesGridItems, key = { it.stableKey }) { item ->
+                                when (item) {
+                                    is LibraryDisplayItem.SeriesFolderItem -> {
+                                        SeriesFolderCoverTile(
+                                            series = item,
+                                            onClick = { onOpenSeries(item.seriesKey) },
+                                            onRequestCover = onRequestCover
+                                        )
+                                    }
+                                    is LibraryDisplayItem.BookItem -> {
+                                        ComicBookCoverTile(
+                                            book = item.book,
+                                            onClick = { onOpenBook(item.book) },
+                                            onOpenSetup = { onOpenBookSetup(item.book) },
+                                            onRequestCover = onRequestCover
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
-                        items(state.filteredBooks, key = { it.documentUri }) { book ->
-                            ComicBookCoverTile(
-                                book = book,
-                                onClick = { onOpenBook(book) },
-                                onOpenSetup = { onOpenBookSetup(book) },
-                                onRequestCover = onRequestCover
+                        if (state.filteredBooks.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                EmptyFilterNotice(
+                                    text = "No matching volumes for the current filter."
+                                )
+                            }
+                        } else {
+                            items(state.filteredBooks, key = { it.documentUri }) { book ->
+                                ComicBookCoverTile(
+                                    book = book,
+                                    onClick = { onOpenBook(book) },
+                                    onOpenSetup = { onOpenBookSetup(book) },
+                                    onRequestCover = onRequestCover
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryViewModeBar(
+    viewMode: LibraryViewMode,
+    onViewModeChange: (LibraryViewMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colorScheme.surfaceVariant,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            LibraryViewMode.entries.forEach { option ->
+                val selected = viewMode == option
+                val icon = if (option == LibraryViewMode.SERIES) {
+                    Icons.Outlined.Folder
+                } else {
+                    Icons.Outlined.GridView
+                }
+                Surface(
+                    onClick = { onViewModeChange(option) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) colorScheme.primaryContainer else Color.Transparent,
+                    shadowElevation = if (selected) 1.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .testTag("view_mode_${option.name.lowercase()}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesFolderCoverTile(
+    series: LibraryDisplayItem.SeriesFolderItem,
+    onClick: () -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val pct = (series.progressFraction * 100f).roundToInt()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("series_folder_card")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.68f)
+                .clickable(onClick = onClick)
+        ) {
+            // Back stacked card peek to signify a virtual folder of multiple issues
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 6.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colorScheme.surfaceVariant)
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 5.dp, end = 5.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BookCoverThumbnail(
+                        book = series.coverBook,
+                        onRequestCover = onRequestCover,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Virtual folder count pill in top-left
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${series.totalCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                         }
                     }
+
+                    if (series.progressFraction > 0f) {
+                        LinearProgressIndicator(
+                            progress = { series.progressFraction },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(4.dp),
+                            color = colorScheme.primary,
+                            trackColor = Color.Black.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = series.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Text(
+            text = when {
+                series.finishedCount >= series.totalCount -> "${series.totalCount} issues • Completed"
+                pct > 0 -> "${series.totalCount} issues • $pct%"
+                else -> "${series.totalCount} issues"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SeriesDetailContent(
+    series: LibraryDisplayItem.SeriesFolderItem,
+    onBack: () -> Unit,
+    onRenameClick: () -> Unit,
+    onOpenBook: (ComicBookEntity) -> Unit,
+    onOpenBookSetup: (ComicBookEntity) -> Unit,
+    onRequestCover: (ComicBookEntity, Int, Int) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val pct = (series.progressFraction * 100f).roundToInt()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("series_detail_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_back),
+                    tint = colorScheme.onBackground
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = series.displayName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${series.totalCount} issues • $pct% read (${series.finishedCount}/${series.totalCount} finished)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onRenameClick,
+                modifier = Modifier.testTag("rename_series_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = "Rename series",
+                    tint = colorScheme.primary
+                )
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { series.progressFraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .height(4.dp)
+                .clip(CircleShape),
+            color = colorScheme.primary,
+            trackColor = colorScheme.surfaceVariant
+        )
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val gridColumns = if (maxWidth < 600.dp) {
+                GridCells.Fixed(3)
+            } else {
+                GridCells.Adaptive(minSize = 128.dp)
+            }
+            LazyVerticalGrid(
+                columns = gridColumns,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 10.dp,
+                    bottom = 112.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(series.books, key = { it.documentUri }) { book ->
+                    ComicBookCoverTile(
+                        book = book,
+                        onClick = { onOpenBook(book) },
+                        onOpenSetup = { onOpenBookSetup(book) },
+                        onRequestCover = onRequestCover
+                    )
                 }
             }
         }
@@ -1005,10 +1418,27 @@ private fun SearchTabContent(
     onFilterChange: (LibraryFilter) -> Unit,
     onStatusFilterChange: (LibraryStatusFilter) -> Unit,
     onOpenPrefsSheet: () -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onCloseSeries: () -> Unit,
+    onRenameSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int) -> Unit
 ) {
+    val activeSeries = state.selectedSeries
+    val isSeriesView = state.preferences.libraryViewMode == LibraryViewMode.SERIES
+    if (isSeriesView && activeSeries != null) {
+        SeriesDetailContent(
+            series = activeSeries,
+            onBack = onCloseSeries,
+            onRenameClick = { onRenameSeriesClick(activeSeries) },
+            onOpenBook = onOpenBook,
+            onOpenBookSetup = onOpenBookSetup,
+            onRequestCover = onRequestCover
+        )
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
             title = "Search",
@@ -1022,7 +1452,11 @@ private fun SearchTabContent(
         OutlinedTextField(
             value = state.searchQuery,
             onValueChange = onSearchQueryChange,
-            placeholder = { Text("Search CBZ or CBR titles...") },
+            placeholder = {
+                Text(
+                    if (isSeriesView) "Search series or issue titles..." else "Search CBZ or CBR titles..."
+                )
+            },
             leadingIcon = {
                 Icon(Icons.Outlined.Search, contentDescription = null)
             },
@@ -1099,24 +1533,58 @@ private fun SearchTabContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (state.filteredBooks.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyFilterNotice(
-                            text = if (state.searchQuery.isBlank()) {
-                                "No matching volumes."
-                            } else {
-                                "No results for \"${state.searchQuery}\"."
+                if (isSeriesView) {
+                    if (state.seriesGridItems.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyFilterNotice(
+                                text = if (state.searchQuery.isBlank()) {
+                                    "No matching series or volumes."
+                                } else {
+                                    "No results for \"${state.searchQuery}\"."
+                                }
+                            )
+                        }
+                    } else {
+                        items(state.seriesGridItems, key = { it.stableKey }) { item ->
+                            when (item) {
+                                is LibraryDisplayItem.SeriesFolderItem -> {
+                                    SeriesFolderCoverTile(
+                                        series = item,
+                                        onClick = { onOpenSeries(item.seriesKey) },
+                                        onRequestCover = onRequestCover
+                                    )
+                                }
+                                is LibraryDisplayItem.BookItem -> {
+                                    ComicBookCoverTile(
+                                        book = item.book,
+                                        onClick = { onOpenBook(item.book) },
+                                        onOpenSetup = { onOpenBookSetup(item.book) },
+                                        onRequestCover = onRequestCover
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
                 } else {
-                    items(state.filteredBooks, key = { it.documentUri }) { book ->
-                        ComicBookCoverTile(
-                            book = book,
-                            onClick = { onOpenBook(book) },
-                            onOpenSetup = { onOpenBookSetup(book) },
-                            onRequestCover = onRequestCover
-                        )
+                    if (state.filteredBooks.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyFilterNotice(
+                                text = if (state.searchQuery.isBlank()) {
+                                    "No matching volumes."
+                                } else {
+                                    "No results for \"${state.searchQuery}\"."
+                                }
+                            )
+                        }
+                    } else {
+                        items(state.filteredBooks, key = { it.documentUri }) { book ->
+                            ComicBookCoverTile(
+                                book = book,
+                                onClick = { onOpenBook(book) },
+                                onOpenSetup = { onOpenBookSetup(book) },
+                                onRequestCover = onRequestCover
+                            )
+                        }
                     }
                 }
             }

@@ -43,6 +43,11 @@ enum class PanelSwipeAction(val label: String, val description: String) {
     DRAG_TO_PAN("Drag to pan in panel mode", "Drag moves the image freely inside the panel")
 }
 
+enum class LibraryViewMode(val label: String) {
+    SERIES("Series"),
+    ALL("All")
+}
+
 @Immutable
 data class NormalizedRect(
     val left: Float,

@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.archive.NaturalOrderComparator
+import com.example.data.library.ParsedSeriesInfo
+import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
@@ -12,6 +15,7 @@ import com.example.data.repository.ImportProgressState
 import com.example.data.repository.LibraryRepository
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
@@ -44,6 +48,77 @@ enum class LibrarySortOrder(val label: String) {
     RECENT("Recent")
 }
 
+@Immutable
+sealed interface LibraryDisplayItem {
+    val stableKey: String
+    val sortTitle: String
+    val lastReadAt: Long
+    val addedAt: Long
+
+    @Immutable
+    data class BookItem(
+        val book: ComicBookEntity
+    ) : LibraryDisplayItem {
+        override val stableKey: String get() = "book:${book.documentUri}"
+        override val sortTitle: String get() = book.title
+        override val lastReadAt: Long get() = book.lastReadAt
+        override val addedAt: Long get() = book.addedAt
+    }
+
+    @Immutable
+    data class SeriesFolderItem(
+        val seriesKey: String,
+        val displayName: String,
+        val books: List<ComicBookEntity>,
+        val coverBook: ComicBookEntity,
+        val totalCount: Int,
+        val finishedCount: Int,
+        val progressFraction: Float,
+        val isManual: Boolean
+    ) : LibraryDisplayItem {
+        override val stableKey: String get() = "series:$seriesKey"
+        override val sortTitle: String get() = displayName
+        override val lastReadAt: Long get() = books.maxOfOrNull { it.lastReadAt } ?: 0L
+        override val addedAt: Long get() = books.maxOfOrNull { it.addedAt } ?: 0L
+    }
+}
+
+@Immutable
+data class SeriesSummary(
+    val seriesKey: String,
+    val displayName: String,
+    val count: Int
+)
+
+data class SeriesGroupingResult(
+    val gridItems: List<LibraryDisplayItem>,
+    val totalMatchedVolumes: Int,
+    val selectedSeries: LibraryDisplayItem.SeriesFolderItem?,
+    val availableSeries: List<SeriesSummary>,
+    val bookSeriesLookup: Map<String, String?>
+)
+
+private fun ComicBookEntity.matchesFilters(
+    query: String,
+    typeFilter: LibraryFilter,
+    statusFilter: LibraryStatusFilter
+): Boolean {
+    val matchesQuery = query.isBlank() ||
+        title.contains(query, ignoreCase = true) ||
+        fileName.contains(query, ignoreCase = true)
+    val matchesType = when (typeFilter) {
+        LibraryFilter.ALL -> true
+        LibraryFilter.COMICS -> comicTypeEnum() == ComicType.COMIC
+        LibraryFilter.MANGA -> comicTypeEnum() == ComicType.MANGA
+    }
+    val matchesStatus = when (statusFilter) {
+        LibraryStatusFilter.ALL -> true
+        LibraryStatusFilter.READING -> currentPage > 0 || lastReadAt > 0L
+        LibraryStatusFilter.UNREAD -> currentPage == 0 && lastReadAt == 0L
+    }
+    return matchesQuery && matchesType && matchesStatus
+}
+
 fun filterAndSortLibraryBooks(
     books: List<ComicBookEntity>,
     query: String,
@@ -51,24 +126,11 @@ fun filterAndSortLibraryBooks(
     statusFilter: LibraryStatusFilter,
     sortOrder: LibrarySortOrder
 ): List<ComicBookEntity> {
-    val filtered = books.filter { book ->
-        val matchesQuery = query.isBlank() ||
-            book.title.contains(query, ignoreCase = true) ||
-            book.fileName.contains(query, ignoreCase = true)
-        val matchesType = when (typeFilter) {
-            LibraryFilter.ALL -> true
-            LibraryFilter.COMICS -> book.comicTypeEnum() == ComicType.COMIC
-            LibraryFilter.MANGA -> book.comicTypeEnum() == ComicType.MANGA
-        }
-        val matchesStatus = when (statusFilter) {
-            LibraryStatusFilter.ALL -> true
-            LibraryStatusFilter.READING -> book.currentPage > 0 || book.lastReadAt > 0L
-            LibraryStatusFilter.UNREAD -> book.currentPage == 0 && book.lastReadAt == 0L
-        }
-        matchesQuery && matchesType && matchesStatus
-    }
+    val filtered = books.filter { it.matchesFilters(query, typeFilter, statusFilter) }
     return when (sortOrder) {
-        LibrarySortOrder.TITLE -> filtered.sortedBy { it.title.lowercase() }
+        LibrarySortOrder.TITLE -> filtered.sortedWith { a, b ->
+            NaturalOrderComparator.compare(a.title, b.title)
+        }
         LibrarySortOrder.RECENT -> filtered.sortedWith(
             compareByDescending<ComicBookEntity> { it.lastReadAt }
                 .thenByDescending { it.addedAt }
@@ -77,11 +139,219 @@ fun filterAndSortLibraryBooks(
     }
 }
 
+fun buildLibrarySeriesResult(
+    books: List<ComicBookEntity>,
+    query: String,
+    typeFilter: LibraryFilter,
+    statusFilter: LibraryStatusFilter,
+    sortOrder: LibrarySortOrder,
+    selectedSeriesKey: String? = null
+): SeriesGroupingResult {
+    if (books.isEmpty()) {
+        return SeriesGroupingResult(
+            gridItems = emptyList(),
+            totalMatchedVolumes = 0,
+            selectedSeries = null,
+            availableSeries = emptyList(),
+            bookSeriesLookup = emptyMap()
+        )
+    }
+
+    data class BookWithSeriesParse(
+        val book: ComicBookEntity,
+        val parsed: ParsedSeriesInfo,
+        val effectiveSeriesKey: String?,
+        val effectiveDisplayName: String?,
+        val isManual: Boolean
+    )
+
+    val parsedEntries = books.map { book ->
+        val rawName = book.fileName.ifBlank { book.title }
+        val parsed = SeriesNameParser.parse(rawName)
+        when {
+            book.seriesExcluded -> BookWithSeriesParse(
+                book = book,
+                parsed = parsed,
+                effectiveSeriesKey = null,
+                effectiveDisplayName = null,
+                isManual = false
+            )
+            !book.manualSeriesName.isNullOrBlank() -> {
+                val manualName = book.manualSeriesName.trim()
+                val manualKey = SeriesNameParser.normalizeSeriesKey(manualName)
+                    .ifBlank { manualName.lowercase() }
+                BookWithSeriesParse(
+                    book = book,
+                    parsed = parsed,
+                    effectiveSeriesKey = manualKey,
+                    effectiveDisplayName = manualName,
+                    isManual = true
+                )
+            }
+            else -> BookWithSeriesParse(
+                book = book,
+                parsed = parsed,
+                effectiveSeriesKey = parsed.seriesKey,
+                effectiveDisplayName = parsed.displaySeriesName,
+                isManual = false
+            )
+        }
+    }
+
+    val groupedBySeries = LinkedHashMap<String, MutableList<BookWithSeriesParse>>()
+    val standaloneEntries = mutableListOf<BookWithSeriesParse>()
+
+    for (entry in parsedEntries) {
+        val key = entry.effectiveSeriesKey
+        if (key == null) {
+            standaloneEntries.add(entry)
+        } else {
+            groupedBySeries.getOrPut(key) { mutableListOf() }.add(entry)
+        }
+    }
+
+    val seriesFoldersByKey = LinkedHashMap<String, LibraryDisplayItem.SeriesFolderItem>()
+    val singletonEntries = mutableListOf<BookWithSeriesParse>()
+    val bookSeriesLookup = HashMap<String, String?>(books.size)
+    val availableSeries = mutableListOf<SeriesSummary>()
+
+    for ((seriesKey, group) in groupedBySeries) {
+        val isManualGroup = group.any { it.isManual }
+        val preferredDisplayName = group
+            .filter { it.isManual && !it.effectiveDisplayName.isNullOrBlank() }
+            .groupingBy { it.effectiveDisplayName!! }
+            .eachCount()
+            .maxByOrNull { it.value }
+            ?.key
+            ?: group
+                .mapNotNull { it.effectiveDisplayName?.takeIf(String::isNotBlank) }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Int>> { it.value }
+                        .thenByDescending { entry -> entry.key.any { it.isUpperCase() } }
+                        .thenBy { it.key.length }
+                )
+                .firstOrNull()
+                ?.key
+            ?: seriesKey
+
+        availableSeries.add(
+            SeriesSummary(
+                seriesKey = seriesKey,
+                displayName = preferredDisplayName,
+                count = group.size
+            )
+        )
+
+        if (group.size >= 2) {
+            val sortedGroup = group.sortedWith { a, b ->
+                SeriesNameParser.compareIssues(
+                    aInfo = a.parsed,
+                    aFileName = a.book.fileName.ifBlank { a.book.title },
+                    bInfo = b.parsed,
+                    bFileName = b.book.fileName.ifBlank { b.book.title }
+                )
+            }
+            val orderedBooks = sortedGroup.map { it.book }
+            val coverBook = orderedBooks.firstOrNull { !it.isFinished() } ?: orderedBooks.first()
+            val finishedCount = orderedBooks.count { it.isFinished() }
+            val combinedProgress = if (orderedBooks.isEmpty()) {
+                0f
+            } else {
+                (orderedBooks.sumOf { it.progressFraction.toDouble() } / orderedBooks.size.toDouble())
+                    .toFloat()
+                    .coerceIn(0f, 1f)
+            }
+            val folderItem = LibraryDisplayItem.SeriesFolderItem(
+                seriesKey = seriesKey,
+                displayName = preferredDisplayName,
+                books = orderedBooks,
+                coverBook = coverBook,
+                totalCount = orderedBooks.size,
+                finishedCount = finishedCount,
+                progressFraction = combinedProgress,
+                isManual = isManualGroup
+            )
+            seriesFoldersByKey[seriesKey] = folderItem
+            for (item in orderedBooks) {
+                bookSeriesLookup[item.documentUri] = preferredDisplayName
+            }
+        } else {
+            val single = group.first()
+            singletonEntries.add(single)
+            bookSeriesLookup[single.book.documentUri] = if (single.isManual) preferredDisplayName else null
+        }
+    }
+
+    for (entry in standaloneEntries) {
+        bookSeriesLookup[entry.book.documentUri] = null
+    }
+
+    val matchedItems = mutableListOf<LibraryDisplayItem>()
+    var totalVolumes = 0
+
+    for (folder in seriesFoldersByKey.values) {
+        val matchesType = folder.books.any { it.matchesFilters("", typeFilter, LibraryStatusFilter.ALL) }
+        val matchesStatus = folder.books.any { it.matchesFilters("", LibraryFilter.ALL, statusFilter) }
+        val matchesQuery = query.isBlank() ||
+            folder.displayName.contains(query, ignoreCase = true) ||
+            folder.books.any {
+                it.title.contains(query, ignoreCase = true) ||
+                    it.fileName.contains(query, ignoreCase = true)
+            }
+
+        if (matchesType && matchesStatus && matchesQuery) {
+            matchedItems.add(folder)
+            totalVolumes += folder.totalCount
+        }
+    }
+
+    for (entry in standaloneEntries + singletonEntries) {
+        if (entry.book.matchesFilters(query, typeFilter, statusFilter)) {
+            matchedItems.add(LibraryDisplayItem.BookItem(entry.book))
+            totalVolumes += 1
+        }
+    }
+
+    val sortedItems = when (sortOrder) {
+        LibrarySortOrder.TITLE -> matchedItems.sortedWith { a, b ->
+            NaturalOrderComparator.compare(a.sortTitle, b.sortTitle)
+        }
+        LibrarySortOrder.RECENT -> matchedItems.sortedWith(
+            compareByDescending<LibraryDisplayItem> { it.lastReadAt }
+                .thenByDescending { it.addedAt }
+                .thenComparator { a, b -> NaturalOrderComparator.compare(a.sortTitle, b.sortTitle) }
+        )
+    }
+
+    val sortedAvailableSeries = availableSeries.sortedWith(
+        compareByDescending<SeriesSummary> { it.count >= 2 }
+            .thenComparator { a, b -> NaturalOrderComparator.compare(a.displayName, b.displayName) }
+    )
+
+    val selectedSeries = selectedSeriesKey?.let { seriesFoldersByKey[it] }
+
+    return SeriesGroupingResult(
+        gridItems = sortedItems,
+        totalMatchedVolumes = totalVolumes,
+        selectedSeries = selectedSeries,
+        availableSeries = sortedAvailableSeries,
+        bookSeriesLookup = bookSeriesLookup
+    )
+}
+
 @Immutable
 data class LibraryUiState(
     val folders: List<LinkedFolderEntity> = emptyList(),
     val books: List<ComicBookEntity> = emptyList(),
     val filteredBooks: List<ComicBookEntity> = emptyList(),
+    val seriesGridItems: List<LibraryDisplayItem> = emptyList(),
+    val totalSeriesMatchedVolumes: Int = 0,
+    val selectedSeries: LibraryDisplayItem.SeriesFolderItem? = null,
+    val availableSeries: List<SeriesSummary> = emptyList(),
+    val bookSeriesLookup: Map<String, String?> = emptyMap(),
     val readingBooks: List<ComicBookEntity> = emptyList(),
     val continueReadingBook: ComicBookEntity? = null,
     val preferences: ReaderPreferences = ReaderPreferences(),
@@ -103,6 +373,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val activeFilter = MutableStateFlow(LibraryFilter.ALL)
     private val activeStatusFilter = MutableStateFlow(LibraryStatusFilter.ALL)
     private val sortOrder = MutableStateFlow(LibrarySortOrder.TITLE)
+    private val selectedSeriesKey = MutableStateFlow<String?>(null)
     private val isScanning = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
@@ -113,7 +384,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val query: String,
         val filter: LibraryFilter,
         val statusFilter: LibraryStatusFilter,
-        val sort: LibrarySortOrder
+        val sort: LibrarySortOrder,
+        val selectedSeriesKey: String?
     )
 
     private data class ActionState(
@@ -127,9 +399,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         searchQuery,
         activeFilter,
         activeStatusFilter,
-        sortOrder
-    ) { q, f, sf, sort ->
-        QuerySortState(q, f, sf, sort)
+        sortOrder,
+        selectedSeriesKey
+    ) { q, f, sf, sort, seriesKey ->
+        QuerySortState(q, f, sf, sort, seriesKey)
     }
 
     private val actionFlow = combine(
@@ -164,6 +437,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             statusFilter = qs.statusFilter,
             sortOrder = qs.sort
         )
+        val seriesGrouping = buildLibrarySeriesResult(
+            books = books,
+            query = qs.query,
+            typeFilter = qs.filter,
+            statusFilter = qs.statusFilter,
+            sortOrder = qs.sort,
+            selectedSeriesKey = qs.selectedSeriesKey
+        )
         val inProgress = books
             .filter { it.lastReadAt > 0L || it.currentPage > 0 }
             .sortedWith(
@@ -172,10 +453,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             )
         val continueBook = inProgress.firstOrNull()
 
+        val refreshedSetupBook = action.setupBook?.let { current ->
+            books.firstOrNull { it.documentUri == current.documentUri } ?: current
+        }
+
         LibraryUiState(
             folders = folders,
             books = books,
             filteredBooks = filtered,
+            seriesGridItems = seriesGrouping.gridItems,
+            totalSeriesMatchedVolumes = seriesGrouping.totalMatchedVolumes,
+            selectedSeries = seriesGrouping.selectedSeries,
+            availableSeries = seriesGrouping.availableSeries,
+            bookSeriesLookup = seriesGrouping.bookSeriesLookup,
             readingBooks = inProgress,
             continueReadingBook = continueBook,
             preferences = prefs,
@@ -186,7 +476,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isScanning = action.scanning,
             importProgress = action.progress,
             statusMessage = action.status,
-            bookForSetup = action.setupBook
+            bookForSetup = refreshedSetupBook
         )
     }
         .flowOn(Dispatchers.Default)
@@ -210,6 +500,60 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun onSortOrderChange(order: LibrarySortOrder) {
         sortOrder.value = order
+    }
+
+    fun setLibraryViewMode(mode: LibraryViewMode) {
+        if (mode == LibraryViewMode.ALL) {
+            selectedSeriesKey.value = null
+        }
+        viewModelScope.launch { repository.setLibraryViewMode(mode) }
+    }
+
+    fun openSeries(seriesKey: String) {
+        selectedSeriesKey.value = seriesKey
+    }
+
+    fun closeSeries() {
+        selectedSeriesKey.value = null
+    }
+
+    fun moveBookToSeries(book: ComicBookEntity, targetSeriesName: String) {
+        val trimmed = targetSeriesName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.moveBookToSeries(book.documentUri, trimmed)
+            bookForSetup.value = null
+            statusMessage.value = "Moved \"${book.title}\" to series \"$trimmed\"."
+        }
+    }
+
+    fun removeBookFromSeries(book: ComicBookEntity) {
+        viewModelScope.launch {
+            repository.removeBookFromSeries(book.documentUri)
+            bookForSetup.value = null
+            statusMessage.value = "\"${book.title}\" is now a standalone volume."
+        }
+    }
+
+    fun renameSeries(series: LibraryDisplayItem.SeriesFolderItem, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val newKey = SeriesNameParser.normalizeSeriesKey(trimmed).ifBlank { trimmed.lowercase() }
+        viewModelScope.launch {
+            repository.renameSeriesBooks(series.books.map { it.documentUri }, trimmed)
+            if (selectedSeriesKey.value == series.seriesKey) {
+                selectedSeriesKey.value = newKey
+            }
+            statusMessage.value = "Renamed series to \"$trimmed\"."
+        }
+    }
+
+    fun resetAllSeriesGrouping() {
+        viewModelScope.launch {
+            repository.resetAllSeriesGrouping()
+            selectedSeriesKey.value = null
+            statusMessage.value = "Series grouping reset to automatic detection."
+        }
     }
 
     fun clearStatusMessage() {

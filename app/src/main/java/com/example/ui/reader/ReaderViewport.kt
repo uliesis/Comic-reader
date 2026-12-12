@@ -36,7 +36,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -45,7 +44,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,14 +66,10 @@ import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private data class CameraPose(
     val scale: Float,
@@ -955,311 +949,21 @@ fun ReaderViewport(
             // Rich 3D Physical Book Page Curl / Flip overlay (interactive finger-drag & panel/button page turns)
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
             if (curlActive && flipP < 0.999f) {
-                val turningBmp = curlTurningBitmap
-                val underneathBmp = curlUnderneathBitmap
-                val turningImage = remember(turningBmp) {
-                    if (turningBmp != null && !turningBmp.isRecycled) turningBmp.asImageBitmap() else null
-                }
-                val underneathImage = remember(underneathBmp) {
-                    if (underneathBmp != null && !underneathBmp.isRecycled) underneathBmp.asImageBitmap() else null
-                }
-
+                val curlBuffers = remember { BookCurlScratchBuffers() }
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Bounds strictly matching the actual comic page image on screen (never curling black screen bars)
-                    val refImage = turningImage ?: underneathImage ?: imageBitmap
-                    val refW = refImage.width.toFloat().coerceAtLeast(1f)
-                    val refH = refImage.height.toFloat().coerceAtLeast(1f)
-                    val refScale = min(boxW / refW, boxH / refH)
-                    val pageW = (refW * refScale).coerceAtLeast(1f)
-                    val pageH = (refH * refScale).coerceAtLeast(1f)
-                    val pageLeft = (boxW - pageW) * 0.5f
-                    val pageTop = (boxH - pageH) * 0.5f
-                    val pageRight = pageLeft + pageW
-                    val pageBottom = pageTop + pageH
-
-                    val p = flipP.coerceIn(0f, 1f)
-                    val curlStrength = sin(p * PI.toFloat()).coerceIn(0f, 1f)
-                    val offsetBias = ((curlGrabYFraction.coerceIn(0.06f, 0.94f) - 0.5f) * 2f).coerceIn(-0.88f, 0.88f)
-                    val maxHalfSlant = min(pageW * 0.305f, pageH * 0.28f)
-                    val halfSlant = maxHalfSlant * offsetBias * curlStrength
-
-                    val foldMidX: Float
-                    val topX: Float
-                    val bottomX: Float
-                    if (curlMovingRightToLeft) {
-                        foldMidX = pageRight - p * pageW
-                        topX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
-                        bottomX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
-                    } else {
-                        foldMidX = pageLeft + p * pageW
-                        topX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
-                        bottomX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
-                    }
-
-                    val bowSign = if (curlMovingRightToLeft) -1f else 1f
-                    val bowAmount = min(pageW * 0.045f, 16.dp.toPx()) * curlStrength * bowSign
-                    val creaseCtrlX = ((topX + bottomX) * 0.5f + bowAmount)
-                        .coerceIn(pageLeft - 20f, pageRight + 20f)
-                    val creaseCtrlY = pageTop + pageH * 0.5f
-
-                    val leftPolyPath = Path().apply {
-                        moveTo(pageLeft, pageTop)
-                        lineTo(topX, pageTop)
-                        quadraticTo(creaseCtrlX, creaseCtrlY, bottomX, pageBottom)
-                        lineTo(pageLeft, pageBottom)
-                        close()
-                    }
-                    val rightPolyPath = Path().apply {
-                        moveTo(topX, pageTop)
-                        lineTo(pageRight, pageTop)
-                        lineTo(pageRight, pageBottom)
-                        lineTo(bottomX, pageBottom)
-                        quadraticTo(creaseCtrlX, creaseCtrlY, topX, pageTop)
-                        close()
-                    }
-
-                    val turningPath = if (curlTurningOnLeftSide) leftPolyPath else rightPolyPath
-                    val underneathPath = if (curlTurningOnLeftSide) rightPolyPath else leftPolyPath
-
-                    // 1. Mask off the live viewport outside underneathPath, or draw preview page inside underneathPath
-                    val useExplicitUnderneath = (underneathImage != null && underneathBmp !== bitmap) ||
-                        !curlAllowLiveViewportUnderneath
-                    if (useExplicitUnderneath) {
-                        drawRect(
-                            color = Color(0xFF0E1014),
-                            topLeft = Offset.Zero,
-                            size = Size(boxW, boxH)
-                        )
-                        if (underneathImage != null) {
-                            clipPath(underneathPath) {
-                                val uW = underneathImage.width.toFloat().coerceAtLeast(1f)
-                                val uH = underneathImage.height.toFloat().coerceAtLeast(1f)
-                                val uScale = min(boxW / uW, boxH / uH)
-                                val uFitW = uW * uScale
-                                val uFitH = uH * uScale
-                                val uLeft = (boxW - uFitW) * 0.5f
-                                val uTop = (boxH - uFitH) * 0.5f
-                                drawImage(
-                                    image = underneathImage,
-                                    srcOffset = IntOffset.Zero,
-                                    srcSize = IntSize(underneathImage.width, underneathImage.height),
-                                    dstOffset = IntOffset(uLeft.roundToInt(), uTop.roundToInt()),
-                                    dstSize = IntSize(uFitW.roundToInt().coerceAtLeast(1), uFitH.roundToInt().coerceAtLeast(1)),
-                                    filterQuality = FilterQuality.High
-                                )
-                            }
-                        }
-                    } else {
-                        clipPath(underneathPath, clipOp = ClipOp.Difference) {
-                            drawRect(
-                                color = Color(0xFF0E1014),
-                                topLeft = Offset.Zero,
-                                size = Size(boxW, boxH)
-                            )
-                        }
-                    }
-
-                    // Geometry vectors along the diagonal/curved crease line P_top -> P_bot
-                    val pTop = Offset(topX, pageTop)
-                    val pBot = Offset(bottomX, pageBottom)
-                    val dx = pBot.x - pTop.x
-                    val dy = pBot.y - pTop.y
-                    val len = hypot(dx, dy).coerceAtLeast(1f)
-                    val ux = dx / len
-                    val uy = dy / len
-                    // Normal N = (-uy, ux) points roughly leftward (since uy > 0)
-                    val nx = -uy
-                    val ny = ux
-                    val normal = Offset(nx, ny)
-                    val midCrease = Offset((pTop.x + pBot.x) * 0.5f, (pTop.y + pBot.y) * 0.5f)
-                    // Direction pointing into underneathPath (revealed page)
-                    val toRevealedSign = if (curlTurningOnLeftSide) -1f else 1f
-
-                    // 2. Cast angled drop shadow from lifted page onto the revealed page (strictly inside page bounds)
-                    val shadowWidth = (58.dp.toPx() * (0.28f + 0.72f * curlStrength)).coerceAtLeast(10f)
-                    clipPath(underneathPath) {
-                        val dimAlpha = if (curlMovingRightToLeft == curlTurningOnLeftSide) {
-                            0.22f * (1f - p)
-                        } else {
-                            0.22f * p
-                        }
-                        drawRect(
-                            color = Color.Black.copy(alpha = dimAlpha),
-                            topLeft = Offset(pageLeft, pageTop),
-                            size = Size(pageW, pageH)
-                        )
-                        val shadowEnd = midCrease + normal * (toRevealedSign * shadowWidth)
-                        val shadowStart = midCrease - normal * (toRevealedSign * 8f)
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                0.0f to Color.Black.copy(alpha = 0.62f * curlStrength),
-                                0.26f to Color.Black.copy(alpha = 0.30f * curlStrength),
-                                1.0f to Color.Transparent,
-                                start = shadowStart,
-                                end = shadowEnd
-                            ),
-                            topLeft = Offset(pageLeft, pageTop),
-                            size = Size(pageW, pageH)
-                        )
-                    }
-
-                    // 3. Draw the unpeeled front side of the turning page strictly inside turningPath
-                    val tW = refW
-                    val tH = refH
-                    val tFitW = pageW
-                    val tFitH = pageH
-                    val tLeft = pageLeft
-                    val tTop = pageTop
-
-                    if (turningImage != null) {
-                        clipPath(turningPath) {
-                            drawRect(
-                                color = Color(0xFF0E1014),
-                                topLeft = Offset(pageLeft, pageTop),
-                                size = Size(pageW, pageH)
-                            )
-                            drawImage(
-                                image = turningImage,
-                                srcOffset = IntOffset.Zero,
-                                srcSize = IntSize(turningImage.width, turningImage.height),
-                                dstOffset = IntOffset(tLeft.roundToInt(), tTop.roundToInt()),
-                                dstSize = IntSize(tFitW.roundToInt().coerceAtLeast(1), tFitH.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.High
-                            )
-
-                            val bendShade = if (curlMovingRightToLeft == curlTurningOnLeftSide) p else (1f - p)
-                            drawRect(
-                                color = Color.Black.copy(alpha = 0.10f * bendShade),
-                                topLeft = Offset(pageLeft, pageTop),
-                                size = Size(pageW, pageH)
-                            )
-                        }
-                    }
-
-                    // 4. Reflected corner / curled backside flap showing mirrored ink of the page being turned
-                    val cornerEdgeX = if (curlTurningOnLeftSide) pageRight else pageLeft
-                    val cornerTop = Offset(cornerEdgeX, pageTop)
-                    val cornerBot = Offset(cornerEdgeX, pageBottom)
-
-                    fun computeFlapPoint(corner: Offset, maxSpan: Float): Offset {
-                        val vx = corner.x - pTop.x
-                        val vy = corner.y - pTop.y
-                        val signedD = vx * nx + vy * ny
-                        val dist = abs(signedD)
-                        val proj = corner - normal * signedD
-                        val effectiveDist = dist / (1f + dist / maxSpan.coerceAtLeast(1f))
-                        val flapDirSign = -toRevealedSign // Opposite of revealed side => into turning side
-                        return proj + normal * (flapDirSign * effectiveDist)
-                    }
-
-                    val maxFlapSpan = min(pageW * 0.30f, 128.dp.toPx()) * (0.28f + 0.72f * curlStrength)
-                    val flapTop = computeFlapPoint(cornerTop, maxFlapSpan)
-                    val flapBot = computeFlapPoint(cornerBot, maxFlapSpan)
-                    val midOuter = Offset((flapTop.x + flapBot.x) * 0.5f, (flapTop.y + flapBot.y) * 0.5f)
-                    val outerCtrl = Offset(
-                        x = midOuter.x - toRevealedSign * normal.x * (bowAmount * 0.35f).let { abs(it) },
-                        y = midOuter.y
+                    drawRealisticBookPageCurl(
+                        buffers = curlBuffers,
+                        boxW = boxW,
+                        boxH = boxH,
+                        progress = flipP,
+                        grabYFraction = curlGrabYFraction,
+                        movingRightToLeft = curlMovingRightToLeft,
+                        turningOnLeftSide = curlTurningOnLeftSide,
+                        allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
+                        turningBitmap = curlTurningBitmap,
+                        underneathBitmap = curlUnderneathBitmap,
+                        liveBitmap = bitmap
                     )
-                    val flapThickness = hypot(midOuter.x - midCrease.x, midOuter.y - midCrease.y)
-
-                    if (flapThickness > 2.5f) {
-                        val flapPath = Path().apply {
-                            moveTo(pTop.x, pTop.y)
-                            lineTo(flapTop.x, flapTop.y)
-                            quadraticTo(outerCtrl.x, outerCtrl.y, flapBot.x, flapBot.y)
-                            lineTo(pBot.x, pBot.y)
-                            quadraticTo(creaseCtrlX, creaseCtrlY, pTop.x, pTop.y)
-                            close()
-                        }
-
-                        val clipPadY = 18.dp.toPx()
-                        clipRect(
-                            left = pageLeft,
-                            top = (pageTop - clipPadY).coerceAtLeast(0f),
-                            right = pageRight,
-                            bottom = (pageBottom + clipPadY).coerceAtMost(boxH)
-                        ) {
-                            // Subtle drop shadow cast by curled flap onto the unpeeled page underneath
-                            val underShadowEnd = midOuter - normal * (toRevealedSign * (22.dp.toPx() * curlStrength + 6f))
-                            clipPath(turningPath) {
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        0.0f to Color.Black.copy(alpha = 0.42f * curlStrength),
-                                        1.0f to Color.Transparent,
-                                        start = midOuter,
-                                        end = underShadowEnd
-                                    ),
-                                    topLeft = Offset(pageLeft, pageTop),
-                                    size = Size(pageW, pageH)
-                                )
-                            }
-
-                            // Curled backside leaf itself
-                            clipPath(flapPath) {
-                                // Opaque paper base
-                                drawRect(
-                                    color = Color(0xFFECE7DD),
-                                    topLeft = Offset(pageLeft - 24f, (pageTop - clipPadY).coerceAtLeast(0f)),
-                                    size = Size(pageW + 48f, pageH + clipPadY * 2f)
-                                )
-
-                                // Mirrored ink bleed-through of the SAME comic page reflected across crease line F
-                                val reflectImg = turningImage ?: imageBitmap
-                                val lineAngleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                                withTransform({
-                                    translate(left = pTop.x, top = pTop.y)
-                                    rotate(degrees = lineAngleDeg, pivot = Offset.Zero)
-                                    scale(scaleX = -1f, scaleY = 1f, pivot = Offset.Zero)
-                                    rotate(degrees = -lineAngleDeg, pivot = Offset.Zero)
-                                    translate(left = -pTop.x, top = -pTop.y)
-                                }) {
-                                    drawImage(
-                                        image = reflectImg,
-                                        srcOffset = IntOffset.Zero,
-                                        srcSize = IntSize(reflectImg.width, reflectImg.height),
-                                        dstOffset = IntOffset(tLeft.roundToInt(), tTop.roundToInt()),
-                                        dstSize = IntSize(tFitW.roundToInt().coerceAtLeast(1), tFitH.roundToInt().coerceAtLeast(1)),
-                                        alpha = 0.38f,
-                                        filterQuality = FilterQuality.High
-                                    )
-                                }
-
-                                // Cylindrical paper shading + specular highlight perpendicular to crease line F
-                                drawPath(
-                                    path = flapPath,
-                                    brush = Brush.linearGradient(
-                                        0.0f to Color(0xFF423E38).copy(alpha = 0.34f),
-                                        0.28f to Color(0xFFFFFFFF).copy(alpha = 0.56f),
-                                        0.62f to Color(0xFFF6F2EA).copy(alpha = 0.30f),
-                                        0.90f to Color(0xFF8A8378).copy(alpha = 0.42f),
-                                        1.0f to Color(0xFF3A3630).copy(alpha = 0.50f),
-                                        start = midCrease,
-                                        end = midOuter
-                                    )
-                                )
-                            }
-
-                            // Crisp specular edge along the fold crest & subtle outer rim on the lifted edge
-                            val crestPath = Path().apply {
-                                moveTo(pTop.x, pTop.y)
-                                quadraticTo(creaseCtrlX, creaseCtrlY, pBot.x, pBot.y)
-                            }
-                            drawPath(
-                                path = crestPath,
-                                color = Color.White.copy(alpha = 0.72f * curlStrength),
-                                style = Stroke(width = 1.8.dp.toPx())
-                            )
-                            val outerRimPath = Path().apply {
-                                moveTo(flapTop.x, flapTop.y)
-                                quadraticTo(outerCtrl.x, outerCtrl.y, flapBot.x, flapBot.y)
-                            }
-                            drawPath(
-                                path = outerRimPath,
-                                color = Color.Black.copy(alpha = 0.22f * curlStrength),
-                                style = Stroke(width = 1.2.dp.toPx())
-                            )
-                        }
-                    }
                 }
             }
 

@@ -24,6 +24,7 @@ import com.example.data.local.ReaderPreferencesStore
 import com.example.model.AppThemeMode
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
+import com.example.model.LibraryViewMode
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
@@ -284,7 +285,9 @@ class LibraryRepository(context: Context) {
                             coverPath = if (prev?.hasCustomCover == true) prev.coverPath else null,
                             hasCustomCover = prev?.hasCustomCover ?: false,
                             lastReadAt = prev?.lastReadAt ?: 0L,
-                            addedAt = prev?.addedAt ?: now
+                            addedAt = prev?.addedAt ?: now,
+                            manualSeriesName = prev?.manualSeriesName,
+                            seriesExcluded = prev?.seriesExcluded ?: false
                         )
                     }
                 }
@@ -472,7 +475,9 @@ class LibraryRepository(context: Context) {
             coverPath = if (existing?.hasCustomCover == true) existing.coverPath else null,
             hasCustomCover = existing?.hasCustomCover ?: false,
             lastReadAt = existing?.lastReadAt ?: 0L,
-            addedAt = existing?.addedAt ?: System.currentTimeMillis()
+            addedAt = existing?.addedAt ?: System.currentTimeMillis(),
+            manualSeriesName = existing?.manualSeriesName,
+            seriesExcluded = existing?.seriesExcluded ?: false
         )
         dao.upsertBook(entity)
         entity
@@ -769,6 +774,48 @@ class LibraryRepository(context: Context) {
     suspend fun setPanelTransitionAnimated(animated: Boolean) = prefsStore.setPanelTransitionAnimated(animated)
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
+    suspend fun setLibraryViewMode(mode: LibraryViewMode) = prefsStore.setLibraryViewMode(mode)
+
+    suspend fun moveBookToSeries(documentUri: String, targetSeriesName: String) {
+        val trimmed = targetSeriesName.trim()
+        if (trimmed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            dao.updateBookManualSeries(
+                documentUri = documentUri,
+                manualSeriesName = trimmed,
+                seriesExcluded = false
+            )
+        }
+    }
+
+    suspend fun removeBookFromSeries(documentUri: String) {
+        withContext(Dispatchers.IO) {
+            dao.updateBookManualSeries(
+                documentUri = documentUri,
+                manualSeriesName = null,
+                seriesExcluded = true
+            )
+        }
+    }
+
+    suspend fun renameSeriesBooks(documentUris: List<String>, newSeriesName: String) {
+        val trimmed = newSeriesName.trim()
+        if (trimmed.isEmpty() || documentUris.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            documentUris.chunked(400).forEach { chunk ->
+                dao.updateBooksManualSeriesByUris(
+                    documentUris = chunk,
+                    manualSeriesName = trimmed
+                )
+            }
+        }
+    }
+
+    suspend fun resetAllSeriesGrouping() {
+        withContext(Dispatchers.IO) {
+            dao.resetAllManualSeriesOverrides()
+        }
+    }
 
     companion object {
         const val SINGLE_FILES_FOLDER_URI = "single_files"

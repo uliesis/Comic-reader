@@ -75,6 +75,26 @@ interface LibraryDao {
         comicType: String
     )
 
+    @Query(
+        "UPDATE comic_books SET manualSeriesName = :manualSeriesName, seriesExcluded = :seriesExcluded WHERE documentUri = :documentUri"
+    )
+    suspend fun updateBookManualSeries(
+        documentUri: String,
+        manualSeriesName: String?,
+        seriesExcluded: Boolean
+    )
+
+    @Query(
+        "UPDATE comic_books SET manualSeriesName = :manualSeriesName, seriesExcluded = 0 WHERE documentUri IN (:documentUris)"
+    )
+    suspend fun updateBooksManualSeriesByUris(
+        documentUris: List<String>,
+        manualSeriesName: String?
+    )
+
+    @Query("UPDATE comic_books SET manualSeriesName = NULL, seriesExcluded = 0")
+    suspend fun resetAllManualSeriesOverrides()
+
     @Query("SELECT * FROM custom_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
     suspend fun getCustomPagePanels(documentUri: String, pageIndex: Int): CustomPagePanelsEntity?
 
