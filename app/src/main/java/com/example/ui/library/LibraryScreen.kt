@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -216,6 +217,7 @@ fun LibraryScreen(
     onBuildUnknownSourcesSettingsIntent: () -> Intent? = { null },
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit = { _, _, _, _ -> },
     onCancelImport: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -377,6 +379,7 @@ fun LibraryScreen(
                             state = state,
                             selectedBooks = selectedBooks,
                             onRescanFolders = onRescanFolders,
+                            onOpenStats = onOpenStats,
                             onOpenFoldersSheet = { showFoldersSheet = true },
                             onOpenPrefsSheet = { showPrefsSheet = true },
                             onFilterChange = onFilterChange,
@@ -875,6 +878,7 @@ private fun CompactLibraryHeader(
     showRescan: Boolean,
     isScanning: Boolean,
     onRescanFolders: () -> Unit,
+    onOpenStats: () -> Unit,
     onOpenFoldersSheet: (() -> Unit)?,
     onOpenPrefsSheet: () -> Unit
 ) {
@@ -890,7 +894,7 @@ private fun CompactLibraryHeader(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 6.dp),
+                .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -906,7 +910,8 @@ private fun CompactLibraryHeader(
                 Surface(
                     shape = CircleShape,
                     color = colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, colorScheme.outlineVariant)
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Text(
                         text = summaryText,
@@ -924,6 +929,16 @@ private fun CompactLibraryHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(0.dp)
         ) {
+            IconButton(
+                onClick = onOpenStats,
+                modifier = Modifier.testTag("open_stats_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BarChart,
+                    contentDescription = stringResource(R.string.cd_stats),
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
             if (showRescan) {
                 IconButton(
                     onClick = onRescanFolders,
@@ -1226,6 +1241,7 @@ private fun LibraryHomeContent(
     state: LibraryUiState,
     selectedBooks: List<ComicBookEntity>,
     onRescanFolders: () -> Unit,
+    onOpenStats: () -> Unit,
     onOpenFoldersSheet: () -> Unit,
     onOpenPrefsSheet: () -> Unit,
     onFilterChange: (LibraryFilter) -> Unit,
@@ -1310,6 +1326,7 @@ private fun LibraryHomeContent(
                 showRescan = state.folders.isNotEmpty(),
                 isScanning = state.isScanning,
                 onRescanFolders = onRescanFolders,
+                onOpenStats = onOpenStats,
                 onOpenFoldersSheet = onOpenFoldersSheet,
                 onOpenPrefsSheet = onOpenPrefsSheet
             )

@@ -1,0 +1,138 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ReadingStatsDao {
+
+    @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC, title COLLATE NOCASE ASC")
+    fun observeAllHistory(): Flow<List<ReadingHistoryEntity>>
+
+    @Query("SELECT * FROM reading_history")
+    suspend fun getAllHistoryOnce(): List<ReadingHistoryEntity>
+
+    @Query("SELECT * FROM reading_history WHERE documentUri = :documentUri LIMIT 1")
+    suspend fun getHistoryForBook(documentUri: String): ReadingHistoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHistory(entity: ReadingHistoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertHistoryIfAbsent(entity: ReadingHistoryEntity): Long
+
+    @Query("SELECT * FROM reading_daily_stats ORDER BY dayKey ASC")
+    fun observeAllDailyStats(): Flow<List<ReadingDailyStatsEntity>>
+
+    @Query("SELECT * FROM reading_daily_stats WHERE dayKey = :dayKey LIMIT 1")
+    suspend fun getDailyStats(dayKey: String): ReadingDailyStatsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDailyStats(entity: ReadingDailyStatsEntity)
+
+    @Query("DELETE FROM reading_history")
+    suspend fun clearAllHistory()
+
+    @Query("DELETE FROM reading_daily_stats")
+    suspend fun clearAllDailyStats()
+
+    @Transaction
+    suspend fun clearAllStats() {
+        clearAllHistory()
+        clearAllDailyStats()
+    }
+
+    @Transaction
+    suspend fun incrementDailyStats(
+        dayKey: String,
+        yearMonth: String,
+        deltaPagesRead: Int,
+        deltaTimeMs: Long
+    ) {
+        if (deltaPagesRead <= 0 && deltaTimeMs <= 0L) return
+        val existing = getDailyStats(dayKey)
+        val updated = ReadingDailyStatsEntity(
+            dayKey = dayKey,
+            yearMonth = yearMonth,
+            pagesRead = (existing?.pagesRead ?: 0) + deltaPagesRead.coerceAtLeast(0),
+            readingTimeMs = (existing?.readingTimeMs ?: 0L) + deltaTimeMs.coerceAtLeast(0L)
+        )
+        upsertDailyStats(updated)
+    }
+
+    @Transaction
+    suspend fun recordReadingActivity(
+        documentUri: String,
+        title: String,
+        seriesName: String?,
+        totalPages: Int,
+        deltaPagesRead: Int,
+        deltaTimeMs: Long,
+        reachedLastPage: Boolean,
+        eventTimestampMs: Long,
+        dayKey: String,
+        yearMonth: String
+    ) {
+        val existing = getHistoryForBook(documentUri)
+        val resolvedTitle = title.ifBlank { existing?.title ?: "Comic Volume" }
+        val resolvedSeries = seriesName?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.seriesName
+        val resolvedTotalPages = maxOf(totalPages.coerceAtLeast(0), existing?.totalPages ?: 0)
+        val alreadyFinished = existing?.isFinished == true
+        val nowFinished = alreadyFinished || reachedLastPage
+        val resolvedFinishedAt = when {
+            alreadyFinished -> existing.finishedAt ?: eventTimestampMs
+            reachedLastPage -> eventTimestampMs
+            else -> null
+        }
+
+        upsertHistory(
+            ReadingHistoryEntity(
+                documentUri = documentUri,
+                title = resolvedTitle,
+                seriesName = resolvedSeries,
+                totalPages = resolvedTotalPages,
+                pagesRead = (existing?.pagesRead ?: 0) + deltaPagesRead.coerceAtLeast(0),
+                readingTimeMs = (existing?.readingTimeMs ?: 0L) + deltaTimeMs.coerceAtLeast(0L),
+                lastReadAt = maxOf(existing?.lastReadAt ?: 0L, eventTimestampMs),
+                finishedAt = resolvedFinishedAt,
+                isFinished = nowFinished,
+                updatedAt = eventTimestampMs
+            )
+        )
+
+        if (deltaPagesRead > 0 || deltaTimeMs > 0L) {
+            incrementDailyStats(
+                dayKey = dayKey,
+                yearMonth = yearMonth,
+                deltaPagesRead = deltaPagesRead,
+                deltaTimeMs = deltaTimeMs
+            )
+        }
+    }
+
+    @Transaction
+    suspend fun migrateInitialEntries(
+        historyEntries: List<ReadingHistoryEntity>,
+        dailyIncrements: Map<String, Pair<String, Int>>
+    ) {
+        for (entry in historyEntries) {
+            val insertedRowId = insertHistoryIfAbsent(entry)
+            if (insertedRowId != -1L && entry.pagesRead > 0) {
+                // Only add daily bucket for newly migrated records
+                val dayEntry = dailyIncrements[entry.documentUri] ?: continue
+                val (dayKey, pages) = dayEntry
+                val yearMonth = dayKey.take(7)
+                incrementDailyStats(
+                    dayKey = dayKey,
+                    yearMonth = yearMonth,
+                    deltaPagesRead = pages,
+                    deltaTimeMs = 0L
+                )
+            }
+        }
+    }
+}

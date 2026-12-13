@@ -2,10 +2,12 @@ package com.example.ui.reader
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.archive.OpenedBookSession
+import com.example.data.library.ReadingSessionTimeTracker
 import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
@@ -21,14 +23,18 @@ import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -90,10 +96,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var highResJob: Job? = null
     private var sharpenJob: Job? = null
     private var persistJob: Job? = null
+    private var statsTickerJob: Job? = null
     private var pendingAnalysisStepDelta: Int = 0
     private var configuredGuidedMode: ReadingMode = ReadingMode.PANEL_BY_PANEL
     private var lastGuidedPage: Int = -1
     private var lastGuidedStepIndex: Int = 0
+
+    private val statsIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val timeTracker = ReadingSessionTimeTracker()
+    private var trackedBookUri: String? = null
+    private var lastTrackedPageIndex: Int = -1
 
     @Volatile
     private var viewportWidthPx: Int = 1440
@@ -121,6 +133,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        flushActiveReadingTime(SystemClock.elapsedRealtime(), pauseForeground = true)
+        statsTickerJob?.cancel()
         pageLoadJob?.cancel()
         preloadJob?.cancel()
         analysisJob?.cancel()
@@ -130,6 +144,65 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         activeSession?.close()
         activeSession = null
         super.onCleared()
+    }
+
+    fun onReaderForegroundChanged(inForeground: Boolean) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (inForeground) {
+            timeTracker.onForegroundChanged(true, nowElapsed)
+            startStatsTicker()
+        } else {
+            statsTickerJob?.cancel()
+            statsTickerJob = null
+            flushActiveReadingTime(nowElapsed, pauseForeground = true)
+        }
+    }
+
+    fun noteReadingActivity() {
+        timeTracker.noteActivity(SystemClock.elapsedRealtime())
+    }
+
+    private fun startStatsTicker() {
+        if (statsTickerJob?.isActive == true) return
+        statsTickerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val pending = timeTracker.settlePending(nowElapsed)
+                if (pending >= 10_000L) {
+                    val delta = timeTracker.drainPending(nowElapsed)
+                    dispatchReadingTimeRecord(delta)
+                }
+            }
+        }
+    }
+
+    private fun flushActiveReadingTime(nowElapsed: Long, pauseForeground: Boolean) {
+        val delta = if (pauseForeground) {
+            timeTracker.onForegroundChanged(false, nowElapsed)
+        } else {
+            timeTracker.drainPending(nowElapsed)
+        }
+        dispatchReadingTimeRecord(delta)
+    }
+
+    private fun dispatchReadingTimeRecord(deltaTimeMs: Long) {
+        if (deltaTimeMs <= 0L) return
+        val snapshot = _uiState.value
+        val uri = activeSession?.documentUri ?: snapshot.documentUri
+        if (uri.isBlank() || snapshot.errorMessage != null) return
+        val title = snapshot.title
+        val pageCount = (activeSession?.pageCount ?: snapshot.pageCount).coerceAtLeast(0)
+        statsIoScope.launch {
+            repository.recordReadingStatsEvent(
+                documentUri = uri,
+                fallbackTitle = title,
+                totalPages = pageCount,
+                deltaPagesRead = 0,
+                deltaTimeMs = deltaTimeMs,
+                reachedLastPage = false
+            )
+        }
     }
 
     fun updateViewportSize(widthPx: Int, heightPx: Int) {
@@ -168,6 +241,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             (_uiState.value.documentUri == documentUri && pageLoadJob?.isActive == true)
         ) {
             return
+        }
+        val previousUri = trackedBookUri
+        if (previousUri != null && previousUri != documentUri) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            flushActiveReadingTime(nowElapsed, pauseForeground = false)
+            timeTracker.reset(nowElapsed)
+            trackedBookUri = null
+            lastTrackedPageIndex = -1
         }
         cancelActivePageWork()
         pageLoadJob = viewModelScope.launch {
@@ -313,6 +394,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false
                 )
             }
+
+            trackPageStatsIfNeeded(session, safePage)
 
             scheduleSharpenCurrentPage(safePage, bitmap)
 
@@ -492,6 +575,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stepNext() {
+        noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
 
@@ -523,6 +607,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stepPrevious() {
+        noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
 
@@ -552,6 +637,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun turnPageNext() {
+        noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
         if (state.isLoading || state.currentPage + 1 >= state.pageCount) return
@@ -562,6 +648,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun turnPagePrevious() {
+        noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
         if (state.isLoading || state.currentPage <= 0) return
@@ -572,6 +659,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun jumpToPage(pageIndex: Int) {
+        noteReadingActivity()
         val session = activeSession ?: return
         val clamped = pageIndex.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
         if (clamped == _uiState.value.currentPage) return
@@ -1205,6 +1293,45 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         return when (mode) {
             ReadingMode.FULL_PAGE -> 1
             ReadingMode.PANEL_BY_PANEL -> analysis.panelSteps.size.coerceAtLeast(1)
+        }
+    }
+
+    private fun trackPageStatsIfNeeded(session: OpenedBookSession, safePage: Int) {
+        if (session.pageCount <= 0) return
+        val isInitialForSession = trackedBookUri != session.documentUri || lastTrackedPageIndex == -1
+        val reachedLastPage = safePage >= session.pageCount - 1
+        if (isInitialForSession) {
+            trackedBookUri = session.documentUri
+            lastTrackedPageIndex = safePage
+            val initialPagesDelta = if (session.pageCount == 1) 1 else 0
+            if (initialPagesDelta > 0 || reachedLastPage) {
+                val title = _uiState.value.title
+                statsIoScope.launch {
+                    repository.recordReadingStatsEvent(
+                        documentUri = session.documentUri,
+                        fallbackTitle = title,
+                        totalPages = session.pageCount,
+                        deltaPagesRead = initialPagesDelta,
+                        deltaTimeMs = 0L,
+                        reachedLastPage = reachedLastPage
+                    )
+                }
+            }
+            return
+        }
+        if (safePage == lastTrackedPageIndex) return
+        lastTrackedPageIndex = safePage
+        noteReadingActivity()
+        val title = _uiState.value.title
+        statsIoScope.launch {
+            repository.recordReadingStatsEvent(
+                documentUri = session.documentUri,
+                fallbackTitle = title,
+                totalPages = session.pageCount,
+                deltaPagesRead = 1,
+                deltaTimeMs = 0L,
+                reachedLastPage = reachedLastPage
+            )
         }
     }
 

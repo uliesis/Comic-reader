@@ -94,6 +94,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -105,6 +108,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.ComicType
 import com.example.model.NormalizedRect
@@ -163,7 +169,9 @@ fun ReaderScreen(
     onMoveEditPanelOrder: (Int) -> Unit,
     onDeleteEditPanel: () -> Unit,
     onRedetectEditPanels: () -> Unit,
-    onSaveEditedPanels: () -> Unit
+    onSaveEditedPanels: () -> Unit,
+    onReaderForegroundChanged: (Boolean) -> Unit = {},
+    onReadingActivity: () -> Unit = {}
 ) {
     BackHandler {
         if (state.isEditingPanels) {
@@ -238,12 +246,43 @@ fun ReaderScreen(
         }
     }
 
+    val latestOnForegroundChanged by rememberUpdatedState(onReaderForegroundChanged)
+    val latestOnReadingActivity by rememberUpdatedState(onReadingActivity)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            latestOnForegroundChanged(true)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> latestOnForegroundChanged(true)
+                Lifecycle.Event.ON_PAUSE -> latestOnForegroundChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            latestOnForegroundChanged(false)
+        }
+    }
+
     val colorScheme = MaterialTheme.colorScheme
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.changedToDown() }) {
+                            latestOnReadingActivity()
+                        }
+                    }
+                }
+            }
     ) {
         val bmp = state.bitmap
         when {
@@ -325,7 +364,8 @@ fun ReaderScreen(
                     onViewportSizeChanged = onViewportSizeChanged,
                     onRequestHighRes = onRequestHighRes,
                     onToggleGuidedMode = onToggleGuidedMode,
-                    onToggleHud = { showHud = !showHud }
+                    onToggleHud = { showHud = !showHud },
+                    onUserActivity = latestOnReadingActivity
                 )
             }
         }

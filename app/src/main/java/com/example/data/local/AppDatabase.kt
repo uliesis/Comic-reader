@@ -13,13 +13,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ComicBookEntity::class,
         CustomPagePanelsEntity::class,
         BookPageIndexEntity::class,
-        DetectedPagePanelsEntity::class
+        DetectedPagePanelsEntity::class,
+        ReadingHistoryEntity::class,
+        ReadingDailyStatsEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
+    abstract fun readingStatsDao(): ReadingStatsDao
 
     companion object {
         @Volatile
@@ -104,6 +107,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_history` (
+                        `documentUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `seriesName` TEXT DEFAULT NULL,
+                        `totalPages` INTEGER NOT NULL DEFAULT 0,
+                        `pagesRead` INTEGER NOT NULL DEFAULT 0,
+                        `readingTimeMs` INTEGER NOT NULL DEFAULT 0,
+                        `lastReadAt` INTEGER NOT NULL DEFAULT 0,
+                        `finishedAt` INTEGER DEFAULT NULL,
+                        `isFinished` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`documentUri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_daily_stats` (
+                        `dayKey` TEXT NOT NULL,
+                        `yearMonth` TEXT NOT NULL,
+                        `pagesRead` INTEGER NOT NULL DEFAULT 0,
+                        `readingTimeMs` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`dayKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -111,7 +147,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "panelflow_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { instance = it }
             }

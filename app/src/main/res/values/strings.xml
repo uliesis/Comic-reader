@@ -24,4 +24,6 @@
     <string name="cd_rescan_folders">Rescan linked folders</string>
     <string name="cd_book_cover">Comic cover art</string>
     <string name="cd_empty_illustration">Comic studio desk illustration</string>
+    <string name="stats_title">Estadísticas</string>
+    <string name="cd_stats">Estadísticas de lectura</string>
 </resources>

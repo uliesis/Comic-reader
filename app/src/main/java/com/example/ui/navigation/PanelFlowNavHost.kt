@@ -15,9 +15,12 @@ import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
+import com.example.ui.stats.ReadingStatsScreen
+import com.example.ui.stats.ReadingStatsViewModel
 
 object Routes {
     const val LIBRARY = "library"
+    const val STATS = "stats"
     const val READER = "reader/{bookUriB64}"
 
     fun reader(bookUri: String): String {
@@ -117,7 +120,19 @@ fun PanelFlowNavHost(
                 onBuildUnknownSourcesSettingsIntent = libraryViewModel::buildUnknownSourcesSettingsIntent,
                 onRequestCover = libraryViewModel::requestBookCover,
                 onCancelImport = libraryViewModel::cancelImport,
+                onOpenStats = { navController.navigate(Routes.STATS) },
                 onClearStatus = libraryViewModel::clearStatusMessage
+            )
+        }
+
+        composable(Routes.STATS) {
+            val statsViewModel: ReadingStatsViewModel = viewModel()
+            val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+
+            ReadingStatsScreen(
+                state = statsState,
+                onBack = { navController.popBackStack() },
+                onClearStats = statsViewModel::clearAllStatistics
             )
         }
 
@@ -175,7 +190,9 @@ fun PanelFlowNavHost(
                 onMoveEditPanelOrder = readerViewModel::moveSelectedPanelOrder,
                 onDeleteEditPanel = readerViewModel::deleteSelectedPanel,
                 onRedetectEditPanels = readerViewModel::redetectPanelsInEditor,
-                onSaveEditedPanels = readerViewModel::saveEditedPanels
+                onSaveEditedPanels = readerViewModel::saveEditedPanels,
+                onReaderForegroundChanged = readerViewModel::onReaderForegroundChanged,
+                onReadingActivity = readerViewModel::noteReadingActivity
             )
         }
     }

@@ -31,6 +31,9 @@ interface LibraryDao {
     @Query("SELECT * FROM comic_books WHERE documentUri = :documentUri LIMIT 1")
     suspend fun getBookOnce(documentUri: String): ComicBookEntity?
 
+    @Query("SELECT * FROM comic_books")
+    suspend fun getAllBooksOnce(): List<ComicBookEntity>
+
     @Query("SELECT * FROM comic_books WHERE folderUri = :folderUri")
     suspend fun getBooksForFolderOnce(folderUri: String): List<ComicBookEntity>
 

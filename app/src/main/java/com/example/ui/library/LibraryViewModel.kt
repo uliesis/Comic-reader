@@ -456,6 +456,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             appUpdater.cleanupStaleApks()
         }
         viewModelScope.launch {
+            repository.ensureInitialReadingStatsMigrated()
             val pruned = repository.pruneUnpermittedEntries()
             if (pruned > 0) {
                 statusMessage.value = "Folder permissions reset after reinstall. Please link your comic folder again."

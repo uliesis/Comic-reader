@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -117,6 +118,7 @@ fun ReaderViewport(
     onRequestHighRes: () -> Unit = {},
     onToggleGuidedMode: () -> Unit,
     onToggleHud: () -> Unit,
+    onUserActivity: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeBitmap = if (!eInkMode &&
@@ -472,6 +474,28 @@ fun ReaderViewport(
         val latestOnPagePrev by rememberUpdatedState(onPagePrev)
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
+        val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+
+        val volumeController = LocalVolumeKeyController.current
+        DisposableEffect(volumeController) {
+            volumeController.registerZoomResetInterceptor {
+                val isPanelMode = latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek
+                val isPanelZoomed = isPanelMode && (panelExtraScale > 1.03f || panelHasManualPan)
+                if (isPanelZoomed) {
+                    panelExtraScale = 1f
+                    panelExtraTx = 0f
+                    panelExtraTy = 0f
+                    panelHasManualPan = false
+                    latestOnUserActivity()
+                    true
+                } else {
+                    false
+                }
+            }
+            onDispose {
+                volumeController.unregisterZoomResetInterceptor()
+            }
+        }
 
         val tapModifier = Modifier
             .fillMaxSize()
