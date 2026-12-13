@@ -20,13 +20,17 @@ data class ImportableComicDraft(
     val releaseDate: String,
     val source: String,
     val externalSeriesId: String,
-    val externalIssueId: String
+    val externalIssueId: String,
+    val description: String? = null,
+    val startYear: String = "",
+    val linkedDocumentUri: String? = null
 )
 
 data class ImportBatchResult(
     val importedCount: Int,
     val skippedExistingCount: Int,
-    val createdGuideId: Long?
+    val createdGuideId: Long?,
+    val linkedCount: Int = 0
 )
 
 @Dao
@@ -41,6 +45,9 @@ interface CollectionDao {
     @Query("SELECT * FROM collection_comics WHERE id = :id LIMIT 1")
     suspend fun getComicById(id: Long): CollectionComicEntity?
 
+    @Query("SELECT * FROM collection_comics WHERE linkedDocumentUri = :uri LIMIT 1")
+    suspend fun getComicByDocumentUri(uri: String): CollectionComicEntity?
+
     @Query("SELECT * FROM collection_comics WHERE source = :source AND externalSeriesId = :seriesId AND externalIssueId = :issueId LIMIT 1")
     suspend fun findComicByExternalId(source: String, seriesId: String, issueId: String): CollectionComicEntity?
 
@@ -49,6 +56,42 @@ interface CollectionDao {
 
     @Query("DELETE FROM collection_comics WHERE id = :comicId")
     suspend fun deleteComicById(comicId: Long)
+
+    @Query(
+        """
+        UPDATE collection_comics SET
+            title = :title,
+            issueNumber = :issueNumber,
+            issueSortOrder = :issueSortOrder,
+            publisher = :publisher,
+            seriesName = :seriesName,
+            format = :format,
+            status = :status,
+            coverUrl = :coverUrl,
+            customCoverUrl = :customCoverUrl,
+            description = :description,
+            startYear = :startYear,
+            linkedDocumentUri = :linkedDocumentUri,
+            updatedAt = :updatedAt
+        WHERE id = :comicId
+        """
+    )
+    suspend fun updateComicFieldsFull(
+        comicId: Long,
+        title: String,
+        issueNumber: String,
+        issueSortOrder: Double,
+        publisher: String,
+        seriesName: String,
+        format: String,
+        status: String,
+        coverUrl: String?,
+        customCoverUrl: String?,
+        description: String?,
+        startYear: String,
+        linkedDocumentUri: String?,
+        updatedAt: Long
+    )
 
     @Query(
         """
@@ -83,8 +126,14 @@ interface CollectionDao {
     @Query("UPDATE collection_comics SET status = :status, updatedAt = :updatedAt WHERE id = :comicId")
     suspend fun updateComicStatus(comicId: Long, status: String, updatedAt: Long)
 
+    @Query("UPDATE collection_comics SET linkedDocumentUri = :uri, updatedAt = :updatedAt WHERE id = :comicId")
+    suspend fun updateComicLinkedUri(comicId: Long, uri: String?, updatedAt: Long)
+
     @Query("SELECT * FROM reading_guides ORDER BY publisher COLLATE NOCASE ASC, name COLLATE NOCASE ASC, id ASC")
     fun observeAllGuides(): Flow<List<ReadingGuideEntity>>
+
+    @Query("SELECT * FROM reading_guides")
+    suspend fun getAllGuidesOnce(): List<ReadingGuideEntity>
 
     @Query("SELECT * FROM reading_guides WHERE id = :guideId LIMIT 1")
     suspend fun getGuideById(guideId: Long): ReadingGuideEntity?
@@ -99,10 +148,16 @@ interface CollectionDao {
     fun observeAllGuideSteps(): Flow<List<ReadingGuideStepEntity>>
 
     @Query("SELECT * FROM reading_guide_steps WHERE guideId = :guideId ORDER BY sortOrder ASC, id ASC")
+    fun observeStepsForGuide(guideId: Long): Flow<List<ReadingGuideStepEntity>>
+
+    @Query("SELECT * FROM reading_guide_steps WHERE guideId = :guideId ORDER BY sortOrder ASC, id ASC")
     suspend fun getStepsForGuideOnce(guideId: Long): List<ReadingGuideStepEntity>
 
     @Query("SELECT * FROM reading_guide_steps WHERE id = :stepId LIMIT 1")
     suspend fun getStepById(stepId: Long): ReadingGuideStepEntity?
+
+    @Query("SELECT * FROM reading_guide_steps WHERE linkedDocumentUri = :uri LIMIT 1")
+    suspend fun getStepByDocumentUri(uri: String): ReadingGuideStepEntity?
 
     @Query("SELECT * FROM reading_guide_steps WHERE linkedComicId = :comicId")
     suspend fun getStepsByLinkedComicId(comicId: Long): List<ReadingGuideStepEntity>
@@ -125,8 +180,14 @@ interface CollectionDao {
     @Query("UPDATE reading_guide_steps SET linkedComicId = :comicId, updatedAt = :updatedAt WHERE id = :stepId")
     suspend fun linkStepToComic(stepId: Long, comicId: Long, updatedAt: Long)
 
+    @Query("UPDATE reading_guide_steps SET linkedDocumentUri = :docUri, linkedFileMissing = 0, updatedAt = :updatedAt WHERE id = :stepId")
+    suspend fun linkStepToDocumentUri(stepId: Long, docUri: String?, updatedAt: Long)
+
     @Query("UPDATE reading_guide_steps SET isRead = :isRead, isReading = :isReading, updatedAt = :updatedAt WHERE id = :stepId")
     suspend fun updateStepReadState(stepId: Long, isRead: Boolean, isReading: Boolean, updatedAt: Long)
+
+    @Query("UPDATE reading_guide_steps SET isRead = :isRead, isReading = :isReading, finishedAt = :finishedAt, updatedAt = :updatedAt WHERE id = :stepId")
+    suspend fun updateStepReadStateWithFinished(stepId: Long, isRead: Boolean, isReading: Boolean, finishedAt: Long?, updatedAt: Long)
 
     @Query("UPDATE reading_guide_steps SET isRead = :isRead, isReading = :isReading, updatedAt = :updatedAt WHERE linkedComicId = :comicId")
     suspend fun syncStepsReadStateForComic(comicId: Long, isRead: Boolean, isReading: Boolean, updatedAt: Long)
@@ -156,6 +217,52 @@ interface CollectionDao {
         updatedAt: Long
     )
 
+    // COMIC LINKS
+    @Query("SELECT * FROM comic_links")
+    fun observeAllComicLinks(): Flow<List<ComicLinkEntity>>
+
+    @Query("SELECT * FROM comic_links")
+    suspend fun getAllComicLinksOnce(): List<ComicLinkEntity>
+
+    @Query("SELECT * FROM comic_links WHERE documentUri = :uri LIMIT 1")
+    suspend fun getComicLinkByDocumentUri(uri: String): ComicLinkEntity?
+
+    @Query("SELECT * FROM comic_links WHERE guideStepId = :stepId LIMIT 1")
+    suspend fun getComicLinkByStepId(stepId: Long): ComicLinkEntity?
+
+    @Query("SELECT * FROM comic_links WHERE collectionComicId = :comicId LIMIT 1")
+    suspend fun getComicLinkByComicId(comicId: Long): ComicLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertComicLink(link: ComicLinkEntity): Long
+
+    @Query("DELETE FROM comic_links WHERE documentUri = :uri")
+    suspend fun deleteComicLinkByDocumentUri(uri: String)
+
+    @Query("DELETE FROM comic_links WHERE guideStepId = :stepId")
+    suspend fun deleteComicLinkByStepId(stepId: Long)
+
+    @Query("DELETE FROM comic_links WHERE collectionComicId = :comicId")
+    suspend fun deleteComicLinkByComicId(comicId: Long)
+
+    @Query("UPDATE reading_guide_steps SET linkedFileMissing = 1, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
+    suspend fun markStepsLinkedFileMissing(documentUri: String, nowMs: Long)
+
+    @Query("UPDATE reading_guide_steps SET linkedDocumentUri = :documentUri, linkedFileMissing = 0, updatedAt = :nowMs WHERE id = :stepId")
+    suspend fun relinkStepToFile(stepId: Long, documentUri: String, nowMs: Long)
+
+    @Query("UPDATE collection_comics SET linkedDocumentUri = :documentUri, updatedAt = :nowMs WHERE id = :comicId")
+    suspend fun relinkCollectionComicToFile(comicId: Long, documentUri: String, nowMs: Long)
+
+    @Query("UPDATE reading_guide_steps SET currentPage = :currentPage, pageCount = :pageCount, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
+    suspend fun updateStepPageProgress(documentUri: String, currentPage: Int, pageCount: Int, nowMs: Long)
+
+    @Query("UPDATE reading_guide_steps SET isReading = 1, isRead = 0, currentPage = :currentPage, pageCount = :pageCount, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri AND isRead = 0")
+    suspend fun markStepReadingStarted(documentUri: String, currentPage: Int, pageCount: Int, nowMs: Long)
+
+    @Query("UPDATE reading_guide_steps SET isRead = 1, isReading = 0, finishedAt = :finishedAt, currentPage = :currentPage, pageCount = :pageCount, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
+    suspend fun markStepReadingFinished(documentUri: String, currentPage: Int, pageCount: Int, finishedAt: Long, nowMs: Long)
+
     @Transaction
     suspend fun importIssuesTransactional(
         drafts: List<ImportableComicDraft>,
@@ -184,6 +291,7 @@ interface CollectionDao {
 
         var importedCount = 0
         var skippedExisting = 0
+        var linkedCount = 0
         val guideStepsDrafts = ArrayList<Pair<CollectionComicEntity, ImportableComicDraft>>(drafts.size)
 
         for (draft in drafts) {
@@ -197,7 +305,12 @@ interface CollectionDao {
             val matchedExisting = (extKey?.let { existingByExternal[it] }) ?: existingByNameIssue[nameNumKey]
             val resolvedComic = if (matchedExisting != null) {
                 skippedExisting++
-                matchedExisting
+                if (!draft.linkedDocumentUri.isNullOrBlank() && matchedExisting.linkedDocumentUri != draft.linkedDocumentUri) {
+                    updateComicLinkedUri(matchedExisting.id, draft.linkedDocumentUri, nowMs)
+                    matchedExisting.copy(linkedDocumentUri = draft.linkedDocumentUri)
+                } else {
+                    matchedExisting
+                }
             } else {
                 val newComic = CollectionComicEntity(
                     title = draft.title,
@@ -213,6 +326,9 @@ interface CollectionDao {
                     source = draft.source,
                     externalSeriesId = draft.externalSeriesId,
                     externalIssueId = draft.externalIssueId,
+                    description = draft.description,
+                    startYear = draft.startYear,
+                    linkedDocumentUri = draft.linkedDocumentUri,
                     createdAt = nowMs,
                     updatedAt = nowMs
                 )
@@ -240,12 +356,14 @@ interface CollectionDao {
                 )
             )
             createdGuideId = guideId
-            val steps = guideStepsDrafts.mapIndexed { idx, (comic, draft) ->
+            guideStepsDrafts.forEachIndexed { idx, (comic, draft) ->
                 val st = comic.statusEnum()
-                ReadingGuideStepEntity(
+                val step = ReadingGuideStepEntity(
                     guideId = guideId,
                     sortOrder = idx,
                     linkedComicId = comic.id,
+                    linkedDocumentUri = draft.linkedDocumentUri ?: comic.linkedDocumentUri,
+                    linkedFileMissing = false,
                     title = comic.title,
                     issueNumber = comic.issueNumber,
                     publisher = comic.publisher,
@@ -257,15 +375,191 @@ interface CollectionDao {
                     createdAt = nowMs,
                     updatedAt = nowMs
                 )
+                val stepId = insertStep(step)
+                val docUri = step.linkedDocumentUri
+                if (!docUri.isNullOrBlank()) {
+                    val resolvedYear = draft.startYear.ifBlank {
+                        com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                    }
+                    val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+                        draft.seriesName.ifBlank { guideSeriesName }
+                    )
+                    deleteComicLinkByDocumentUri(docUri)
+                    insertComicLink(
+                        ComicLinkEntity(
+                            documentUri = docUri,
+                            guideStepId = stepId,
+                            collectionComicId = step.linkedComicId,
+                            guideId = guideId,
+                            source = draft.source.ifBlank { guideSource },
+                            externalSeriesId = draft.externalSeriesId.ifBlank { guideExternalSeriesId },
+                            externalIssueId = draft.externalIssueId.ifBlank { step.issueNumber },
+                            issueNumber = draft.issueNumber.ifBlank { step.issueNumber },
+                            year = resolvedYear,
+                            normalizedTitle = resolvedNormTitle,
+                            createdAt = nowMs,
+                            updatedAt = nowMs
+                        )
+                    )
+                    linkedCount++
+                }
             }
-            insertSteps(steps)
+        } else {
+            // No guide created, but still link collection comics if linkedDocumentUri provided
+            for ((comic, draft) in guideStepsDrafts) {
+                val docUri = draft.linkedDocumentUri
+                if (!docUri.isNullOrBlank()) {
+                    val resolvedYear = draft.startYear.ifBlank {
+                        com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                    }
+                    val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(draft.seriesName)
+                    deleteComicLinkByDocumentUri(docUri)
+                    insertComicLink(
+                        ComicLinkEntity(
+                            documentUri = docUri,
+                            guideStepId = null,
+                            collectionComicId = comic.id,
+                            guideId = null,
+                            source = draft.source,
+                            externalSeriesId = draft.externalSeriesId,
+                            externalIssueId = draft.externalIssueId,
+                            issueNumber = draft.issueNumber,
+                            year = resolvedYear,
+                            normalizedTitle = resolvedNormTitle,
+                            createdAt = nowMs,
+                            updatedAt = nowMs
+                        )
+                    )
+                    linkedCount++
+                }
+            }
         }
 
         return ImportBatchResult(
             importedCount = importedCount,
             skippedExistingCount = skippedExisting,
-            createdGuideId = createdGuideId
+            createdGuideId = createdGuideId,
+            linkedCount = linkedCount
         )
+    }
+
+    @Transaction
+    suspend fun saveComicLinkTransaction(
+        documentUri: String,
+        guideStepId: Long?,
+        collectionComicId: Long?,
+        guideId: Long?,
+        source: String,
+        externalSeriesId: String,
+        externalIssueId: String,
+        issueNumber: String,
+        year: String,
+        normalizedTitle: String,
+        nowMs: Long
+    ) {
+        // Clear any previous link attached to this document or target step
+        val existingDocLink = getComicLinkByDocumentUri(documentUri)
+        if (existingDocLink != null) {
+            if (existingDocLink.guideStepId != null && existingDocLink.guideStepId != guideStepId) {
+                linkStepToDocumentUri(existingDocLink.guideStepId, null, nowMs)
+            }
+            if (existingDocLink.collectionComicId != null && existingDocLink.collectionComicId != collectionComicId) {
+                updateComicLinkedUri(existingDocLink.collectionComicId, null, nowMs)
+            }
+            deleteComicLinkByDocumentUri(documentUri)
+        }
+        if (guideStepId != null) {
+            deleteComicLinkByStepId(guideStepId)
+        }
+        insertComicLink(
+            ComicLinkEntity(
+                documentUri = documentUri,
+                guideStepId = guideStepId,
+                collectionComicId = collectionComicId,
+                guideId = guideId,
+                source = source,
+                externalSeriesId = externalSeriesId,
+                externalIssueId = externalIssueId,
+                issueNumber = issueNumber,
+                year = year,
+                normalizedTitle = normalizedTitle,
+                createdAt = nowMs,
+                updatedAt = nowMs
+            )
+        )
+        if (guideStepId != null) {
+            relinkStepToFile(guideStepId, documentUri, nowMs)
+        }
+        if (collectionComicId != null) {
+            relinkCollectionComicToFile(collectionComicId, documentUri, nowMs)
+        }
+    }
+
+    @Transaction
+    suspend fun removeComicLinkTransaction(
+        documentUri: String,
+        nowMs: Long
+    ) {
+        val link = getComicLinkByDocumentUri(documentUri)
+        if (link != null) {
+            if (link.guideStepId != null) {
+                linkStepToDocumentUri(link.guideStepId, null, nowMs)
+            }
+            if (link.collectionComicId != null) {
+                updateComicLinkedUri(link.collectionComicId, null, nowMs)
+            }
+            deleteComicLinkByDocumentUri(documentUri)
+        }
+    }
+
+    @Transaction
+    suspend fun handleFileDeletion(documentUri: String, nowMs: Long) {
+        markStepsLinkedFileMissing(documentUri, nowMs)
+        // Keep the ComicLinkEntity with documentUri so the user can easily re-link!
+    }
+
+    @Transaction
+    suspend fun autoSyncLinkedReadingProgress(
+        documentUri: String,
+        page: Int,
+        pageCount: Int,
+        isReadingConfirmed: Boolean,
+        reachedLastPage: Boolean,
+        nowMs: Long
+    ) {
+        val link = getComicLinkByDocumentUri(documentUri) ?: return
+        val stepId = link.guideStepId
+        val comicId = link.collectionComicId
+
+        if (stepId != null) {
+            val step = getStepById(stepId) ?: return
+            if (reachedLastPage) {
+                val finishedTime = step.finishedAt ?: nowMs
+                markStepReadingFinished(documentUri, pageCount - 1, pageCount, finishedTime, nowMs)
+                if (comicId != null) {
+                    updateComicStatus(comicId, CollectionStatus.LEIDO.name, nowMs)
+                }
+            } else if (page > 0 && isReadingConfirmed) {
+                if (!step.isRead) {
+                    markStepReadingStarted(documentUri, page, pageCount, nowMs)
+                    if (comicId != null) {
+                        updateComicStatus(comicId, CollectionStatus.LEYENDO.name, nowMs)
+                    }
+                } else {
+                    // Re-reading a finished comic: update page progress without clearing finished status!
+                    updateStepPageProgress(documentUri, page, pageCount, nowMs)
+                }
+            } else if (page > 0) {
+                updateStepPageProgress(documentUri, page, pageCount, nowMs)
+            }
+        } else if (comicId != null) {
+            val comic = getComicById(comicId) ?: return
+            if (reachedLastPage) {
+                updateComicStatus(comicId, CollectionStatus.LEIDO.name, nowMs)
+            } else if (page > 0 && isReadingConfirmed && comic.statusEnum() != CollectionStatus.LEIDO) {
+                updateComicStatus(comicId, CollectionStatus.LEYENDO.name, nowMs)
+            }
+        }
     }
 
     @Transaction
@@ -361,6 +655,7 @@ interface CollectionDao {
                 customCoverUrl = null,
                 releaseDate = step.releaseDate,
                 source = "GUIDE_STEP",
+                linkedDocumentUri = step.linkedDocumentUri,
                 createdAt = nowMs,
                 updatedAt = nowMs
             )
@@ -369,10 +664,12 @@ interface CollectionDao {
         }
 
         val nextIsReading = if (markAsRead) false else step.isReading
-        updateStepReadState(
+        val finishedAt = if (markAsRead) (step.finishedAt ?: nowMs) else null
+        updateStepReadStateWithFinished(
             stepId = stepId,
             isRead = markAsRead,
             isReading = nextIsReading,
+            finishedAt = finishedAt,
             updatedAt = nowMs
         )
 
@@ -413,6 +710,7 @@ interface CollectionDao {
                 customCoverUrl = null,
                 releaseDate = step.releaseDate,
                 source = "GUIDE_STEP",
+                linkedDocumentUri = step.linkedDocumentUri,
                 createdAt = nowMs,
                 updatedAt = nowMs
             )
@@ -466,6 +764,7 @@ interface CollectionDao {
             customCoverUrl = null,
             releaseDate = step.releaseDate,
             source = "GUIDE_STEP",
+            linkedDocumentUri = step.linkedDocumentUri,
             createdAt = nowMs,
             updatedAt = nowMs
         )
@@ -517,6 +816,7 @@ interface CollectionDao {
                 guideId = guideId,
                 sortOrder = nextSortOrder,
                 linkedComicId = linkedComic?.id ?: linkedComicId,
+                linkedDocumentUri = linkedComic?.linkedDocumentUri,
                 title = title.trim().ifBlank { "Paso ${nextSortOrder + 1}" },
                 issueNumber = issueNumber.trim(),
                 publisher = publisher.trim(),
@@ -533,6 +833,7 @@ interface CollectionDao {
 
     @Transaction
     suspend fun deleteComicAndUnlinkSteps(comicId: Long) {
+        deleteComicLinkByComicId(comicId)
         unlinkStepsForComic(comicId)
         deleteComicById(comicId)
     }

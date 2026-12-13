@@ -86,6 +86,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = LibraryRepository(application)
     private val detector = PanelAndBubbleDetector(application)
+    private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
@@ -98,6 +99,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var sharpenJob: Job? = null
     private var persistJob: Job? = null
     private var statsTickerJob: Job? = null
+    private var linkedReadingConfirmJob: Job? = null
     private var pendingAnalysisStepDelta: Int = 0
     private var configuredGuidedMode: ReadingMode = ReadingMode.PANEL_BY_PANEL
     private var lastGuidedPage: Int = -1
@@ -112,7 +114,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val countedPagesToday = HashSet<Int>()
     private var trackedBookKnownFinished: Boolean = false
     private var lastTrackedPageIndex: Int = -1
+    @Volatile
+    private var isReaderInForeground: Boolean = true
     internal var currentTimeMsProvider: () -> Long = { System.currentTimeMillis() }
+    internal var linkedReadingConfirmDelayMs: Long = 3_000L
 
     @Volatile
     private var viewportWidthPx: Int = 1440
@@ -142,6 +147,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         flushActiveReadingTime(SystemClock.elapsedRealtime(), pauseForeground = true)
         statsTickerJob?.cancel()
+        linkedReadingConfirmJob?.cancel()
         pageLoadJob?.cancel()
         preloadJob?.cancel()
         analysisJob?.cancel()
@@ -154,11 +160,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onReaderForegroundChanged(inForeground: Boolean) {
+        isReaderInForeground = inForeground
         val nowElapsed = SystemClock.elapsedRealtime()
         if (inForeground) {
             timeTracker.onForegroundChanged(true, nowElapsed)
             startStatsTicker()
         } else {
+            linkedReadingConfirmJob?.cancel()
+            linkedReadingConfirmJob = null
             statsTickerJob?.cancel()
             statsTickerJob = null
             flushActiveReadingTime(nowElapsed, pauseForeground = true)
@@ -1413,6 +1422,70 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     eventTimestampMs = eventTimeMs,
                     countedPageIndex = if (deltaPages > 0) safePage else null
                 )
+            }
+        }
+
+        trackLinkedReadingProgressIfNeeded(
+            uri = uri,
+            safePage = safePage,
+            pageCount = session.pageCount,
+            eventTimeMs = eventTimeMs
+        )
+    }
+
+    private fun trackLinkedReadingProgressIfNeeded(
+        uri: String,
+        safePage: Int,
+        pageCount: Int,
+        eventTimeMs: Long
+    ) {
+        if (uri.isBlank() || pageCount <= 0) return
+        val reachedLastPage = safePage >= pageCount - 1
+        linkedReadingConfirmJob?.cancel()
+        linkedReadingConfirmJob = null
+
+        if (reachedLastPage) {
+            enqueueStatsIo {
+                collectionDao.autoSyncLinkedReadingProgress(
+                    documentUri = uri,
+                    page = safePage,
+                    pageCount = pageCount,
+                    isReadingConfirmed = true,
+                    reachedLastPage = true,
+                    nowMs = eventTimeMs
+                )
+            }
+        } else if (safePage > 0) {
+            enqueueStatsIo {
+                collectionDao.autoSyncLinkedReadingProgress(
+                    documentUri = uri,
+                    page = safePage,
+                    pageCount = pageCount,
+                    isReadingConfirmed = false,
+                    reachedLastPage = false,
+                    nowMs = eventTimeMs
+                )
+            }
+            linkedReadingConfirmJob = viewModelScope.launch {
+                val delayMs = linkedReadingConfirmDelayMs
+                if (delayMs > 0L) {
+                    delay(delayMs)
+                }
+                val snap = _uiState.value
+                if (isActive && isReaderInForeground && snap.documentUri == uri && snap.currentPage > 0) {
+                    val confirmPage = snap.currentPage
+                    val confirmLast = confirmPage >= pageCount - 1
+                    withContext(Dispatchers.IO) {
+                        collectionDao.autoSyncLinkedReadingProgress(
+                            documentUri = uri,
+                            page = confirmPage,
+                            pageCount = pageCount,
+                            isReadingConfirmed = true,
+                            reachedLastPage = confirmLast,
+                            nowMs = currentTimeMsProvider()
+                        )
+                    }
+                }
             }
         }
     }

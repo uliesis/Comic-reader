@@ -1,0 +1,483 @@
+package com.example.ui.detail
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.ui.dialogs.RelinkMissingFileDialog
+import com.example.ui.dialogs.SingleComicLinkDialog
+import java.io.File
+
+@Composable
+fun ComicDetailScreen(
+    state: ComicDetailUiState,
+    onBack: () -> Unit,
+    onRead: (documentUri: String) -> Unit,
+    onOpenLinkDialog: () -> Unit,
+    onCloseLinkDialog: () -> Unit,
+    onSelectGuideForLink: (Long) -> Unit,
+    onConfirmSingleLink: (Long, Long) -> Unit,
+    onUnlinkComic: () -> Unit,
+    onOpenRelinkDialog: () -> Unit,
+    onCloseRelinkDialog: () -> Unit,
+    onConfirmRelink: (String) -> Unit,
+    onClearStatus: () -> Unit
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+
+    val eInk = state.eInkMode
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val eInkPaper = if (isDark) Color.Black else Color.White
+    val eInkInk = if (isDark) Color.White else Color.Black
+
+    LaunchedEffect(state.statusMessage) {
+        val msg = state.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            onClearStatus()
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = if (eInk) eInkPaper else colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Top App Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("comic_detail_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Volver",
+                        tint = if (eInk) eInkInk else colorScheme.onBackground
+                    )
+                }
+
+                Text(
+                    text = "Detalle del cómic",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (eInk) eInkInk else colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (state.isLinked && state.documentUri != null) {
+                    IconButton(
+                        onClick = onUnlinkComic,
+                        modifier = Modifier.testTag("comic_detail_unlink_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LinkOff,
+                            contentDescription = "Desvincular guía",
+                            tint = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (!state.isLinked && state.documentUri != null) {
+                    IconButton(
+                        onClick = onOpenLinkDialog,
+                        modifier = Modifier.testTag("comic_detail_link_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = "Linkear a guía",
+                            tint = if (eInk) eInkInk else colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            if (state.isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.testTag("comic_detail_loading"))
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // Cover at the top, large and centered
+                    val hasCover = !state.localCoverPath.isNullOrBlank() || !state.remoteCoverUrl.isNullOrBlank()
+                    val coverModifier = Modifier
+                        .widthIn(max = 260.dp)
+                        .fillMaxWidth(0.65f)
+                        .aspectRatio(0.68f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .shadow(elevation = if (eInk) 0.dp else 4.dp, shape = RoundedCornerShape(12.dp))
+
+                    if (hasCover) {
+                        val imageModel = when {
+                            !state.localCoverPath.isNullOrBlank() -> File(state.localCoverPath)
+                            else -> state.remoteCoverUrl
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (eInk) eInkInk else colorScheme.outlineVariant),
+                            modifier = coverModifier.testTag("comic_detail_cover")
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(imageModel)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = state.title ?: state.fileName ?: "Portada",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        // "Si no tiene portada, muestra un espacio con el nombre del archivo"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (eInk) eInkPaper else colorScheme.surfaceVariant,
+                            border = BorderStroke(1.5.dp, if (eInk) eInkInk else colorScheme.outline),
+                            modifier = coverModifier.testTag("comic_detail_cover_placeholder")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.BrokenImage,
+                                        contentDescription = null,
+                                        tint = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = state.fileName ?: "Archivo sin portada",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Botón "Leer" justo abajo de la portada
+                    Button(
+                        onClick = {
+                            val uri = state.documentUri
+                            if (!uri.isNullOrBlank() && state.canRead) {
+                                onRead(uri)
+                            }
+                        },
+                        enabled = state.canRead,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("comic_detail_read_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Leer",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Warning if file missing
+                    if (state.isFileMissing) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("comic_detail_file_missing_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = "Archivo no encontrado",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                Button(
+                                    onClick = onOpenRelinkDialog,
+                                    modifier = Modifier.testTag("comic_detail_relink_button")
+                                ) {
+                                    Text("Volver a linkear")
+                                }
+                            }
+                        }
+                    }
+
+                    // If this is a remote Collection/Guide comic not yet linked to a local file
+                    if (!state.canRead && !state.isFileMissing && (state.guideStepId != null || state.collectionComicId != null)) {
+                        OutlinedButton(
+                            onClick = onOpenRelinkDialog,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("comic_detail_link_local_file_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Link,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Linkear con archivo de biblioteca")
+                        }
+                    }
+
+                    HorizontalDivider(color = if (eInk) eInkInk.copy(alpha = 0.3f) else colorScheme.outlineVariant)
+
+                    // METADATA SECTION
+                    if (state.isLinked) {
+                        // "Si el cómic está linkeado a la información de Comic Vine, abajo del botón muestra su información:
+                        // título, número, serie, editorial, año, fecha y descripción."
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comic_detail_linked_info"),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!state.title.isNullOrBlank()) {
+                                Text(
+                                    text = state.title,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (eInk) eInkInk else colorScheme.onBackground
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!state.issueNumber.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (eInk) eInkPaper else colorScheme.primaryContainer,
+                                        border = BorderStroke(1.dp, if (eInk) eInkInk else colorScheme.primary)
+                                    ) {
+                                        Text(
+                                            text = "#${state.issueNumber}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (eInk) eInkInk else colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                if (!state.seriesName.isNullOrBlank()) {
+                                    Text(
+                                        text = state.seriesName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (!state.publisher.isNullOrBlank() || !state.year.isNullOrBlank()) {
+                                Text(
+                                    text = listOfNotNull(state.publisher, state.year).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!state.releaseDate.isNullOrBlank()) {
+                                Text(
+                                    text = "Fecha: ${state.releaseDate}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (!state.fileName.isNullOrBlank()) {
+                                Text(
+                                    text = "Archivo: ${state.fileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (eInk) eInkInk.copy(alpha = 0.7f) else colorScheme.outline
+                                )
+                            }
+
+                            if (!state.description.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Descripción",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (eInk) eInkInk else colorScheme.onBackground
+                                )
+                                Text(
+                                    text = state.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (eInk) eInkInk else colorScheme.onBackground,
+                                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight
+                                )
+                            }
+                        }
+                    } else {
+                        // "Si no está linkeado, muestra solo la portada y el nombre del archivo, sin inventar información."
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comic_detail_unlinked_info"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = state.fileName ?: "Archivo local",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (eInk) eInkInk else colorScheme.onBackground
+                            )
+
+                            if (state.documentUri != null) {
+                                OutlinedButton(
+                                    onClick = onOpenLinkDialog,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("comic_detail_link_prompt_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Link,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Linkear a guía de lectura")
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+
+    if (state.showLinkDialog) {
+        SingleComicLinkDialog(
+            comicTitle = state.title ?: state.fileName ?: "Cómic",
+            guides = state.availableGuides,
+            stepsForSelectedGuide = state.stepsForSelectedGuide,
+            selectedGuideId = state.selectedGuideIdForLink,
+            onSelectGuide = onSelectGuideForLink,
+            onDismiss = onCloseLinkDialog,
+            onConfirmLink = onConfirmSingleLink
+        )
+    }
+
+    if (state.showRelinkDialog) {
+        RelinkMissingFileDialog(
+            stepTitle = state.title ?: state.fileName ?: "Paso",
+            availableBooks = state.availableLibraryBooks,
+            onDismiss = onCloseRelinkDialog,
+            onConfirmRelink = onConfirmRelink
+        )
+    }
+}

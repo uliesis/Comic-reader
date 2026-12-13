@@ -11,7 +11,8 @@ import com.example.model.CollectionStatus
     tableName = "collection_comics",
     indices = [
         Index(value = ["source", "externalSeriesId", "externalIssueId"]),
-        Index(value = ["publisher", "seriesName"])
+        Index(value = ["publisher", "seriesName"]),
+        Index(value = ["linkedDocumentUri"])
     ]
 )
 data class CollectionComicEntity(
@@ -29,6 +30,9 @@ data class CollectionComicEntity(
     val source: String = "",
     val externalSeriesId: String = "",
     val externalIssueId: String = "",
+    val description: String? = null,
+    val startYear: String = "",
+    val linkedDocumentUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -64,7 +68,8 @@ data class ReadingGuideEntity(
     ],
     indices = [
         Index(value = ["guideId", "sortOrder"]),
-        Index(value = ["linkedComicId"])
+        Index(value = ["linkedComicId"]),
+        Index(value = ["linkedDocumentUri"])
     ]
 )
 data class ReadingGuideStepEntity(
@@ -72,6 +77,10 @@ data class ReadingGuideStepEntity(
     val guideId: Long,
     val sortOrder: Int,
     val linkedComicId: Long? = null,
+    val linkedDocumentUri: String? = null,
+    val linkedFileMissing: Boolean = false,
+    val currentPage: Int = 0,
+    val pageCount: Int = 0,
     val title: String,
     val issueNumber: String = "",
     val publisher: String = "",
@@ -80,6 +89,32 @@ data class ReadingGuideStepEntity(
     val releaseDate: String = "",
     val isRead: Boolean = false,
     val isReading: Boolean = false,
+    val finishedAt: Long? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "comic_links",
+    indices = [
+        Index(value = ["documentUri"], unique = true),
+        Index(value = ["guideStepId"]),
+        Index(value = ["collectionComicId"]),
+        Index(value = ["guideId"])
+    ]
+)
+data class ComicLinkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val documentUri: String,
+    val guideStepId: Long? = null,
+    val collectionComicId: Long? = null,
+    val guideId: Long? = null,
+    val source: String = "",
+    val externalSeriesId: String = "",
+    val externalIssueId: String = "",
+    val issueNumber: String = "",
+    val year: String = "",
+    val normalizedTitle: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

@@ -80,6 +80,7 @@ import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -87,6 +88,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -153,6 +155,8 @@ import com.example.model.ScanPreset
 import com.example.ui.collection.CollectionComicEditorSheet
 import com.example.ui.collection.CollectionCoverThumbnail
 import com.example.ui.collection.CollectionStatusBadge
+import com.example.ui.dialogs.LinkMatchingPreviewDialog
+import com.example.ui.dialogs.SingleComicLinkDialog
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -239,6 +243,15 @@ fun LibraryScreen(
     onClearComicVineApiKey: () -> Unit = {},
     onUpdateCollectionComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onDeleteCollectionComic: (Long) -> Unit = {},
+    linkUiState: LibraryLinkUiState = LibraryLinkUiState(),
+    onOpenLinkSeries: (LibraryDisplayItem.SeriesFolderItem) -> Unit = {},
+    onSelectGuideForSeriesMatch: (com.example.data.local.ReadingGuideEntity) -> Unit = {},
+    onConfirmSeriesGuideLinks: (Map<String, String>) -> Unit = {},
+    onDismissSeriesLinkDialogs: () -> Unit = {},
+    onOpenLinkSingleBook: (ComicBookEntity) -> Unit = {},
+    onSelectGuideForSingleBook: (Long) -> Unit = {},
+    onConfirmSingleBookLink: (Long, Long) -> Unit = { _, _ -> },
+    onDismissSingleBookLinkDialog: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     onClearStatus: () -> Unit
 ) {
@@ -420,6 +433,7 @@ fun LibraryScreen(
                             onOpenSeries = onOpenSeries,
                             onCloseSeries = onCloseSeries,
                             onRenameSeriesClick = { seriesToRename = it },
+                            onLinkSeriesClick = onOpenLinkSeries,
                             onStartSelection = onStartSelection,
                             onToggleBookSelection = onToggleBookSelection,
                             onSelectAllVisible = onSelectAllVisible,
@@ -481,6 +495,7 @@ fun LibraryScreen(
                             onOpenSeries = onOpenSeries,
                             onCloseSeries = onCloseSeries,
                             onRenameSeriesClick = { seriesToRename = it },
+                            onLinkSeriesClick = onOpenLinkSeries,
                             onStartSelection = onStartSelection,
                             onToggleBookSelection = onToggleBookSelection,
                             onSelectAllVisible = onSelectAllVisible,
@@ -572,6 +587,10 @@ fun LibraryScreen(
             },
             onRemoveFromSeries = {
                 onRemoveBookFromSeries(book)
+            },
+            onRequestLinkToGuide = {
+                onCloseBookSetup()
+                onOpenLinkSingleBook(book)
             },
             onRequestDelete = {
                 onCloseBookSetup()
@@ -731,6 +750,95 @@ fun LibraryScreen(
                 }
             },
             onDismiss = onDismissUnknownSourcesDialog
+        )
+    }
+
+    if (linkUiState.showPickGuideForSeries && linkUiState.linkingSeries != null) {
+        AlertDialog(
+            onDismissRequest = onDismissSeriesLinkDialogs,
+            title = { Text("Elegir guía para linkear") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Serie: ${linkUiState.linkingSeries.displayName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = linkUiState.availableGuides,
+                            key = { it.id }
+                        ) { guide ->
+                            Surface(
+                                onClick = { onSelectGuideForSeriesMatch(guide) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pick_guide_for_series_${guide.id}")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = guide.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val meta = listOf(guide.publisher, guide.seriesName)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" • ")
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissSeriesLinkDialogs,
+                    modifier = Modifier.testTag("pick_guide_cancel_button")
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (linkUiState.showSeriesMatchingPreview) {
+        LinkMatchingPreviewDialog(
+            proposals = linkUiState.seriesMatchProposals,
+            availableBooks = linkUiState.seriesMatchBooks,
+            showCreateGuideOption = false,
+            onDismiss = onDismissSeriesLinkDialogs,
+            onConfirm = { matches, _ -> onConfirmSeriesGuideLinks(matches) }
+        )
+    }
+
+    linkUiState.linkingSingleBook?.let { singleBook ->
+        SingleComicLinkDialog(
+            comicTitle = singleBook.fileName.ifBlank { singleBook.title },
+            guides = linkUiState.availableGuides,
+            stepsForSelectedGuide = linkUiState.stepsForSelectedGuide,
+            selectedGuideId = linkUiState.selectedGuideIdForSingleBook,
+            onSelectGuide = onSelectGuideForSingleBook,
+            onDismiss = onDismissSingleBookLinkDialog,
+            onConfirmLink = onConfirmSingleBookLink
         )
     }
 }
@@ -1312,6 +1420,7 @@ private fun LibraryHomeContent(
     onOpenSeries: (String) -> Unit,
     onCloseSeries: () -> Unit,
     onRenameSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
+    onLinkSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
     onStartSelection: (ComicBookEntity) -> Unit,
     onToggleBookSelection: (ComicBookEntity) -> Unit,
     onSelectAllVisible: (List<ComicBookEntity>) -> Unit,
@@ -1336,6 +1445,7 @@ private fun LibraryHomeContent(
             isSelectionMode = isSelectionMode,
             onBack = onCloseSeries,
             onRenameClick = { onRenameSeriesClick(activeSeries) },
+            onLinkToGuideClick = { onLinkSeriesClick(activeSeries) },
             onStartSelection = onStartSelection,
             onToggleBookSelection = onToggleBookSelection,
             onSelectAllVisible = { onSelectAllVisible(activeSeries.books) },
@@ -1738,6 +1848,7 @@ private fun SeriesDetailContent(
     isSelectionMode: Boolean,
     onBack: () -> Unit,
     onRenameClick: () -> Unit,
+    onLinkToGuideClick: () -> Unit,
     onStartSelection: (ComicBookEntity) -> Unit,
     onToggleBookSelection: (ComicBookEntity) -> Unit,
     onSelectAllVisible: () -> Unit,
@@ -1804,6 +1915,17 @@ private fun SeriesDetailContent(
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onLinkToGuideClick,
+                    modifier = Modifier.testTag("link_series_to_guide_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Link,
+                        contentDescription = "Linkear serie con guía",
+                        tint = colorScheme.primary
                     )
                 }
 
@@ -2281,37 +2403,6 @@ private fun ReadingTabContent(
                     }
                 }
 
-                if (state.collectionReadingNow.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("reading_now_section"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Estás leyendo",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(
-                                    items = state.collectionReadingNow,
-                                    key = { "col_reading:${it.id}" }
-                                ) { colComic ->
-                                    ReadingNowCollectionCard(
-                                        comic = colComic,
-                                        onClick = { onOpenCollectionComicEditor(colComic) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (state.readingBooks.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Box(
@@ -2351,6 +2442,16 @@ private fun ReadingTabContent(
                         }
                     }
                 } else {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = "Estás leyendo",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.testTag("local_reading_now_section_title")
+                        )
+                    }
+
                     state.continueReadingBook?.let { resumeBook ->
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             ContinueReadingCard(
@@ -2453,6 +2554,7 @@ private fun SearchTabContent(
     onOpenSeries: (String) -> Unit,
     onCloseSeries: () -> Unit,
     onRenameSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
+    onLinkSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
     onStartSelection: (ComicBookEntity) -> Unit,
     onToggleBookSelection: (ComicBookEntity) -> Unit,
     onSelectAllVisible: (List<ComicBookEntity>) -> Unit,
@@ -2474,6 +2576,7 @@ private fun SearchTabContent(
             isSelectionMode = isSelectionMode,
             onBack = onCloseSeries,
             onRenameClick = { onRenameSeriesClick(activeSeries) },
+            onLinkToGuideClick = { onLinkSeriesClick(activeSeries) },
             onStartSelection = onStartSelection,
             onToggleBookSelection = onToggleBookSelection,
             onSelectAllVisible = { onSelectAllVisible(activeSeries.books) },

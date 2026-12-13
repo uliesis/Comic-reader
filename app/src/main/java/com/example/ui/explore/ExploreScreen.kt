@@ -63,6 +63,7 @@ import com.example.model.ExploreSource
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
 import com.example.ui.collection.CollectionCoverThumbnail
+import com.example.ui.dialogs.LinkMatchingPreviewDialog
 
 @Composable
 fun ExploreTabContent(
@@ -78,6 +79,12 @@ fun ExploreTabContent(
     onDeselectAll: () -> Unit,
     onImportFullSeries: () -> Unit,
     onImportSelected: () -> Unit,
+    onAnswerLinkPrompt: (Boolean) -> Unit = {},
+    onSelectSeriesForMatching: (String) -> Unit = {},
+    onConfirmImportWithMatches: (Map<String, String>, Boolean) -> Unit = { _, _ -> },
+    onDismissAskLinkPrompt: () -> Unit = {},
+    onDismissPickSeriesPrompt: () -> Unit = {},
+    onDismissMatchingPreview: () -> Unit = {},
     onConfirmCreateGuide: (Boolean) -> Unit,
     onDismissGuidePrompt: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -117,6 +124,12 @@ fun ExploreTabContent(
                     onDeselectAll = onDeselectAll,
                     onImportFullSeries = onImportFullSeries,
                     onImportSelected = onImportSelected,
+                    onAnswerLinkPrompt = onAnswerLinkPrompt,
+                    onSelectSeriesForMatching = onSelectSeriesForMatching,
+                    onConfirmImportWithMatches = onConfirmImportWithMatches,
+                    onDismissAskLinkPrompt = onDismissAskLinkPrompt,
+                    onDismissPickSeriesPrompt = onDismissPickSeriesPrompt,
+                    onDismissMatchingPreview = onDismissMatchingPreview,
                     onConfirmCreateGuide = onConfirmCreateGuide,
                     onDismissGuidePrompt = onDismissGuidePrompt
                 )
@@ -495,6 +508,12 @@ private fun ExploreSeriesDetailContent(
     onDeselectAll: () -> Unit,
     onImportFullSeries: () -> Unit,
     onImportSelected: () -> Unit,
+    onAnswerLinkPrompt: (Boolean) -> Unit,
+    onSelectSeriesForMatching: (String) -> Unit,
+    onConfirmImportWithMatches: (Map<String, String>, Boolean) -> Unit,
+    onDismissAskLinkPrompt: () -> Unit,
+    onDismissPickSeriesPrompt: () -> Unit,
+    onDismissMatchingPreview: () -> Unit,
     onConfirmCreateGuide: (Boolean) -> Unit,
     onDismissGuidePrompt: () -> Unit
 ) {
@@ -704,7 +723,95 @@ private fun ExploreSeriesDetailContent(
         }
     }
 
-    if (state.pendingGuidePrompt != null) {
+    if (state.showAskLinkPrompt) {
+        AlertDialog(
+            onDismissRequest = onDismissAskLinkPrompt,
+            title = { Text("¿Quieres linkear esto a una serie que ya tienes en la biblioteca?") },
+            text = {
+                Text("Si eliges Sí, buscaremos coincidencias entre los números de la serie web y los archivos locales de esa serie para registrar automáticamente tu lectura.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onAnswerLinkPrompt(true) },
+                    modifier = Modifier.testTag("ask_link_yes_button")
+                ) {
+                    Text("Sí")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { onAnswerLinkPrompt(false) },
+                    modifier = Modifier.testTag("ask_link_no_button")
+                ) {
+                    Text("No")
+                }
+            }
+        )
+    }
+
+    if (state.showPickSeriesPrompt) {
+        AlertDialog(
+            onDismissRequest = onDismissPickSeriesPrompt,
+            title = { Text("Selecciona la serie de tu biblioteca") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Elige a qué serie local corresponden estos números:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(state.localLibrarySeries) { seriesName ->
+                            Surface(
+                                onClick = { onSelectSeriesForMatching(seriesName) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().testTag("pick_series_$seriesName")
+                            ) {
+                                Text(
+                                    text = seriesName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissPickSeriesPrompt,
+                    modifier = Modifier.testTag("pick_series_cancel_button")
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (state.showMatchingPreview) {
+        LinkMatchingPreviewDialog(
+            proposals = state.matchingProposals,
+            availableBooks = state.matchingAvailableBooks,
+            showCreateGuideOption = true,
+            initialCreateGuide = true,
+            onDismiss = onDismissMatchingPreview,
+            onConfirm = onConfirmImportWithMatches
+        )
+    }
+
+    if (state.pendingGuidePrompt != null && !state.showAskLinkPrompt && !state.showPickSeriesPrompt && !state.showMatchingPreview) {
         AlertDialog(
             onDismissRequest = onDismissGuidePrompt,
             title = { Text("¿Crear guía de lectura con estos números?") },

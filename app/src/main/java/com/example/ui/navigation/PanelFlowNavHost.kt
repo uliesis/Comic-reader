@@ -16,6 +16,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ui.collection.CollectionScreen
 import com.example.ui.collection.CollectionViewModel
+import com.example.ui.detail.ComicDetailScreen
+import com.example.ui.detail.ComicDetailViewModel
 import com.example.ui.explore.ExploreTabContent
 import com.example.ui.explore.ExploreViewModel
 import com.example.ui.guides.ReadingGuidesScreen
@@ -35,13 +37,29 @@ object Routes {
     const val EXPLORE = "explore"
     const val GUIDES = "guides"
     const val READER = "reader/{bookUriB64}"
+    const val COMIC_DETAIL = "comic_detail?docUriB64={docUriB64}&colId={colId}&stepId={stepId}"
 
-    fun reader(bookUri: String): String {
-        val token = Base64.encodeToString(
+    fun encodeBookUri(bookUri: String): String {
+        if (bookUri.isBlank()) return ""
+        return Base64.encodeToString(
             bookUri.toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        return "reader/$token"
+    }
+
+    fun reader(bookUri: String): String {
+        return "reader/${encodeBookUri(bookUri)}"
+    }
+
+    fun comicDetail(
+        docUri: String? = null,
+        colId: Long? = null,
+        stepId: Long? = null
+    ): String {
+        val token = encodeBookUri(docUri.orEmpty())
+        val cId = colId ?: -1L
+        val sId = stepId ?: -1L
+        return "comic_detail?docUriB64=$token&colId=$cId&stepId=$sId"
     }
 
     fun decodeBookUri(token: String): String {
@@ -61,6 +79,7 @@ fun PanelFlowNavHost(
 ) {
     val navController = rememberNavController()
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+    val libraryLinkState by libraryViewModel.linkUiState.collectAsStateWithLifecycle()
     val updateState by libraryViewModel.updateState.collectAsStateWithLifecycle()
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
 
@@ -85,7 +104,7 @@ fun PanelFlowNavHost(
                     }
                 },
                 onOpenBook = { book ->
-                    navController.navigate(Routes.reader(book.documentUri))
+                    navController.navigate(Routes.comicDetail(docUri = book.documentUri))
                 },
                 onOpenBookSetup = libraryViewModel::openBookSetup,
                 onCloseBookSetup = libraryViewModel::closeBookSetup,
@@ -146,6 +165,15 @@ fun PanelFlowNavHost(
                 onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
                 onUpdateCollectionComic = libraryViewModel::updateCollectionComic,
                 onDeleteCollectionComic = libraryViewModel::deleteCollectionComic,
+                linkUiState = libraryLinkState,
+                onOpenLinkSeries = libraryViewModel::openLinkSeriesDialog,
+                onSelectGuideForSeriesMatch = libraryViewModel::onSelectGuideForSeriesMatch,
+                onConfirmSeriesGuideLinks = libraryViewModel::confirmSeriesGuideLinks,
+                onDismissSeriesLinkDialogs = libraryViewModel::dismissSeriesLinkDialogs,
+                onOpenLinkSingleBook = libraryViewModel::openLinkSingleBookDialog,
+                onSelectGuideForSingleBook = libraryViewModel::onSelectGuideForSingleBook,
+                onConfirmSingleBookLink = libraryViewModel::confirmSingleBookLink,
+                onDismissSingleBookLinkDialog = libraryViewModel::dismissSingleBookLinkDialog,
                 collectionContent = { openSettings, showMessage ->
                     CollectionScreen(
                         state = collectionState,
@@ -160,6 +188,14 @@ fun PanelFlowNavHost(
                         onToggleGroupExpanded = collectionViewModel::toggleGroupExpanded,
                         onExpandAll = collectionViewModel::expandAll,
                         onCollapseAll = collectionViewModel::collapseAll,
+                        onOpenComicDetail = { comic ->
+                            navController.navigate(
+                                Routes.comicDetail(
+                                    docUri = comic.linkedDocumentUri,
+                                    colId = comic.id
+                                )
+                            )
+                        },
                         onOpenComicEditor = collectionViewModel::openComicEditor,
                         onCloseComicEditor = collectionViewModel::closeComicEditor,
                         onOpenAddDialog = collectionViewModel::openAddComicDialog,
@@ -204,6 +240,12 @@ fun PanelFlowNavHost(
                 onDeselectAll = exploreViewModel::deselectAllRemainingIssues,
                 onImportFullSeries = exploreViewModel::requestImportFullSeries,
                 onImportSelected = exploreViewModel::requestImportSelectedIssues,
+                onAnswerLinkPrompt = exploreViewModel::onAnswerLinkPrompt,
+                onSelectSeriesForMatching = exploreViewModel::onSelectSeriesForMatching,
+                onConfirmImportWithMatches = exploreViewModel::confirmImportWithMatches,
+                onDismissAskLinkPrompt = exploreViewModel::dismissAskLinkPrompt,
+                onDismissPickSeriesPrompt = exploreViewModel::dismissPickSeriesPrompt,
+                onDismissMatchingPreview = exploreViewModel::dismissMatchingPreview,
                 onConfirmCreateGuide = exploreViewModel::confirmImport,
                 onDismissGuidePrompt = exploreViewModel::dismissGuidePrompt,
                 onOpenSettings = { showExplorePrefsSheet = true },
@@ -270,6 +312,15 @@ fun PanelFlowNavHost(
                 onToggleStepReading = guidesViewModel::toggleStepReading,
                 onMoveStepUp = guidesViewModel::moveStepUp,
                 onMoveStepDown = guidesViewModel::moveStepDown,
+                onOpenStepDetail = { step ->
+                    navController.navigate(
+                        Routes.comicDetail(
+                            docUri = step.linkedDocumentUri,
+                            colId = step.linkedComicId,
+                            stepId = step.id
+                        )
+                    )
+                },
                 onOpenStepEditor = guidesViewModel::openStepComicEditor,
                 onCloseComicEditor = guidesViewModel::closeComicEditor,
                 onSaveEditedComic = guidesViewModel::saveEditedComic,
@@ -280,9 +331,56 @@ fun PanelFlowNavHost(
                 onOpenAddStepDialog = guidesViewModel::openAddStepDialog,
                 onCloseAddStepDialog = guidesViewModel::closeAddStepDialog,
                 onAddStepToGuide = guidesViewModel::addStepToGuide,
+                onOpenRelinkStepDialog = guidesViewModel::openRelinkStepDialog,
+                onCloseRelinkStepDialog = guidesViewModel::closeRelinkStepDialog,
+                onConfirmRelinkStep = guidesViewModel::confirmRelinkStep,
                 onDeleteGuide = guidesViewModel::deleteGuide,
                 onDeleteStep = guidesViewModel::deleteStep,
                 onClearStatus = guidesViewModel::clearStatusMessage
+            )
+        }
+
+        composable(
+            route = Routes.COMIC_DETAIL,
+            arguments = listOf(
+                navArgument("docUriB64") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("colId") {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
+                navArgument("stepId") {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                }
+            )
+        ) { backStackEntry ->
+            val docUriToken = backStackEntry.arguments?.getString("docUriB64").orEmpty()
+            val decodedUri = Routes.decodeBookUri(docUriToken).takeIf { it.isNotBlank() }
+            val colId = backStackEntry.arguments?.getLong("colId")?.takeIf { it > 0L }
+            val stepId = backStackEntry.arguments?.getLong("stepId")?.takeIf { it > 0L }
+            val detailViewModel: ComicDetailViewModel = viewModel()
+            val detailState by detailViewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(decodedUri, colId, stepId) {
+                detailViewModel.loadComic(decodedUri, colId, stepId)
+            }
+
+            ComicDetailScreen(
+                state = detailState,
+                onBack = { navController.popBackStack() },
+                onRead = { docUri -> navController.navigate(Routes.reader(docUri)) },
+                onOpenLinkDialog = detailViewModel::openLinkDialog,
+                onCloseLinkDialog = detailViewModel::closeLinkDialog,
+                onSelectGuideForLink = detailViewModel::selectGuideForLink,
+                onConfirmSingleLink = detailViewModel::confirmSingleLink,
+                onUnlinkComic = detailViewModel::unlinkCurrentComic,
+                onOpenRelinkDialog = detailViewModel::openRelinkDialog,
+                onCloseRelinkDialog = detailViewModel::closeRelinkDialog,
+                onConfirmRelink = detailViewModel::confirmRelink,
+                onClearStatus = detailViewModel::clearStatusMessage
             )
         }
 

@@ -110,13 +110,16 @@ class CollectionRepository(
         )
     }
 
+    val allComicLinks: Flow<List<com.example.data.local.ComicLinkEntity>> = dao.observeAllComicLinks()
+
     suspend fun importRemoteIssues(
         series: RemoteSeriesSummary,
         issues: List<RemoteIssueItem>,
-        createGuide: Boolean
+        createGuide: Boolean,
+        matchesByIssueId: Map<String, String> = emptyMap()
     ): ImportBatchResult {
         if (issues.isEmpty()) {
-            return ImportBatchResult(importedCount = 0, skippedExistingCount = 0, createdGuideId = null)
+            return ImportBatchResult(importedCount = 0, skippedExistingCount = 0, createdGuideId = null, linkedCount = 0)
         }
 
         // If any issue arrives without a cover, check Comic Vine first (if key exists).
@@ -147,6 +150,7 @@ class CollectionRepository(
             val normNum = IssueNumberUtils.normalizeIssueNumber(item.issueNumber).lowercase()
             val resolvedCover = item.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
                 ?: cvCoversByNum[normNum]
+            val matchedDocUri = matchesByIssueId[item.externalIssueId]
             ImportableComicDraft(
                 title = item.displayTitle,
                 issueNumber = item.issueNumber.trim(),
@@ -157,7 +161,10 @@ class CollectionRepository(
                 releaseDate = item.releaseDate.trim(),
                 source = item.source.name,
                 externalSeriesId = item.externalSeriesId,
-                externalIssueId = item.externalIssueId
+                externalIssueId = item.externalIssueId,
+                description = item.description ?: series.description,
+                startYear = series.startYear,
+                linkedDocumentUri = matchedDocUri
             )
         }
 
@@ -335,4 +342,98 @@ class CollectionRepository(
     }
 
     suspend fun getAllComicsSnapshot(): List<CollectionComicEntity> = dao.getAllComicsOnce()
+
+    suspend fun getComicLinkForBook(documentUri: String): com.example.data.local.ComicLinkEntity? {
+        return dao.getComicLinkByDocumentUri(documentUri)
+    }
+
+    suspend fun linkBookToStep(
+        documentUri: String,
+        guideId: Long,
+        stepId: Long
+    ) {
+        val step = dao.getStepById(stepId) ?: return
+        linkBookToStep(documentUri = documentUri, step = step)
+    }
+
+    suspend fun linkBookToStep(
+        documentUri: String,
+        step: com.example.data.local.ReadingGuideStepEntity,
+        year: String = ""
+    ) {
+        val guide = dao.getGuideById(step.guideId)
+        val linkedComic = step.linkedComicId?.let { dao.getComicById(it) }
+        val resolvedYear = year.ifBlank {
+            linkedComic?.startYear.orEmpty().ifBlank {
+                com.example.data.archive.ComicMatchingUtils.extractYear(
+                    null,
+                    step.releaseDate.ifBlank { linkedComic?.releaseDate.orEmpty() }
+                ).orEmpty()
+            }
+        }
+        val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+            step.seriesName.ifBlank { guide?.seriesName.orEmpty() }.ifBlank { guide?.name.orEmpty() }
+        )
+        dao.saveComicLinkTransaction(
+            documentUri = documentUri,
+            guideStepId = step.id,
+            collectionComicId = step.linkedComicId,
+            guideId = step.guideId,
+            source = linkedComic?.source?.takeIf { it.isNotBlank() } ?: guide?.source.orEmpty(),
+            externalSeriesId = linkedComic?.externalSeriesId?.takeIf { it.isNotBlank() } ?: guide?.externalSeriesId.orEmpty(),
+            externalIssueId = linkedComic?.externalIssueId?.takeIf { it.isNotBlank() } ?: step.issueNumber,
+            issueNumber = step.issueNumber,
+            year = resolvedYear,
+            normalizedTitle = resolvedNormTitle,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun linkBookToCollectionComic(
+        documentUri: String,
+        comicId: Long
+    ) {
+        val comic = dao.getComicById(comicId) ?: return
+        val steps = dao.getStepsByLinkedComicId(comicId)
+        val firstStep = steps.firstOrNull()
+        val resolvedYear = comic.startYear.ifBlank {
+            com.example.data.archive.ComicMatchingUtils.extractYear(null, comic.releaseDate).orEmpty()
+        }
+        val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+            comic.seriesName.ifBlank { comic.title }
+        )
+        dao.saveComicLinkTransaction(
+            documentUri = documentUri,
+            guideStepId = firstStep?.id,
+            collectionComicId = comic.id,
+            guideId = firstStep?.guideId,
+            source = comic.source,
+            externalSeriesId = comic.externalSeriesId,
+            externalIssueId = comic.externalIssueId.ifBlank { comic.issueNumber },
+            issueNumber = comic.issueNumber,
+            year = resolvedYear,
+            normalizedTitle = resolvedNormTitle,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun linkBatchStepsToBooks(matchesByStepId: Map<Long, String>): Int {
+        var linked = 0
+        for ((stepId, docUri) in matchesByStepId) {
+            val step = dao.getStepById(stepId) ?: continue
+            linkBookToStep(documentUri = docUri, step = step)
+            linked++
+        }
+        return linked
+    }
+
+    suspend fun unlinkBook(documentUri: String) {
+        dao.removeComicLinkTransaction(documentUri, System.currentTimeMillis())
+    }
+
+    suspend fun relinkStep(stepId: Long, documentUri: String) {
+        val step = dao.getStepById(stepId) ?: return
+        linkBookToStep(documentUri = documentUri, step = step)
+    }
 }
+

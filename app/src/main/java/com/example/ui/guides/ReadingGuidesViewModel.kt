@@ -5,13 +5,16 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.archive.NaturalOrderComparator
+import com.example.data.local.AppDatabase
 import com.example.data.local.CollectionComicEntity
+import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.repository.CollectionRepository
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
 import com.example.model.GuideStepsFilter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +53,8 @@ data class ReadingGuidesUiState(
     val editingComic: CollectionComicEntity? = null,
     val showCreateGuideDialog: Boolean = false,
     val addStepForGuide: ReadingGuideEntity? = null,
+    val relinkingStep: ReadingGuideStepEntity? = null,
+    val availableLibraryBooks: List<ComicBookEntity> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -60,6 +65,7 @@ class ReadingGuidesViewModel(
 
     constructor(application: Application) : this(application, CollectionRepository(application))
 
+    private val libraryDao = AppDatabase.getInstance(application).libraryDao()
     private val stepsFilter = MutableStateFlow(GuideStepsFilter.UNREAD)
     // Guides are collapsed by default; editorials can also be collapsed/expanded
     private val collapsedPublisherKeys = MutableStateFlow<Set<String>>(emptySet())
@@ -68,6 +74,8 @@ class ReadingGuidesViewModel(
     private val editingComicId = MutableStateFlow<Long?>(null)
     private val showCreateGuideDialog = MutableStateFlow(false)
     private val addStepGuideId = MutableStateFlow<Long?>(null)
+    private val relinkingStepState = MutableStateFlow<ReadingGuideStepEntity?>(null)
+    private val availableBooksForRelink = MutableStateFlow<List<ComicBookEntity>>(emptyList())
     private val statusMessage = MutableStateFlow<String?>(null)
 
     private data class GuideControls(
@@ -91,13 +99,29 @@ class ReadingGuidesViewModel(
         )
     }
 
+    private data class GuideDialogState(
+        val editId: Long?,
+        val showCreate: Boolean,
+        val addGuideId: Long?,
+        val relinkingStep: ReadingGuideStepEntity?,
+        val availableBooks: List<ComicBookEntity>,
+        val msg: String?
+    )
+
     private val dialogControlsFlow = combine(
-        editingComicId,
-        showCreateGuideDialog,
-        addStepGuideId,
+        combine(editingComicId, showCreateGuideDialog, addStepGuideId) { a, b, c -> Triple(a, b, c) },
+        relinkingStepState,
+        availableBooksForRelink,
         statusMessage
-    ) { editId, showCreate, addGuideId, msg ->
-        listOf(editId, showCreate, addGuideId, msg)
+    ) { triple, relinkStep, books, msg ->
+        GuideDialogState(
+            editId = triple.first,
+            showCreate = triple.second,
+            addGuideId = triple.third,
+            relinkingStep = relinkStep,
+            availableBooks = books,
+            msg = msg
+        )
     }
 
     val uiState: StateFlow<ReadingGuidesUiState> = combine(
@@ -107,11 +131,6 @@ class ReadingGuidesViewModel(
         filterControlsFlow,
         dialogControlsFlow
     ) { guides, steps, comics, controls, dialogs ->
-        val editId = dialogs[0] as Long?
-        val showCreate = dialogs[1] as Boolean
-        val addGuideId = dialogs[2] as Long?
-        val msg = dialogs[3] as String?
-
         val treeResult = buildGuidesTree(
             guides = guides,
             steps = steps,
@@ -121,8 +140,8 @@ class ReadingGuidesViewModel(
             guidesShowingReadSteps = controls.perGuideShowRead
         )
 
-        val editingComic = editId?.let { id -> comics.firstOrNull { it.id == id } }
-        val addStepGuide = addGuideId?.let { id -> guides.firstOrNull { it.id == id } }
+        val editingComic = dialogs.editId?.let { id -> comics.firstOrNull { it.id == id } }
+        val addStepGuide = dialogs.addGuideId?.let { id -> guides.firstOrNull { it.id == id } }
 
         ReadingGuidesUiState(
             publisherTree = treeResult.first,
@@ -131,9 +150,11 @@ class ReadingGuidesViewModel(
             completedGuidesCount = treeResult.second,
             collectionComics = comics,
             editingComic = editingComic,
-            showCreateGuideDialog = showCreate,
+            showCreateGuideDialog = dialogs.showCreate,
             addStepForGuide = addStepGuide,
-            statusMessage = msg
+            relinkingStep = dialogs.relinkingStep,
+            availableLibraryBooks = dialogs.availableBooks,
+            statusMessage = dialogs.msg
         )
     }.stateIn(
         scope = viewModelScope,
@@ -309,6 +330,26 @@ class ReadingGuidesViewModel(
     fun deleteStep(stepId: Long) {
         viewModelScope.launch {
             repository.deleteStep(stepId)
+        }
+    }
+
+    fun openRelinkStepDialog(step: ReadingGuideStepEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val allBooks = libraryDao.getAllBooksOnce()
+            availableBooksForRelink.value = allBooks
+            relinkingStepState.value = step
+        }
+    }
+
+    fun closeRelinkStepDialog() {
+        relinkingStepState.value = null
+    }
+
+    fun confirmRelinkStep(stepId: Long, documentUri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.relinkStep(stepId, documentUri)
+            relinkingStepState.value = null
+            statusMessage.value = "Archivo relinkeado con éxito"
         }
     }
 

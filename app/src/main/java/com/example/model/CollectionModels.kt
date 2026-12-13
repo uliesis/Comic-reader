@@ -58,7 +58,8 @@ data class RemoteSeriesSummary(
     val publisher: String,
     val startYear: String,
     val issueCount: Int,
-    val coverUrl: String?
+    val coverUrl: String?,
+    val description: String? = null
 )
 
 @Immutable
@@ -71,7 +72,8 @@ data class RemoteIssueItem(
     val issueNumber: String,
     val title: String,
     val releaseDate: String,
-    val coverUrl: String?
+    val coverUrl: String?,
+    val description: String? = null
 ) {
     val sortKey: Double
         get() = IssueNumberUtils.parseSortKey(issueNumber)

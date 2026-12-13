@@ -165,7 +165,7 @@ class CatalogMetadataClient(
     internal fun searchComicVine(query: String, apiKey: String): List<RemoteSeriesSummary> {
         val encodedQuery = URLEncoder.encode(query, Charsets.UTF_8.name())
         val encodedKey = URLEncoder.encode(apiKey, Charsets.UTF_8.name())
-        val url = "$COMIC_VINE_BASE/search/?api_key=$encodedKey&format=json&resources=volume&query=$encodedQuery&limit=20&field_list=id,name,start_year,count_of_issues,publisher,image"
+        val url = "$COMIC_VINE_BASE/search/?api_key=$encodedKey&format=json&resources=volume&query=$encodedQuery&limit=20&field_list=id,name,start_year,count_of_issues,publisher,image,description"
         val response = safeExecute("Comic Vine") { http.get(url) }
         val json = parseComicVineJson(response)
         val results = json.optJSONArray("results") ?: return emptyList()
@@ -181,6 +181,8 @@ class CatalogMetadataClient(
                 val startYear = obj.optString("start_year", "").takeIf { it != "null" }.orEmpty().trim()
                 val issueCount = obj.optInt("count_of_issues", 0).coerceAtLeast(0)
                 val coverUrl = extractComicVineImageUrl(obj.optJSONObject("image"))
+                val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
+                val desc = cleanHtmlDescription(rawDesc)
                 add(
                     RemoteSeriesSummary(
                         source = ExploreSource.COMIC_VINE,
@@ -189,7 +191,8 @@ class CatalogMetadataClient(
                         publisher = publisher,
                         startYear = startYear,
                         issueCount = issueCount,
-                        coverUrl = coverUrl
+                        coverUrl = coverUrl,
+                        description = desc.takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -209,7 +212,7 @@ class CatalogMetadataClient(
 
         while (offset < totalExpected && collected.size < maxIssues) {
             val pageSize = min(COMIC_VINE_PAGE_SIZE, maxIssues - collected.size)
-            val url = "$COMIC_VINE_BASE/issues/?api_key=$encodedKey&format=json&filter=volume:$encodedVolumeId&sort=issue_number:asc&limit=$pageSize&offset=$offset&field_list=id,issue_number,name,cover_date,store_date,image"
+            val url = "$COMIC_VINE_BASE/issues/?api_key=$encodedKey&format=json&filter=volume:$encodedVolumeId&sort=issue_number:asc&limit=$pageSize&offset=$offset&field_list=id,issue_number,name,cover_date,store_date,image,description"
             val response = safeExecute("Comic Vine") { http.get(url) }
             val json = parseComicVineJson(response)
             val totalResults = json.optInt("number_of_total_results", 0)
@@ -230,6 +233,8 @@ class CatalogMetadataClient(
                 val storeDate = obj.optString("store_date", "").takeIf { it != "null" }.orEmpty().trim()
                 val releaseDate = storeDate.ifBlank { coverDate }
                 val coverUrl = extractComicVineImageUrl(obj.optJSONObject("image"))
+                val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
+                val desc = cleanHtmlDescription(rawDesc)
                 val displayTitle = when {
                     cleanTitle.isNotBlank() -> cleanTitle
                     rawIssueNum.isNotBlank() -> "${series.title} #$rawIssueNum"
@@ -245,7 +250,8 @@ class CatalogMetadataClient(
                         issueNumber = rawIssueNum,
                         title = displayTitle,
                         releaseDate = releaseDate,
-                        coverUrl = coverUrl
+                        coverUrl = coverUrl,
+                        description = desc.takeIf { it.isNotBlank() } ?: series.description
                     )
                 )
             }
@@ -300,6 +306,8 @@ class CatalogMetadataClient(
                 val publisher = extractMangaUpdatesPublisher(record)
                 val issueCount = extractMangaUpdatesCount(record)
                 val coverUrl = extractMangaUpdatesImageUrl(record.optJSONObject("image"))
+                val rawDesc = record.optString("description", "").takeIf { it != "null" }.orEmpty()
+                val desc = cleanHtmlDescription(rawDesc)
                 add(
                     RemoteSeriesSummary(
                         source = ExploreSource.MANGA_UPDATES,
@@ -308,7 +316,8 @@ class CatalogMetadataClient(
                         publisher = publisher,
                         startYear = year,
                         issueCount = issueCount,
-                        coverUrl = coverUrl
+                        coverUrl = coverUrl,
+                        description = desc.takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -336,6 +345,8 @@ class CatalogMetadataClient(
             .trim()
             .ifBlank { series.startYear }
         val resolvedCover = extractMangaUpdatesImageUrl(detailJson.optJSONObject("image")) ?: series.coverUrl
+        val rawDesc = detailJson.optString("description", "").takeIf { it != "null" }.orEmpty()
+        val resolvedDesc = cleanHtmlDescription(rawDesc).takeIf { it.isNotBlank() } ?: series.description
 
         val releaseDatesByChapter = fetchMangaUpdatesReleaseDatesBestEffort(series.externalId)
         val countFromRecord = extractMangaUpdatesCount(detailJson)
@@ -356,7 +367,8 @@ class CatalogMetadataClient(
                     issueNumber = numStr,
                     title = "$resolvedTitle #$numStr",
                     releaseDate = releaseDate,
-                    coverUrl = resolvedCover
+                    coverUrl = resolvedCover,
+                    description = resolvedDesc
                 )
             }
         } else {
@@ -368,7 +380,8 @@ class CatalogMetadataClient(
             publisher = resolvedPublisher,
             startYear = resolvedYear,
             issueCount = totalIssues,
-            coverUrl = resolvedCover
+            coverUrl = resolvedCover,
+            description = resolvedDesc
         )
         return RemoteSeriesDetailResult(
             series = updatedSummary,
@@ -518,5 +531,23 @@ class CatalogMetadataClient(
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
         }
+
+        internal fun cleanHtmlDescription(raw: String): String {
+            if (raw.isBlank() || raw == "null") return ""
+            val withNewlines = raw
+                .replace("(?i)<br\\s*/?>".toRegex(), "\n")
+                .replace("(?i)</p>".toRegex(), "\n\n")
+                .replace("(?i)<p[^>]*>".toRegex(), "")
+                .replace("(?i)</li>".toRegex(), "\n")
+                .replace("(?i)<li[^>]*>".toRegex(), "• ")
+            val stripped = withNewlines.replace("<[^>]+>".toRegex(), "")
+            return decodeHtmlEntities(stripped)
+                .lines()
+                .map { it.trim() }
+                .joinToString("\n")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+        }
     }
 }
+

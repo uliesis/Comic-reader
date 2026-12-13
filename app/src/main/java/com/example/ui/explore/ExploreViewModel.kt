@@ -11,6 +11,12 @@ import com.example.model.ExploreSource
 import com.example.model.IssueNumberUtils
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
+import com.example.ui.library.LibraryDisplayItem
+import com.example.ui.library.LibraryFilter
+import com.example.ui.library.LibrarySortOrder
+import com.example.ui.library.LibraryStatusFilter
+import com.example.ui.library.buildLibrarySeriesResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +49,12 @@ data class ExploreUiState(
     val selectedIssueIds: Set<String> = emptySet(),
     val isImporting: Boolean = false,
     val pendingGuidePrompt: PendingGuideCreationPrompt? = null,
+    val showAskLinkPrompt: Boolean = false,
+    val showPickSeriesPrompt: Boolean = false,
+    val localLibrarySeries: List<String> = emptyList(),
+    val showMatchingPreview: Boolean = false,
+    val matchingProposals: List<com.example.data.archive.ComicLinkProposal> = emptyList(),
+    val matchingAvailableBooks: List<com.example.data.local.ComicBookEntity> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -224,6 +236,9 @@ class ExploreViewModel(
         internalState.update { it.copy(selectedIssueIds = emptySet()) }
     }
 
+    private val libraryDao = com.example.data.local.AppDatabase.getInstance(application).libraryDao()
+    private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
+
     fun requestImportFullSeries() {
         val current = uiState.value
         val series = current.selectedSeries ?: return
@@ -235,7 +250,8 @@ class ExploreViewModel(
                 pendingGuidePrompt = PendingGuideCreationPrompt(
                     series = series,
                     issuesToImport = current.remainingIssues
-                )
+                ),
+                showAskLinkPrompt = true
             )
         }
     }
@@ -250,25 +266,125 @@ class ExploreViewModel(
                 pendingGuidePrompt = PendingGuideCreationPrompt(
                     series = series,
                     issuesToImport = chosen
-                )
+                ),
+                showAskLinkPrompt = true
             )
         }
     }
 
-    fun dismissGuidePrompt() {
-        internalState.update { it.copy(pendingGuidePrompt = null) }
+    private var cachedSeriesBooksByName: Map<String, List<com.example.data.local.ComicBookEntity>> = emptyMap()
+
+    fun onAnswerLinkPrompt(wantsToLink: Boolean) {
+        val prompt = internalState.value.pendingGuidePrompt ?: return
+        if (!wantsToLink) {
+            internalState.update { it.copy(showAskLinkPrompt = false) }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val allBooks = libraryDao.getAllBooksOnce()
+            val grouping = buildLibrarySeriesResult(
+                books = allBooks,
+                query = "",
+                typeFilter = LibraryFilter.ALL,
+                statusFilter = LibraryStatusFilter.ALL,
+                sortOrder = LibrarySortOrder.TITLE
+            )
+            val seriesMap = LinkedHashMap<String, List<com.example.data.local.ComicBookEntity>>()
+            grouping.gridItems.filterIsInstance<LibraryDisplayItem.SeriesFolderItem>()
+                .sortedBy { it.displayName.lowercase() }
+                .forEach { folder ->
+                    seriesMap[folder.displayName] = folder.books
+                }
+            // Also include any standalone single-book series names if no multi-issue series exist or user wants to link a single-issue series
+            grouping.gridItems.filterIsInstance<LibraryDisplayItem.BookItem>()
+                .forEach { item ->
+                    val label = item.book.manualSeriesName?.takeIf { it.isNotBlank() }
+                        ?: com.example.data.library.SeriesNameParser.parse(item.book.fileName.ifBlank { item.book.title }).displaySeriesName
+                    if (label.isNotBlank() && label !in seriesMap) {
+                        seriesMap[label] = listOf(item.book)
+                    }
+                }
+
+            cachedSeriesBooksByName = seriesMap
+            val seriesNames = seriesMap.keys.toList()
+
+            if (seriesNames.isEmpty()) {
+                internalState.update {
+                    it.copy(
+                        showAskLinkPrompt = false,
+                        statusMessage = "No tienes series en tu biblioteca local"
+                    )
+                }
+            } else {
+                internalState.update {
+                    it.copy(
+                        showAskLinkPrompt = false,
+                        showPickSeriesPrompt = true,
+                        localLibrarySeries = seriesNames
+                    )
+                }
+            }
+        }
     }
 
-    fun confirmImport(createGuide: Boolean) {
+    fun onSelectSeriesForMatching(chosenSeries: String) {
         val prompt = internalState.value.pendingGuidePrompt ?: return
-        internalState.update { it.copy(pendingGuidePrompt = null, isImporting = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val booksInSeries = cachedSeriesBooksByName[chosenSeries].orEmpty()
+            val existingLinks = collectionDao.getAllComicLinksOnce()
+            val proposals = com.example.data.archive.ComicMatchingUtils.matchRemoteIssuesToLocalBooks(
+                remoteIssues = prompt.issuesToImport,
+                localBooksInSeries = booksInSeries,
+                existingLinks = existingLinks
+            )
+            internalState.update {
+                it.copy(
+                    showPickSeriesPrompt = false,
+                    showMatchingPreview = true,
+                    matchingProposals = proposals,
+                    matchingAvailableBooks = booksInSeries
+                )
+            }
+        }
+    }
+
+    fun dismissAskLinkPrompt() {
+        internalState.update { it.copy(showAskLinkPrompt = false, pendingGuidePrompt = null) }
+    }
+
+    fun dismissPickSeriesPrompt() {
+        internalState.update { it.copy(showPickSeriesPrompt = false) }
+    }
+
+    fun dismissMatchingPreview() {
+        internalState.update { it.copy(showMatchingPreview = false) }
+    }
+
+    fun dismissGuidePrompt() {
+        internalState.update { it.copy(pendingGuidePrompt = null, showAskLinkPrompt = false) }
+    }
+
+    fun confirmImportWithMatches(
+        matchesByIssueId: Map<String, String>,
+        createGuide: Boolean
+    ) {
+        val prompt = internalState.value.pendingGuidePrompt ?: return
+        internalState.update {
+            it.copy(
+                showMatchingPreview = false,
+                pendingGuidePrompt = null,
+                isImporting = true
+            )
+        }
 
         viewModelScope.launch {
             try {
                 val result = repository.importRemoteIssues(
                     series = prompt.series,
                     issues = prompt.issuesToImport,
-                    createGuide = createGuide
+                    createGuide = createGuide,
+                    matchesByIssueId = matchesByIssueId
                 )
                 val msg = buildString {
                     append(
@@ -278,6 +394,9 @@ class ExploreViewModel(
                             "${result.importedCount} números añadidos a Colección (Digital)"
                         }
                     )
+                    if (result.linkedCount > 0) {
+                        append(" • ${result.linkedCount} linkeados a la biblioteca")
+                    }
                     if (createGuide && result.createdGuideId != null) {
                         append(" y guía de lectura creada")
                     }
@@ -297,6 +416,10 @@ class ExploreViewModel(
                 }
             }
         }
+    }
+
+    fun confirmImport(createGuide: Boolean) {
+        confirmImportWithMatches(emptyMap(), createGuide)
     }
 
     fun clearStatusMessage() {

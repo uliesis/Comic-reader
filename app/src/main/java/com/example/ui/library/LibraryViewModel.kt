@@ -401,11 +401,27 @@ data class AppUpdateUiState(
     val lastCheckMessage: String? = null
 )
 
+@Immutable
+data class LibraryLinkUiState(
+    val linkingSeries: LibraryDisplayItem.SeriesFolderItem? = null,
+    val showPickGuideForSeries: Boolean = false,
+    val availableGuides: List<com.example.data.local.ReadingGuideEntity> = emptyList(),
+    val showSeriesMatchingPreview: Boolean = false,
+    val seriesMatchProposals: List<com.example.data.archive.ComicLinkProposal> = emptyList(),
+    val seriesMatchBooks: List<ComicBookEntity> = emptyList(),
+    val linkingSingleBook: ComicBookEntity? = null,
+    val selectedGuideIdForSingleBook: Long? = null,
+    val stepsForSelectedGuide: List<com.example.data.local.ReadingGuideStepEntity> = emptyList()
+)
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
     private val collectionRepository = CollectionRepository(application)
+    private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
     private val appUpdater = AppUpdater(application)
+    private val _linkUiState = MutableStateFlow(LibraryLinkUiState())
+    val linkUiState: StateFlow<LibraryLinkUiState> = _linkUiState.asStateFlow()
 
     private val searchQuery = MutableStateFlow("")
     private val activeFilter = MutableStateFlow(LibraryFilter.ALL)
@@ -1197,6 +1213,150 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         if (tag.isNotBlank()) {
             viewModelScope.launch { repository.setSkippedUpdateTag(tag) }
+        }
+    }
+
+    fun openLinkSeriesDialog(series: LibraryDisplayItem.SeriesFolderItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val guides = collectionDao.getAllGuidesOnce()
+            if (guides.isEmpty()) {
+                statusMessage.value = "No tienes guías de lectura creadas. Importa una serie desde Explorar o crea una guía."
+            } else {
+                _linkUiState.update {
+                    it.copy(
+                        linkingSeries = series,
+                        showPickGuideForSeries = true,
+                        availableGuides = guides,
+                        showSeriesMatchingPreview = false,
+                        seriesMatchProposals = emptyList(),
+                        seriesMatchBooks = series.books
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSelectGuideForSeriesMatch(guide: com.example.data.local.ReadingGuideEntity) {
+        val series = _linkUiState.value.linkingSeries ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val steps = collectionDao.getStepsForGuideOnce(guide.id)
+            val existingLinks = collectionDao.getAllComicLinksOnce()
+            val comicsById = collectionDao.getAllComicsOnce().associateBy { it.id }
+            val proposals = com.example.data.archive.ComicMatchingUtils.matchGuideStepsToLocalBooks(
+                guide = guide,
+                steps = steps,
+                localBooksInSeries = series.books,
+                existingLinks = existingLinks,
+                comicsById = comicsById
+            )
+            _linkUiState.update {
+                it.copy(
+                    showPickGuideForSeries = false,
+                    showSeriesMatchingPreview = true,
+                    seriesMatchProposals = proposals,
+                    seriesMatchBooks = series.books
+                )
+            }
+        }
+    }
+
+    fun confirmSeriesGuideLinks(matchesByIssueId: Map<String, String>) {
+        val proposals = _linkUiState.value.seriesMatchProposals
+        val matchesByStepId = HashMap<Long, String>()
+        for (proposal in proposals) {
+            val stepId = proposal.guideStepId ?: continue
+            val docUri = matchesByIssueId[proposal.remoteIssue.externalIssueId] ?: continue
+            matchesByStepId[stepId] = docUri
+        }
+        _linkUiState.update {
+            it.copy(
+                linkingSeries = null,
+                showPickGuideForSeries = false,
+                showSeriesMatchingPreview = false,
+                seriesMatchProposals = emptyList(),
+                seriesMatchBooks = emptyList()
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = collectionRepository.linkBatchStepsToBooks(matchesByStepId)
+            statusMessage.value = if (count == 1) {
+                "1 número linkeado a la guía"
+            } else {
+                "$count números linkeados a la guía"
+            }
+        }
+    }
+
+    fun dismissSeriesLinkDialogs() {
+        _linkUiState.update {
+            it.copy(
+                linkingSeries = null,
+                showPickGuideForSeries = false,
+                showSeriesMatchingPreview = false,
+                seriesMatchProposals = emptyList(),
+                seriesMatchBooks = emptyList()
+            )
+        }
+    }
+
+    fun openLinkSingleBookDialog(book: ComicBookEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val guides = collectionDao.getAllGuidesOnce()
+            _linkUiState.update {
+                it.copy(
+                    linkingSingleBook = book,
+                    availableGuides = guides,
+                    selectedGuideIdForSingleBook = null,
+                    stepsForSelectedGuide = emptyList()
+                )
+            }
+        }
+    }
+
+    fun onSelectGuideForSingleBook(guideId: Long) {
+        if (guideId <= 0L) {
+            _linkUiState.update {
+                it.copy(selectedGuideIdForSingleBook = null, stepsForSelectedGuide = emptyList())
+            }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val steps = collectionDao.getStepsForGuideOnce(guideId)
+            _linkUiState.update {
+                it.copy(
+                    selectedGuideIdForSingleBook = guideId,
+                    stepsForSelectedGuide = steps
+                )
+            }
+        }
+    }
+
+    fun confirmSingleBookLink(guideId: Long, stepId: Long) {
+        val book = _linkUiState.value.linkingSingleBook ?: return
+        _linkUiState.update {
+            it.copy(
+                linkingSingleBook = null,
+                selectedGuideIdForSingleBook = null,
+                stepsForSelectedGuide = emptyList()
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            collectionRepository.linkBookToStep(
+                documentUri = book.documentUri,
+                guideId = guideId,
+                stepId = stepId
+            )
+            statusMessage.value = "Cómic linkeado a la guía"
+        }
+    }
+
+    fun dismissSingleBookLinkDialog() {
+        _linkUiState.update {
+            it.copy(
+                linkingSingleBook = null,
+                selectedGuideIdForSingleBook = null,
+                stepsForSelectedGuide = emptyList()
+            )
         }
     }
 

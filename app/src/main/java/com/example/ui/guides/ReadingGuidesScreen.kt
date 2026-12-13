@@ -30,14 +30,17 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +72,10 @@ import com.example.model.CollectionStatus
 import com.example.model.GuideStepsFilter
 import com.example.ui.collection.CollectionComicEditorSheet
 import com.example.ui.collection.CollectionCoverThumbnail
+import com.example.ui.dialogs.RelinkMissingFileDialog
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ReadingGuidesScreen(
@@ -85,6 +92,7 @@ fun ReadingGuidesScreen(
     onToggleStepReading: (ReadingGuideStepEntity) -> Unit,
     onMoveStepUp: (Long, Long) -> Unit,
     onMoveStepDown: (Long, Long) -> Unit,
+    onOpenStepDetail: (ReadingGuideStepEntity) -> Unit = {},
     onOpenStepEditor: (ReadingGuideStepEntity) -> Unit,
     onCloseComicEditor: () -> Unit,
     onSaveEditedComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit,
@@ -95,6 +103,9 @@ fun ReadingGuidesScreen(
     onOpenAddStepDialog: (ReadingGuideEntity) -> Unit,
     onCloseAddStepDialog: () -> Unit,
     onAddStepToGuide: (ReadingGuideEntity, String, String, CollectionComicEntity?) -> Unit,
+    onOpenRelinkStepDialog: (ReadingGuideStepEntity) -> Unit = {},
+    onCloseRelinkStepDialog: () -> Unit = {},
+    onConfirmRelinkStep: (Long, String) -> Unit = { _, _ -> },
     onDeleteGuide: (Long) -> Unit,
     onDeleteStep: (Long) -> Unit,
     onClearStatus: () -> Unit
@@ -382,7 +393,9 @@ fun ReadingGuidesScreen(
                                             onToggleReading = { onToggleStepReading(step) },
                                             onMoveUp = { onMoveStepUp(guideNode.guide.id, step.id) },
                                             onMoveDown = { onMoveStepDown(guideNode.guide.id, step.id) },
+                                            onOpenDetail = { onOpenStepDetail(step) },
                                             onOpenEditor = { onOpenStepEditor(step) },
+                                            onOpenRelink = { onOpenRelinkStepDialog(step) },
                                             onDeleteStep = { onDeleteStep(step.id) }
                                         )
                                     }
@@ -422,6 +435,15 @@ fun ReadingGuidesScreen(
             onAdd = { title, num, linkedComic ->
                 onAddStepToGuide(guide, title, num, linkedComic)
             }
+        )
+    }
+
+    state.relinkingStep?.let { step ->
+        RelinkMissingFileDialog(
+            stepTitle = step.title,
+            availableBooks = state.availableLibraryBooks,
+            onDismiss = onCloseRelinkStepDialog,
+            onConfirmRelink = { docUri -> onConfirmRelinkStep(step.id, docUri) }
         )
     }
 
@@ -556,10 +578,14 @@ private fun GuideStepRow(
     onToggleReading: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onOpenDetail: () -> Unit,
     onOpenEditor: () -> Unit,
+    onOpenRelink: () -> Unit,
     onDeleteStep: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.forLanguageTag("es")) }
+
     Surface(
         shape = MaterialTheme.shapes.small,
         color = colorScheme.surfaceVariant,
@@ -585,16 +611,22 @@ private fun GuideStepRow(
                     onCheckedChange = { onToggleRead() },
                     modifier = Modifier.testTag("guide_step_read_checkbox")
                 )
-                CollectionCoverThumbnail(
-                    coverUrl = step.coverUrl,
-                    title = step.title,
-                    modifier = Modifier.size(width = 40.dp, height = 58.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onOpenDetail)
+                ) {
+                    CollectionCoverThumbnail(
+                        coverUrl = step.coverUrl,
+                        title = step.title,
+                        modifier = Modifier.size(width = 40.dp, height = 58.dp)
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenEditor)
+                        .clickable(onClick = onOpenDetail)
                         .padding(vertical = 4.dp)
                         .testTag("guide_step_title_button"),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -636,6 +668,80 @@ private fun GuideStepRow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (step.pageCount > 0) {
+                        val shownPage = (step.currentPage + 1).coerceIn(1, step.pageCount)
+                        val progress = (shownPage.toFloat() / step.pageCount.toFloat()).coerceIn(0f, 1f)
+                        Text(
+                            text = "Pág. $shownPage / ${step.pageCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("guide_step_page_progress")
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                                .clip(CircleShape),
+                            color = colorScheme.primary,
+                            trackColor = colorScheme.surface
+                        )
+                    }
+                    step.finishedAt?.let { ts ->
+                        Text(
+                            text = "Terminado: ${dateFormatter.format(Date(ts))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("guide_step_finished_date")
+                        )
+                    }
+                }
+            }
+
+            if (step.linkedFileMissing) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("guide_step_missing_file_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Archivo no encontrado",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onErrorContainer
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenRelink,
+                            modifier = Modifier.testTag("guide_step_relink_button")
+                        ) {
+                            Text(
+                                text = "Volver a linkear",
+                                color = colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -657,6 +763,16 @@ private fun GuideStepRow(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenEditor,
+                        modifier = Modifier.testTag("guide_step_edit_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Editar paso",
+                            tint = colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(
                         onClick = onMoveUp,
                         enabled = canMoveUp,

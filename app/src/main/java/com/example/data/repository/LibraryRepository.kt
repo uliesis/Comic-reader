@@ -74,6 +74,7 @@ class LibraryRepository(context: Context) {
     private val database = AppDatabase.getInstance(appContext)
     private val dao = database.libraryDao()
     private val statsDao = database.readingStatsDao()
+    private val collectionDao = database.collectionDao()
     private val prefsStore = ReaderPreferencesStore(appContext)
     private val scanner = FolderScanner(appContext)
     private val archiveReader = ComicArchiveReader(appContext)
@@ -332,6 +333,9 @@ class LibraryRepository(context: Context) {
             val removedBooks = existingBooks.values.filter { it.documentUri !in scannedUris }
             deleteCoverFiles(removedBooks)
             val removedUris = removedBooks.map { it.documentUri }
+            for (removedUri in removedUris) {
+                collectionDao.handleFileDeletion(removedUri, now)
+            }
 
             val existingFolder = dao.getAllFoldersOnce().firstOrNull { it.treeUri == treeUriString }
             val folderEntity = LinkedFolderEntity(
@@ -630,6 +634,10 @@ class LibraryRepository(context: Context) {
         }
         if (deletedBooks.isNotEmpty()) {
             deleteCoverFiles(deletedBooks)
+            val now = System.currentTimeMillis()
+            for (deleted in deletedBooks) {
+                collectionDao.handleFileDeletion(deleted.documentUri, now)
+            }
             dao.deleteBooksAndCachesBatch(deletedBooks.map { it.documentUri })
         }
         BatchDeleteResult(
@@ -656,6 +664,7 @@ class LibraryRepository(context: Context) {
 
     private suspend fun deleteBookAndCaches(book: ComicBookEntity) {
         book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        collectionDao.handleFileDeletion(book.documentUri, System.currentTimeMillis())
         dao.deleteBook(book.documentUri)
         dao.deleteAllCustomPanelsForBook(book.documentUri)
         dao.deleteBookPageIndex(book.documentUri)

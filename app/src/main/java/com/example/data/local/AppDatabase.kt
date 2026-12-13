@@ -19,9 +19,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingCountedPageEntity::class,
         CollectionComicEntity::class,
         ReadingGuideEntity::class,
-        ReadingGuideStepEntity::class
+        ReadingGuideStepEntity::class,
+        ComicLinkEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -234,6 +235,46 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `comic_links` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `documentUri` TEXT NOT NULL,
+                        `guideStepId` INTEGER DEFAULT NULL,
+                        `collectionComicId` INTEGER DEFAULT NULL,
+                        `guideId` INTEGER DEFAULT NULL,
+                        `source` TEXT NOT NULL DEFAULT '',
+                        `externalSeriesId` TEXT NOT NULL DEFAULT '',
+                        `externalIssueId` TEXT NOT NULL DEFAULT '',
+                        `issueNumber` TEXT NOT NULL DEFAULT '',
+                        `year` TEXT NOT NULL DEFAULT '',
+                        `normalizedTitle` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_comic_links_documentUri` ON `comic_links` (`documentUri`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_guideStepId` ON `comic_links` (`guideStepId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_collectionComicId` ON `comic_links` (`collectionComicId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_guideId` ON `comic_links` (`guideId`)")
+
+                db.execSQL("ALTER TABLE `collection_comics` ADD COLUMN `description` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `collection_comics` ADD COLUMN `startYear` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `collection_comics` ADD COLUMN `linkedDocumentUri` TEXT DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_comics_linkedDocumentUri` ON `collection_comics` (`linkedDocumentUri`)")
+
+                db.execSQL("ALTER TABLE `reading_guide_steps` ADD COLUMN `linkedDocumentUri` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `reading_guide_steps` ADD COLUMN `linkedFileMissing` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reading_guide_steps` ADD COLUMN `currentPage` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reading_guide_steps` ADD COLUMN `pageCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `reading_guide_steps` ADD COLUMN `finishedAt` INTEGER DEFAULT NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_linkedDocumentUri` ON `reading_guide_steps` (`linkedDocumentUri`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -249,7 +290,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { instance = it }

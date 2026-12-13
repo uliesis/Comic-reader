@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -112,6 +113,7 @@ fun BookSetupBottomSheet(
     onSaveAndRead: (ReadingMode, ComicType, ScanPreset, Float) -> Unit,
     onRequestMoveToSeries: () -> Unit = {},
     onRemoveFromSeries: () -> Unit = {},
+    onRequestLinkToGuide: () -> Unit = {},
     onRequestDelete: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -249,6 +251,21 @@ fun BookSetupBottomSheet(
                             )
                         }
                     }
+                }
+                OutlinedButton(
+                    onClick = onRequestLinkToGuide,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("sheet_link_book_to_guide_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Link,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Linkear a guía de lectura")
                 }
             }
 

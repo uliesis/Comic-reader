@@ -1,0 +1,415 @@
+package com.example.ui.dialogs
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.archive.ComicLinkProposal
+import com.example.data.archive.MatchStatus
+import com.example.data.local.ComicBookEntity
+
+@Composable
+fun LinkMatchingPreviewDialog(
+    proposals: List<ComicLinkProposal>,
+    availableBooks: List<ComicBookEntity>,
+    showCreateGuideOption: Boolean = false,
+    initialCreateGuide: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirm: (matchesByIssueId: Map<String, String>, createGuide: Boolean) -> Unit
+) {
+    val booksByUri = remember(availableBooks) { availableBooks.associateBy { it.documentUri } }
+    val assignedMatches = remember(proposals) {
+        val map = mutableStateMapOf<String, String>()
+        proposals.forEach { p ->
+            p.matchedBookUri?.let { uri -> map[p.remoteIssue.externalIssueId] = uri }
+        }
+        map
+    }
+    val enabledByIssueId = remember(proposals) {
+        val map = mutableStateMapOf<String, Boolean>()
+        proposals.forEach { p ->
+            map[p.remoteIssue.externalIssueId] = p.matchedBookUri != null
+        }
+        map
+    }
+    var createGuide by remember { mutableStateOf(initialCreateGuide) }
+
+    val activeMatchesCount = proposals.count { p ->
+        val id = p.remoteIssue.externalIssueId
+        enabledByIssueId[id] == true && !assignedMatches[id].isNullOrBlank()
+    }
+    val ambiguousCount = proposals.count { p ->
+        val id = p.remoteIssue.externalIssueId
+        p.status == MatchStatus.AMBIGUOUS && (enabledByIssueId[id] != true || assignedMatches[id].isNullOrBlank())
+    }
+    val unmatchedCount = proposals.size - activeMatchesCount - ambiguousCount
+    val multiWarnings = remember(proposals) {
+        proposals.mapNotNull { it.multiNumberWarning }.distinct()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Vista previa de linkeo",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$activeMatchesCount matcheados • $ambiguousCount ambiguos • $unmatchedCount sin match",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("link_preview_summary_text")
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (multiWarnings.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("link_preview_multi_warning")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Archivos con varios números:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                multiWarnings.forEach { warn ->
+                                    Text(
+                                        text = warn,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showCreateGuideOption) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { createGuide = !createGuide }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = createGuide,
+                            onCheckedChange = { createGuide = it },
+                            modifier = Modifier.testTag("preview_create_guide_checkbox")
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Crear guía de lectura con estos números",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        items = proposals,
+                        key = { idx, p -> "${p.remoteIssue.externalIssueId}:$idx" }
+                    ) { _, proposal ->
+                        val issueId = proposal.remoteIssue.externalIssueId
+                        val currentAssignedUri = assignedMatches[issueId]
+                        val currentAssignedBook = currentAssignedUri?.let { booksByUri[it] }
+                        val isChecked = enabledByIssueId[issueId] == true && currentAssignedBook != null
+
+                        PreviewProposalRow(
+                            proposal = proposal,
+                            isChecked = isChecked,
+                            assignedBook = currentAssignedBook,
+                            availableBooks = availableBooks,
+                            onToggleChecked = { checked ->
+                                if (checked) {
+                                    val fallbackUri = currentAssignedUri
+                                        ?: proposal.candidateBookUris.firstOrNull()
+                                        ?: availableBooks.firstOrNull()?.documentUri
+                                    if (fallbackUri != null) {
+                                        assignedMatches[issueId] = fallbackUri
+                                        enabledByIssueId[issueId] = true
+                                    }
+                                } else {
+                                    enabledByIssueId[issueId] = false
+                                }
+                            },
+                            onSelectBook = { selectedUri ->
+                                if (selectedUri != null) {
+                                    assignedMatches[issueId] = selectedUri
+                                    enabledByIssueId[issueId] = true
+                                } else {
+                                    assignedMatches.remove(issueId)
+                                    enabledByIssueId[issueId] = false
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val confirmed = HashMap<String, String>()
+                    for (p in proposals) {
+                        val id = p.remoteIssue.externalIssueId
+                        val uri = assignedMatches[id]
+                        if (enabledByIssueId[id] == true && !uri.isNullOrBlank()) {
+                            confirmed[id] = uri
+                        }
+                    }
+                    onConfirm(confirmed, createGuide)
+                },
+                modifier = Modifier.testTag("link_preview_confirm_button")
+            ) {
+                Text("Confirmar y linkear")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("link_preview_cancel_button")
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun PreviewProposalRow(
+    proposal: ComicLinkProposal,
+    isChecked: Boolean,
+    assignedBook: ComicBookEntity?,
+    availableBooks: List<ComicBookEntity>,
+    onToggleChecked: (Boolean) -> Unit,
+    onSelectBook: (String?) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var dropdownOpen by remember { mutableStateOf(false) }
+
+    val statusBadgeColor = when {
+        isChecked && assignedBook != null -> colorScheme.primaryContainer
+        proposal.status == MatchStatus.AMBIGUOUS -> colorScheme.tertiaryContainer
+        else -> colorScheme.surfaceVariant
+    }
+    val statusTextColor = when {
+        isChecked && assignedBook != null -> colorScheme.onPrimaryContainer
+        proposal.status == MatchStatus.AMBIGUOUS -> colorScheme.onTertiaryContainer
+        else -> colorScheme.onSurfaceVariant
+    }
+    val statusLabel = when {
+        isChecked && assignedBook != null -> "Matcheado"
+        proposal.status == MatchStatus.AMBIGUOUS -> "Ambiguo"
+        else -> "Sin match"
+    }
+
+    val sortedCandidates = remember(availableBooks, proposal.candidateBookUris) {
+        val candidateSet = proposal.candidateBookUris.toSet()
+        availableBooks.sortedByDescending { it.documentUri in candidateSet }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Checkbox(
+                    checked = isChecked,
+                    onCheckedChange = onToggleChecked,
+                    modifier = Modifier.testTag("proposal_checkbox_${proposal.remoteIssue.externalIssueId}")
+                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (proposal.remoteIssue.issueNumber.isNotBlank()) {
+                        Text(
+                            text = "#${proposal.remoteIssue.issueNumber}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = proposal.remoteIssue.displayTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = statusBadgeColor,
+                    modifier = Modifier.padding(start = 4.dp)
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusTextColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    onClick = { dropdownOpen = true },
+                    shape = RoundedCornerShape(6.dp),
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("proposal_dropdown_${proposal.remoteIssue.externalIssueId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (isChecked && assignedBook != null) {
+                                assignedBook.fileName
+                            } else if (proposal.status == MatchStatus.AMBIGUOUS && assignedBook == null) {
+                                "Elegir entre ${proposal.candidateBookUris.size} archivos candidatos"
+                            } else {
+                                "Sin archivo asignado"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isChecked && assignedBook != null) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowDropDown,
+                            contentDescription = "Elegir archivo",
+                            tint = colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = dropdownOpen,
+                    onDismissRequest = { dropdownOpen = false },
+                    modifier = Modifier.heightIn(max = 280.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Ninguno (no linkear)", style = MaterialTheme.typography.bodySmall) },
+                        onClick = {
+                            onSelectBook(null)
+                            dropdownOpen = false
+                        }
+                    )
+                    sortedCandidates.forEach { candidateBook ->
+                        val isSelected = isChecked && candidateBook.documentUri == assignedBook?.documentUri
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = candidateBook.fileName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Outlined.Check, null, tint = colorScheme.primary) }
+                            } else null,
+                            onClick = {
+                                onSelectBook(candidateBook.documentUri)
+                                dropdownOpen = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

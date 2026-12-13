@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Explore
@@ -74,6 +75,7 @@ fun CollectionScreen(
     onToggleGroupExpanded: (String) -> Unit,
     onExpandAll: () -> Unit,
     onCollapseAll: () -> Unit,
+    onOpenComicDetail: (CollectionComicEntity) -> Unit = {},
     onOpenComicEditor: (CollectionComicEntity) -> Unit,
     onCloseComicEditor: () -> Unit,
     onOpenAddDialog: () -> Unit,
@@ -359,7 +361,8 @@ fun CollectionScreen(
                                     ) { comic ->
                                         CollectionComicRow(
                                             comic = comic,
-                                            onClick = { onOpenComicEditor(comic) }
+                                            onClick = { onOpenComicDetail(comic) },
+                                            onEditClick = { onOpenComicEditor(comic) }
                                         )
                                     }
                                 }
@@ -530,7 +533,8 @@ private fun CollectionGuideHeaderCard(
 @Composable
 private fun CollectionComicRow(
     comic: CollectionComicEntity,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onEditClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
@@ -546,8 +550,8 @@ private fun CollectionComicRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CollectionCoverThumbnail(
@@ -586,6 +590,16 @@ private fun CollectionComicRow(
                 )
             }
             CollectionStatusBadge(status = comic.statusEnum())
+            IconButton(
+                onClick = onEditClick,
+                modifier = Modifier.testTag("collection_comic_edit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = "Editar ${comic.title}",
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
