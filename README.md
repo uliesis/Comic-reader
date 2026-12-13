@@ -1,161 +1,109 @@
 # PanelFlow
 
-**English** · [Español](#español)
+A comic reader for Android. Read your CBZ, CBR and PDF files the way you want, page by page or panel by panel.
 
-PanelFlow is a CBZ and CBR comic reader for Android. It reads files from folders on your device — no account, no cloud, nothing is uploaded anywhere.
+Vibe-coded with Google AI Studio: I built it by telling AI what I wanted and testing it by reading comics. (Tested on a TCL 70 and a Bigme B7 reader)
 
-## Library
+## Features
 
-- Link one or more folders and the app scans them for comics.
-- Covers and reading progress are saved, so you can stop mid-issue and pick it up later.
-- The app opens on the **Reading** tab, with the comics you have in progress.
-- Files can be deleted from inside the app. It requests the storage permissions needed to read and delete files.
-- If Android revokes a folder permission, the app asks you to link the folder again. Your progress is kept.
+**Library**
+- Read CBZ, CBR (RAR4 and RAR5) and PDF as comics.
+- Add folders and build your library from them, with covers and reading progress saved.
+- Automatic virtual series: comics are grouped by series from the file name, without moving or renaming files. Each series shows its cover, count and progress, and you can fix the grouping by hand.
+- Search your library by series and number.
+- WebP covers are generated when you scan a folder, only for comics that don't have one.
+- Select several comics at once to assign them to a series in one go, or to delete them.
+- Search when you assign a comic to a series.
 
-## Reading
+![Library](screenshots/library.png)
 
-- Comics open in full page mode by default.
-- Swiping turns the page with an effect that follows your finger. In Panel by Panel mode the page change uses a different, more pronounced effect.
-- Volume buttons turn pages.
-- Double tap zooms in, double tap again zooms back out. Pinch zoom also works.
-- Panel by Panel can be turned off from inside the reader to go back to normal full page reading, without leaving the comic.
+![Reading](screenshots/reading.png)
 
-### Comic vs Manga order
+**Reading**
+- Full page reading, with a full page before and after panel mode.
+- Book page turn: the page curls like a real book page, with a translucent back.
+- Panel by panel mode (Guided View) with a manual panel editor saved per comic.
+- Page selector: see all pages as thumbnails and jump to any of them, or type the page number you want.
+- Set the current page as cover from Settings.
+- Sequence numbers are shown by default.
+- Comic order LTR and manga order RTL, set per comic.
+- Volume buttons to change page, double tap and pinch to zoom, and keep screen on by default.
+- Theater Dimming for reading at night.
+- E-ink mode: black and white, high contrast, no animations, with anti-ghosting flash.
+- Fast import and opening, even for large comics of around 500 pages.
 
-- **Comic:** left to right
-- **Manga:** right to left
+![Panel by panel](screenshots/panel-by-panel.png)
 
-The order can be set per comic in the library or changed while reading. It affects page order and panel order.
+![Panel focus](screenshots/panel-focus.png)
 
-### Panel by Panel
+**Default Reader Preferences**
+- Reading Mode: Full Page or Panel by Panel.
+- Book Type and Panel Order: Comic (Left to Right) or Manga (Right to Left).
+- Double-Tap Zoom Level: 1.5x, 2x, 2.5x or 3x.
+- Page Turn Animation: Book Page or None.
+- Panel-by-Panel Transition: Animated or Instant.
+- Appearance (Material You): System, Light or Dark.
 
-Panel by Panel detects the panels on each page and moves through them one by one:
+![Default Reader Preferences](screenshots/default-reader-preferences.png)
 
-- The full page is shown before the first panel.
-- Panels are shown in reading order.
-- The full page is shown again after the last panel, before moving to the next page.
-- Double tapping a panel zooms in further on it; double tapping again returns to the panel view.
-- Wide panels can be auto-rotated to landscape from Settings.
-- **Theater Dimming** darkens everything outside the current panel, with no border or outline around it.
+**Old scans**
+- Scan improvement per comic, in its Settings: Original, Clean and Old paper presets, plus a contrast slider. It does not change the file and it does not create copies.
 
-### Editing panels manually
-
-In Panel by Panel mode, the panels on the current page can be edited, starting from the ones detected automatically:
-
-- **Left / Right / Up / Down** — move the selected panel
-- **Smaller / Bigger** — resize the selected panel proportionally
-- **Behind / Front** — move the selected panel one position back / forward in the reading order
-- **Delete** — delete the selected panel
-- **Redetect** — detect the panels on the page again
-- **Save panels** — save the manual layout
-- **Close** — close the editor and return to reading
-
-Saved layouts are kept per comic and are loaded again when you reopen it.
-
-## E-ink mode
-
-Available in Settings:
-
-- Black and white, high contrast display for pages and interface (inverted in dark mode).
-- No animations: pages and panels change instantly.
-- A refresh flash on every page or panel change to reduce ghosting.
-
-There is also a separate setting to keep the screen on while reading, enabled by default.
-
-## Formats
-
-- **CBZ** — fully supported.
-- **CBR** — supported for standard RAR archives (RAR4 and earlier). RAR5 or password-protected CBR files can't be opened by the built-in extractor; the app shows a notice suggesting you convert them to CBZ.
-
-## Tech
-
-Kotlin + Jetpack Compose. Panel detection runs on-device with a YOLO model (`manga_panel_detector` in assets). Pages never leave your device.
-
-**"Vibe-coded with Google AI Studio: I built it by telling AI what I wanted and testing it by reading comics. (Tested on a TCL 70 and a Bigme B7 reader)"**
-
-### Screenshots
-
-<img width="338" height="600" alt="ss4" src="https://github.com/user-attachments/assets/c7172909-46cc-4afb-9ae4-4c819e0c5e3b" />   <img width="338" height="600" alt="ss3" src="https://github.com/user-attachments/assets/e28d4496-b94a-472f-9d19-9be0c09a4e4c" />
-
-<img width="338" height="600" alt="ss2" src="https://github.com/user-attachments/assets/b07bd1fd-c58a-43f1-9cf0-ba4c71dcf7f1" />   <img width="338" height="600" alt="ss1" src="https://github.com/user-attachments/assets/db895bd0-e610-450a-931f-cca8f61471c6" />
+**Updates**
+- Auto-update for the release version: the app checks GitHub for a new version, tells you, and lets you download and install it from the app. You can also check manually in Settings, where you can see the real installed version.
 
 ---
 
-## Español
+# PanelFlow
 
-PanelFlow es un lector de cómics CBZ y CBR para Android. Lee los archivos desde carpetas de tu dispositivo — sin cuentas, sin nube, sin subir nada a ningún lado.
+Un lector de cómics para Android. Lee tus archivos CBZ, CBR y PDF como tú quieras, página por página o panel por panel.
 
-### Biblioteca
+Hecho con Google AI Studio contándole a la IA lo que quería y probándolo leyendo cómics. (Probado en un TCL 70 y en un lector Bigme B7)
 
-- Enlaza una o varias carpetas y la app busca los cómics que haya en ellas.
-- Las portadas y el progreso de lectura se guardan, así que puedes dejar un número a medias y retomarlo después.
-- La app abre en la pestaña **Reading**, con los cómics que tienes en curso.
-- Los archivos se pueden borrar desde dentro de la app. Pide los permisos de almacenamiento necesarios para leer y borrar archivos.
-- Si Android quita el permiso de una carpeta, la app te pide enlazarla de nuevo. Tu progreso se conserva.
+## Funciones
 
-### Lectura
+**Biblioteca**
+- Lee CBZ, CBR (RAR4 y RAR5) y PDF como cómics.
+- Añade carpetas y arma tu biblioteca desde ellas, con portadas y progreso guardados.
+- Series virtuales automáticas: los cómics se agrupan por serie desde el nombre del archivo, sin mover ni renombrar nada. Cada serie muestra su portada, cuántos tiene y su progreso, y puedes corregir la agrupación a mano.
+- Buscador por serie y número.
+- Las portadas WebP se generan al escanear la carpeta, solo para los cómics que no tienen una.
+- Selecciona varios cómics a la vez para asignarlos a una serie de un jalón, o para borrarlos.
+- Buscador al asignar un cómic a una serie.
 
-- Los cómics abren en página completa por defecto.
-- Al deslizar, el cambio de página sigue el movimiento de tu dedo. En modo Panel por panel el cambio de página usa un efecto distinto, más vistoso.
-- Los botones de volumen pasan las páginas.
-- Doble toque para hacer zoom y otro doble toque para regresar. También funciona pellizcar.
-- El modo Panel por panel se puede desactivar desde el propio lector para volver a la página completa normal, sin salir del cómic.
+![Library](screenshots/library.png)
 
-#### Cómic vs Manga
+![Reading](screenshots/reading.png)
 
-- **Cómic:** de izquierda a derecha
-- **Manga:** de derecha a izquierda
+**Lectura**
+- Lectura en página completa, con página completa antes y después del modo panel.
+- Volteo de página como libro: la hoja se curva como una página de papel real, con el reverso translúcido.
+- Modo panel a panel (Guided View) con editor manual de paneles guardado por cómic.
+- Selector de páginas: se ven todas en miniatura para ir a la que quieras, o puedes escribir el número de página.
+- Poner la página actual como portada desde Ajustes.
+- Los números de secuencia se muestran por defecto.
+- Orden cómic LTR y manga RTL, por cómic.
+- Botones de volumen para cambiar de página, doble toque y pellizco para zoom, y pantalla siempre encendida por defecto.
+- Theater Dimming para leer de noche.
+- Modo tinta electrónica: blanco y negro, alto contraste, sin animaciones, con flash anti-ghosting.
+- Importación y apertura rápidas, incluso en cómics grandes de unas 500 páginas.
 
-El orden se puede poner por cómic desde la biblioteca o cambiarlo mientras lees. Afecta el orden de las páginas y el de los paneles.
+![Panel by panel](screenshots/panel-by-panel.png)
 
-#### Panel por panel
+![Panel focus](screenshots/panel-focus.png)
 
-El modo Panel por panel detecta los paneles de cada página y avanza de uno en uno:
+**Preferencias por defecto del lector**
+- Modo de lectura: Full Page o Panel by Panel.
+- Tipo de libro y orden de paneles: Comic (de izquierda a derecha) o Manga (de derecha a izquierda).
+- Nivel de zoom con doble toque: 1.5x, 2x, 2.5x o 3x.
+- Animación de cambio de página: Book Page o None.
+- Transición panel a panel: Animated o Instant.
+- Apariencia (Material You): System, Light o Dark.
 
-- La página completa se muestra antes del primer panel.
-- Los paneles se muestran en orden de lectura.
-- La página completa se muestra de nuevo después del último panel, antes de pasar a la siguiente página.
-- Con doble toque sobre un panel se amplía más; con otro doble toque regresa a la vista del panel.
-- Los paneles anchos se pueden girar automáticamente a horizontal desde Ajustes.
-- **Theater Dimming** oscurece todo lo que está fuera del panel actual, sin borde ni contorno alrededor.
+![Default Reader Preferences](screenshots/default-reader-preferences.png)
 
-### Editar paneles a mano
+**Escaneos viejos**
+- Mejora de escaneo por cómic, en sus Ajustes: presets Original, Limpio y Papel viejo, más un deslizador de contraste. No modifica el archivo ni crea copias.
 
-En modo Panel por panel se pueden editar los paneles de la página actual, partiendo de los detectados automáticamente:
-
-- **Left / Right / Up / Down** — mover el panel seleccionado
-- **Smaller / Bigger** — cambiar el tamaño del panel seleccionado, de forma proporcional
-- **Behind / Front** — mover el panel seleccionado una posición atrás / adelante en el orden de lectura
-- **Delete** — borrar el panel seleccionado
-- **Redetect** — volver a detectar los paneles de la página
-- **Save panels** — guardar la configuración manual
-- **Close** — cerrar el editor y volver a la lectura
-
-La configuración guardada se conserva por cómic y se carga de nuevo al abrirlo.
-
-### Modo tinta electrónica
-
-Disponible en Ajustes:
-
-- Visualización en blanco y negro de alto contraste para páginas e interfaz (invertida en modo oscuro).
-- Sin animaciones: las páginas y los paneles cambian al instante.
-- Un parpadeo de refresco en cada cambio de página o panel para reducir el ghosting.
-
-Aparte, hay una opción para mantener la pantalla encendida mientras lees, activada por defecto.
-
-### Formatos
-
-- **CBZ** — compatible por completo.
-- **CBR** — compatible con archivos RAR estándar (RAR4 y anteriores). Los CBR en RAR5 o con contraseña no se pueden abrir con el extractor integrado; la app muestra un aviso sugiriendo convertirlos a CBZ.
-
-### Tecnología
-
-Kotlin + Jetpack Compose. La detección de paneles se hace en el dispositivo con un modelo YOLO (`manga_panel_detector` en assets). Las páginas no salen de tu dispositivo.
-
-**"Hecha con vibe coding en Google AI Studio: la construí diciéndole a la IA lo que quería y probándola leyendo cómics." (probada en un tcl 70 y en un lector bigme b7)**
-
-### Screenshots
-
-<img width="338" height="600" alt="ss4" src="https://github.com/user-attachments/assets/c7172909-46cc-4afb-9ae4-4c819e0c5e3b" />   <img width="338" height="600" alt="ss3" src="https://github.com/user-attachments/assets/e28d4496-b94a-472f-9d19-9be0c09a4e4c" />
-
-<img width="338" height="600" alt="ss2" src="https://github.com/user-attachments/assets/b07bd1fd-c58a-43f1-9cf0-ba4c71dcf7f1" />   <img width="338" height="600" alt="ss1" src="https://github.com/user-attachments/assets/db895bd0-e610-450a-931f-cca8f61471c6" />
+**Actualizaciones**
+- Auto-actualización para la versión release: la app revisa en GitHub si hay una versión nueva, te avisa y te deja descargarla e instalarla desde la app. También puedes revisarla a mano en Ajustes, donde se ve la versión real instalada.
