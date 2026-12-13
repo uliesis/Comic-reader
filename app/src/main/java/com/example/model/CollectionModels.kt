@@ -39,10 +39,9 @@ enum class CollectionReadFilter(val label: String) {
     ALL("Ver todos")
 }
 
-enum class GuideVisibilityFilter(val label: String) {
-    UNREAD_ONLY("Activas"),
-    READ_ONLY("Leídas"),
-    ALL("Todas")
+enum class CollectionReadingFilter(val label: String) {
+    ALL("Todas"),
+    ONLY_READING("Solo leyendo")
 }
 
 enum class GuideStepsFilter(val label: String) {

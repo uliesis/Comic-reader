@@ -58,7 +58,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
@@ -157,7 +157,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
 
-private enum class LibraryTab(
+enum class LibraryTab(
     val label: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
@@ -165,7 +165,7 @@ private enum class LibraryTab(
 ) {
     READING("Reading", Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
     LIBRARY("Library", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
-    EXPLORE("Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_tab_explore"),
+    COLLECTION("Colección", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
     SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_tab_search"),
     FOLDERS("Folders", Icons.Filled.Folder, Icons.Outlined.FolderOpen, "nav_tab_folders")
 }
@@ -231,13 +231,15 @@ fun LibraryScreen(
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit = { _, _, _, _ -> },
     onCancelImport: () -> Unit = {},
     onOpenStats: () -> Unit = {},
-    onOpenCollection: () -> Unit = {},
+    onOpenExplore: () -> Unit = {},
     onOpenGuides: () -> Unit = {},
+    pendingTabSelection: LibraryTab? = null,
+    onConsumePendingTabSelection: () -> Unit = {},
     onSaveComicVineApiKey: (String) -> Unit = {},
     onClearComicVineApiKey: () -> Unit = {},
     onUpdateCollectionComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onDeleteCollectionComic: (Long) -> Unit = {},
-    exploreContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
+    collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -257,6 +259,13 @@ fun LibraryScreen(
             emptyList()
         } else {
             state.books.filter { it.documentUri in state.selectedBookUris }
+        }
+    }
+
+    LaunchedEffect(pendingTabSelection) {
+        if (pendingTabSelection != null) {
+            activeTab = pendingTabSelection
+            onConsumePendingTabSelection()
         }
     }
 
@@ -448,14 +457,14 @@ fun LibraryScreen(
                             onOpenBookSetup = onOpenBookSetup,
                             onRequestCover = onRequestCover,
                             onGoToLibrary = { activeTab = LibraryTab.LIBRARY },
-                            onOpenCollection = onOpenCollection,
+                            onOpenExplore = onOpenExplore,
                             onOpenGuides = onOpenGuides,
                             onOpenCollectionComicEditor = { editingCollectionComic = it }
                         )
                     }
 
-                    LibraryTab.EXPLORE -> {
-                        exploreContent(
+                    LibraryTab.COLLECTION -> {
+                        collectionContent(
                             { showPrefsSheet = true },
                             { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
@@ -2202,7 +2211,7 @@ private fun ReadingTabContent(
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit,
     onGoToLibrary: () -> Unit,
-    onOpenCollection: () -> Unit = {},
+    onOpenExplore: () -> Unit = {},
     onOpenGuides: () -> Unit = {},
     onOpenCollectionComicEditor: (CollectionComicEntity) -> Unit = {}
 ) {
@@ -2240,19 +2249,19 @@ private fun ReadingTabContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onOpenCollection,
+                            onClick = onOpenExplore,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .testTag("home_open_collection_button")
+                                .testTag("home_open_explore_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CollectionsBookmark,
+                                imageVector = Icons.Outlined.Explore,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Colección")
+                            Text("Explorar")
                         }
                         OutlinedButton(
                             onClick = onOpenGuides,

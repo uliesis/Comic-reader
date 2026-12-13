@@ -12,7 +12,6 @@ import com.example.data.repository.CollectionRepository
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
 import com.example.model.GuideStepsFilter
-import com.example.model.GuideVisibilityFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,14 +34,15 @@ data class ReadingGuideNode(
 
 @Immutable
 data class ReadingGuidePublisherNode(
+    val publisherKey: String,
     val publisherName: String,
-    val guides: List<ReadingGuideNode>
+    val guides: List<ReadingGuideNode>,
+    val isExpanded: Boolean
 )
 
 @Immutable
 data class ReadingGuidesUiState(
     val publisherTree: List<ReadingGuidePublisherNode> = emptyList(),
-    val guideFilter: GuideVisibilityFilter = GuideVisibilityFilter.UNREAD_ONLY,
     val stepsFilter: GuideStepsFilter = GuideStepsFilter.UNREAD,
     val totalGuidesCount: Int = 0,
     val completedGuidesCount: Int = 0,
@@ -60,9 +60,9 @@ class ReadingGuidesViewModel(
 
     constructor(application: Application) : this(application, CollectionRepository(application))
 
-    private val guideFilter = MutableStateFlow(GuideVisibilityFilter.UNREAD_ONLY)
     private val stepsFilter = MutableStateFlow(GuideStepsFilter.UNREAD)
-    // Guides are collapsed by default
+    // Guides are collapsed by default; editorials can also be collapsed/expanded
+    private val collapsedPublisherKeys = MutableStateFlow<Set<String>>(emptySet())
     private val expandedGuideIds = MutableStateFlow<Set<Long>>(emptySet())
     private val guidesShowingReadSteps = MutableStateFlow<Set<Long>>(emptySet())
     private val editingComicId = MutableStateFlow<Long?>(null)
@@ -71,31 +71,23 @@ class ReadingGuidesViewModel(
     private val statusMessage = MutableStateFlow<String?>(null)
 
     private data class GuideControls(
-        val guideFilter: GuideVisibilityFilter,
         val stepsFilter: GuideStepsFilter,
+        val collapsedPublishers: Set<String>,
         val expandedIds: Set<Long>,
-        val perGuideShowRead: Set<Long>,
-        val editingComicId: Long?,
-        val showCreateGuide: Boolean,
-        val addStepGuideId: Long?,
-        val message: String?
+        val perGuideShowRead: Set<Long>
     )
 
     private val filterControlsFlow = combine(
-        guideFilter,
         stepsFilter,
+        collapsedPublisherKeys,
         expandedGuideIds,
         guidesShowingReadSteps
-    ) { gf, sf, exp, showRead ->
+    ) { sf, collapsedPubs, exp, showRead ->
         GuideControls(
-            guideFilter = gf,
             stepsFilter = sf,
+            collapsedPublishers = collapsedPubs,
             expandedIds = exp,
-            perGuideShowRead = showRead,
-            editingComicId = null,
-            showCreateGuide = false,
-            addStepGuideId = null,
-            message = null
+            perGuideShowRead = showRead
         )
     }
 
@@ -123,8 +115,8 @@ class ReadingGuidesViewModel(
         val treeResult = buildGuidesTree(
             guides = guides,
             steps = steps,
-            guideFilter = controls.guideFilter,
             stepsFilter = controls.stepsFilter,
+            collapsedPublisherKeys = controls.collapsedPublishers,
             expandedGuideIds = controls.expandedIds,
             guidesShowingReadSteps = controls.perGuideShowRead
         )
@@ -134,7 +126,6 @@ class ReadingGuidesViewModel(
 
         ReadingGuidesUiState(
             publisherTree = treeResult.first,
-            guideFilter = controls.guideFilter,
             stepsFilter = controls.stepsFilter,
             totalGuidesCount = guides.size,
             completedGuidesCount = treeResult.second,
@@ -150,12 +141,14 @@ class ReadingGuidesViewModel(
         initialValue = ReadingGuidesUiState()
     )
 
-    fun setGuideFilter(filter: GuideVisibilityFilter) {
-        guideFilter.value = filter
-    }
-
     fun setStepsFilter(filter: GuideStepsFilter) {
         stepsFilter.value = filter
+    }
+
+    fun togglePublisherExpanded(publisherKey: String) {
+        collapsedPublisherKeys.update { current ->
+            if (publisherKey in current) current - publisherKey else current + publisherKey
+        }
     }
 
     fun toggleGuideExpanded(guideId: Long) {
@@ -165,6 +158,7 @@ class ReadingGuidesViewModel(
     }
 
     fun expandAllGuides() {
+        collapsedPublisherKeys.value = emptySet()
         val visibleIds = uiState.value.publisherTree
             .flatMap { it.guides }
             .mapTo(LinkedHashSet()) { it.guide.id }
@@ -173,6 +167,9 @@ class ReadingGuidesViewModel(
 
     fun collapseAllGuides() {
         expandedGuideIds.value = emptySet()
+        val visiblePubs = uiState.value.publisherTree
+            .mapTo(LinkedHashSet()) { it.publisherKey }
+        collapsedPublisherKeys.value = visiblePubs
     }
 
     fun toggleShowReadStepsForGuide(guideId: Long) {
@@ -264,6 +261,8 @@ class ReadingGuidesViewModel(
     fun createManualGuide(name: String, publisher: String, seriesName: String) {
         viewModelScope.launch {
             val id = repository.createManualGuide(name = name, publisher = publisher, seriesName = seriesName)
+            val pubKey = publisher.trim().ifBlank { "Sin editorial" }.lowercase()
+            collapsedPublisherKeys.update { it - pubKey }
             showCreateGuideDialog.value = false
             expandedGuideIds.update { it + id }
             statusMessage.value = "Guía creada"
@@ -321,10 +320,10 @@ class ReadingGuidesViewModel(
         fun buildGuidesTree(
             guides: List<ReadingGuideEntity>,
             steps: List<ReadingGuideStepEntity>,
-            guideFilter: GuideVisibilityFilter,
             stepsFilter: GuideStepsFilter,
-            expandedGuideIds: Set<Long>,
-            guidesShowingReadSteps: Set<Long>
+            collapsedPublisherKeys: Set<String> = emptySet(),
+            expandedGuideIds: Set<Long> = emptySet(),
+            guidesShowingReadSteps: Set<Long> = emptySet()
         ): Pair<List<ReadingGuidePublisherNode>, Int> {
             val stepsByGuide = steps.groupBy { it.guideId }
             var completedCount = 0
@@ -338,19 +337,18 @@ class ReadingGuidesViewModel(
                 val isCompleted = totalSteps > 0 && readCount >= totalSteps
                 if (isCompleted) completedCount++
 
-                val matchesGuideVisibility = when (guideFilter) {
-                    GuideVisibilityFilter.UNREAD_ONLY -> !isCompleted
-                    GuideVisibilityFilter.READ_ONLY -> isCompleted
-                    GuideVisibilityFilter.ALL -> true
+                val matchesFilter = when (stepsFilter) {
+                    GuideStepsFilter.UNREAD -> !isCompleted
+                    GuideStepsFilter.READ -> isCompleted || readCount > 0
+                    GuideStepsFilter.ALL -> true
                 }
-                if (!matchesGuideVisibility) continue
+                if (!matchesFilter) continue
 
                 val perGuideShowRead = guide.id in guidesShowingReadSteps
-                val visibleSteps = when {
-                    stepsFilter == GuideStepsFilter.ALL -> guideSteps
-                    stepsFilter == GuideStepsFilter.READ -> guideSteps.filter { it.isRead }
-                    perGuideShowRead -> guideSteps
-                    else -> guideSteps.filter { !it.isRead }
+                val visibleSteps = when (stepsFilter) {
+                    GuideStepsFilter.ALL -> guideSteps
+                    GuideStepsFilter.READ -> guideSteps.filter { it.isRead }
+                    GuideStepsFilter.UNREAD -> if (perGuideShowRead) guideSteps else guideSteps.filter { !it.isRead }
                 }
 
                 matchedNodes.add(
@@ -385,11 +383,14 @@ class ReadingGuidesViewModel(
             val tree = byPublisher.entries
                 .sortedWith { a, b -> NaturalOrderComparator.compare(a.key, b.key) }
                 .map { (pub, list) ->
+                    val pubKey = pub.lowercase()
                     ReadingGuidePublisherNode(
+                        publisherKey = pubKey,
                         publisherName = pub,
                         guides = list.sortedWith { a, b ->
                             NaturalOrderComparator.compare(a.guide.name, b.guide.name)
-                        }
+                        },
+                        isExpanded = pubKey !in collapsedPublisherKeys
                     )
                 }
             return tree to completedCount

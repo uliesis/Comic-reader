@@ -14,10 +14,10 @@ import com.example.data.remote.MissingComicVineApiKeyException
 import com.example.data.repository.CollectionRepository
 import com.example.model.CollectionFormat
 import com.example.model.CollectionReadFilter
+import com.example.model.CollectionReadingFilter
 import com.example.model.CollectionStatus
 import com.example.model.ExploreSource
 import com.example.model.GuideStepsFilter
-import com.example.model.GuideVisibilityFilter
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
 import com.example.ui.collection.CollectionViewModel
@@ -34,8 +34,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class CollectionAndGuidesTest {
 
     private lateinit var context: Context
@@ -288,18 +290,29 @@ class CollectionAndGuidesTest {
             seriesName = "Saga"
         )
 
-        // 1. Guides collapsed by default
+        // 1. Guides collapsed by default; publisher collapsible too
         val guides0 = db.collectionDao().observeAllGuides().first()
         val steps0 = db.collectionDao().observeAllGuideSteps().first()
         val (treeCollapsed, _) = ReadingGuidesViewModel.buildGuidesTree(
             guides = guides0,
             steps = steps0,
-            guideFilter = GuideVisibilityFilter.UNREAD_ONLY,
             stepsFilter = GuideStepsFilter.UNREAD,
+            collapsedPublisherKeys = emptySet(),
             expandedGuideIds = emptySet(),
             guidesShowingReadSteps = emptySet()
         )
+        assertTrue(treeCollapsed.first().isExpanded)
         assertFalse(treeCollapsed.first().guides.first().isExpanded)
+
+        val (pubCollapsedTree, _) = ReadingGuidesViewModel.buildGuidesTree(
+            guides = guides0,
+            steps = steps0,
+            stepsFilter = GuideStepsFilter.UNREAD,
+            collapsedPublisherKeys = setOf("image comics"),
+            expandedGuideIds = emptySet(),
+            guidesShowingReadSteps = emptySet()
+        )
+        assertFalse(pubCollapsedTree.first().isExpanded)
 
         // 2. "Marcar como leyendo" on unlinked step creates comic in LEYENDO without touching isRead
         repo.toggleStepReading(step1Id, markAsReading = true)
@@ -340,13 +353,12 @@ class CollectionAndGuidesTest {
         )
         assertTrue(db.collectionDao().getStepById(step1Id)!!.isRead)
 
-        // 5. All steps read -> guide hidden in UNREAD_ONLY, visible in READ_ONLY with isCompleted = true
+        // 5. All steps read -> guide hidden in UNREAD ("Sin leer"), visible in READ & ALL with isCompleted = true
         val guidesDone = db.collectionDao().observeAllGuides().first()
         val stepsDone = db.collectionDao().observeAllGuideSteps().first()
         val (activeTree, completedCount) = ReadingGuidesViewModel.buildGuidesTree(
             guides = guidesDone,
             steps = stepsDone,
-            guideFilter = GuideVisibilityFilter.UNREAD_ONLY,
             stepsFilter = GuideStepsFilter.UNREAD,
             expandedGuideIds = emptySet(),
             guidesShowingReadSteps = emptySet()
@@ -354,22 +366,142 @@ class CollectionAndGuidesTest {
         assertEquals(0, activeTree.size)
         assertEquals(1, completedCount)
 
-        val (readTree, _) = ReadingGuidesViewModel.buildGuidesTree(
+        val (readOnlyTree, _) = ReadingGuidesViewModel.buildGuidesTree(
             guides = guidesDone,
             steps = stepsDone,
-            guideFilter = GuideVisibilityFilter.READ_ONLY,
+            stepsFilter = GuideStepsFilter.READ,
+            expandedGuideIds = setOf(guideId),
+            guidesShowingReadSteps = emptySet()
+        )
+        assertEquals(1, readOnlyTree.size)
+        assertTrue(readOnlyTree.first().guides.first().isCompleted)
+
+        val (allTree, _) = ReadingGuidesViewModel.buildGuidesTree(
+            guides = guidesDone,
+            steps = stepsDone,
             stepsFilter = GuideStepsFilter.ALL,
             expandedGuideIds = setOf(guideId),
             guidesShowingReadSteps = emptySet()
         )
-        assertEquals(1, readTree.size)
-        assertTrue(readTree.first().guides.first().isCompleted)
+        assertEquals(1, allTree.size)
+        assertTrue(allTree.first().guides.first().isCompleted)
 
         // 6. Collection default HIDE_READ hides both LEIDO comics; ONLY_READ & ALL show them
         val allCol = db.collectionDao().getAllComicsOnce()
-        assertTrue(CollectionViewModel.buildCollectionTree(allCol, CollectionReadFilter.HIDE_READ, "").isEmpty())
-        assertEquals(1, CollectionViewModel.buildCollectionTree(allCol, CollectionReadFilter.ONLY_READ, "").size)
-        assertEquals(2, CollectionViewModel.buildCollectionTree(allCol, CollectionReadFilter.ALL, "").first().totalComicsCount)
+        assertTrue(
+            CollectionViewModel.buildCollectionTree(
+                comics = allCol,
+                guides = guidesDone,
+                steps = stepsDone,
+                readFilter = CollectionReadFilter.HIDE_READ
+            ).isEmpty()
+        )
+        assertEquals(
+            1,
+            CollectionViewModel.buildCollectionTree(
+                comics = allCol,
+                guides = guidesDone,
+                steps = stepsDone,
+                readFilter = CollectionReadFilter.ONLY_READ
+            ).size
+        )
+        assertEquals(
+            2,
+            CollectionViewModel.buildCollectionTree(
+                comics = allCol,
+                guides = guidesDone,
+                steps = stepsDone,
+                readFilter = CollectionReadFilter.ALL
+            ).first().totalComicsCount
+        )
+    }
+
+    @Test
+    fun collectionTree_groupsEditorialGuideIssue_collapsedByDefault_andOnlyReadingFilter() = runBlocking {
+        val repo = CollectionRepository(context, db, keyStore, CatalogMetadataClient(FakeCatalogHttpExecutor()))
+        keyStore.saveComicVineApiKey("valid-key")
+
+        val series = RemoteSeriesSummary(
+            source = ExploreSource.COMIC_VINE,
+            externalId = "4050",
+            title = "Saga",
+            publisher = "Image Comics",
+            startYear = "2012",
+            issueCount = 3,
+            coverUrl = "https://img.example/saga.jpg"
+        )
+        val detail = repo.fetchSeriesDetailFiltered(series)
+        val importRes = repo.importRemoteIssues(series, detail.allRemoteIssues, createGuide = true)
+        val guideId = importRes.createdGuideId!!
+
+        // Also add a manual unlinked comic in another publisher
+        repo.addManualComic(
+            title = "Watchmen #1",
+            issueNumber = "1",
+            publisher = "DC Comics",
+            seriesName = "Watchmen",
+            format = CollectionFormat.TOMO,
+            status = CollectionStatus.LO_QUIERO,
+            customCoverUrl = null
+        )
+
+        val comics0 = db.collectionDao().getAllComicsOnce()
+        val guides0 = db.collectionDao().observeAllGuides().first()
+        val steps0 = db.collectionDao().observeAllGuideSteps().first()
+
+        // Default tree: all publishers and all guides are collapsed, issues ordered 1, 1.5, 10
+        val defaultTree = CollectionViewModel.buildCollectionTree(
+            comics = comics0,
+            guides = guides0,
+            steps = steps0,
+            readFilter = CollectionReadFilter.HIDE_READ,
+            readingFilter = CollectionReadingFilter.ALL
+        )
+        assertEquals(listOf("DC Comics", "Image Comics"), defaultTree.map { it.publisherName })
+        assertTrue(defaultTree.none { it.isExpanded })
+        assertTrue(defaultTree.flatMap { it.guideNodes }.none { it.isExpanded })
+
+        val imageNode = defaultTree.first { it.publisherName == "Image Comics" }
+        assertEquals(1, imageNode.guideNodes.size)
+        val sagaGuideNode = imageNode.guideNodes.first()
+        assertTrue(sagaGuideNode.isReadingGuide)
+        assertEquals("Saga", sagaGuideNode.groupName)
+        assertEquals(listOf("1", "1.5", "10"), sagaGuideNode.comics.map { it.issueNumber })
+
+        // Mark issue #1.5 as LEYENDO via guide step
+        val step15 = steps0.first { it.issueNumber == "1.5" }
+        repo.toggleStepReading(step15.id, markAsReading = true)
+
+        val comics1 = db.collectionDao().getAllComicsOnce()
+        val steps1 = db.collectionDao().observeAllGuideSteps().first()
+
+        // ONLY_READING shows only Image Comics -> Saga -> #1.5
+        val onlyReadingTree = CollectionViewModel.buildCollectionTree(
+            comics = comics1,
+            guides = guides0,
+            steps = steps1,
+            readFilter = CollectionReadFilter.HIDE_READ,
+            readingFilter = CollectionReadingFilter.ONLY_READING,
+            expandedPublisherKeys = setOf("image comics"),
+            expandedGroupKeys = setOf("guide:$guideId|image comics")
+        )
+        assertEquals(1, onlyReadingTree.size)
+        assertEquals("Image Comics", onlyReadingTree.first().publisherName)
+        assertTrue(onlyReadingTree.first().isExpanded)
+        assertEquals(1, onlyReadingTree.first().guideNodes.size)
+        assertTrue(onlyReadingTree.first().guideNodes.first().isExpanded)
+        assertEquals(listOf("1.5"), onlyReadingTree.first().guideNodes.first().comics.map { it.issueNumber })
+
+        // Switching back to ALL restores all comics across both publishers
+        val restoredTree = CollectionViewModel.buildCollectionTree(
+            comics = comics1,
+            guides = guides0,
+            steps = steps1,
+            readFilter = CollectionReadFilter.HIDE_READ,
+            readingFilter = CollectionReadingFilter.ALL
+        )
+        assertEquals(2, restoredTree.size)
+        assertEquals(3, restoredTree.first { it.publisherName == "Image Comics" }.totalComicsCount)
     }
 
     private class FakeCatalogHttpExecutor : CatalogHttpExecutor {

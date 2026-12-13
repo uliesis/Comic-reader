@@ -67,7 +67,6 @@ import com.example.data.local.ReadingGuideStepEntity
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
 import com.example.model.GuideStepsFilter
-import com.example.model.GuideVisibilityFilter
 import com.example.ui.collection.CollectionComicEditorSheet
 import com.example.ui.collection.CollectionCoverThumbnail
 
@@ -76,8 +75,8 @@ fun ReadingGuidesScreen(
     state: ReadingGuidesUiState,
     onBack: () -> Unit,
     onOpenCollection: () -> Unit,
-    onGuideFilterChange: (GuideVisibilityFilter) -> Unit,
     onStepsFilterChange: (GuideStepsFilter) -> Unit,
+    onTogglePublisherExpanded: (String) -> Unit,
     onToggleGuideExpanded: (Long) -> Unit,
     onExpandAll: () -> Unit,
     onCollapseAll: () -> Unit,
@@ -183,7 +182,7 @@ fun ReadingGuidesScreen(
                 }
             }
 
-            // Guide completion filter + expand/collapse controls
+            // Single filter bar: Sin leer / Ver los leídos / Ver todos + expand/collapse controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -192,8 +191,8 @@ fun ReadingGuidesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GuideVisibilityFilter.entries.forEach { filter ->
-                    val selected = state.guideFilter == filter
+                GuideStepsFilter.entries.forEach { sf ->
+                    val selected = state.stepsFilter == sf
                     Surface(
                         shape = CircleShape,
                         color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
@@ -202,17 +201,17 @@ fun ReadingGuidesScreen(
                             if (selected) colorScheme.primary else colorScheme.outlineVariant
                         ),
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 38.dp)
                             .clip(CircleShape)
-                            .clickable { onGuideFilterChange(filter) }
-                            .testTag("guides_visibility_filter_${filter.name.lowercase()}")
+                            .clickable { onStepsFilterChange(sf) }
+                            .testTag("guides_steps_filter_${sf.name.lowercase()}")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = filter.label,
+                                text = sf.label,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
@@ -234,50 +233,6 @@ fun ReadingGuidesScreen(
                 }
             }
 
-            // Steps filter: Sin leer / Ver los leídos / Ver todos
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Pasos:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant
-                )
-                GuideStepsFilter.entries.forEach { sf ->
-                    val selected = state.stepsFilter == sf
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) colorScheme.secondaryContainer else colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) colorScheme.secondary else colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .clip(CircleShape)
-                            .clickable { onStepsFilterChange(sf) }
-                            .testTag("guides_steps_filter_${sf.name.lowercase()}")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = sf.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
             if (state.publisherTree.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -289,8 +244,8 @@ fun ReadingGuidesScreen(
                         text = when {
                             state.totalGuidesCount == 0 ->
                                 "No tienes guías de lectura todavía. Puedes crear una al importar desde Explorar o con el botón +."
-                            state.guideFilter == GuideVisibilityFilter.UNREAD_ONLY && state.completedGuidesCount > 0 ->
-                                "Has completado tus guías activas. Cambia el filtro a \"Leídas\" o \"Todas\" para ver las terminadas."
+                            state.stepsFilter == GuideStepsFilter.UNREAD && state.completedGuidesCount > 0 ->
+                                "Has completado tus guías activas. Cambia el filtro a \"Ver los leídos\" o \"Ver todos\" para ver las terminadas."
                             else -> "No hay guías que mostrar con este filtro."
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -309,24 +264,60 @@ fun ReadingGuidesScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { pubNode ->
-                        item(key = "gpub:${pubNode.publisherName}") {
+                        item(key = "gpub:${pubNode.publisherKey}") {
                             Surface(
+                                onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
                                 shape = MaterialTheme.shapes.small,
                                 color = colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("guides_publisher_card")
                             ) {
-                                Text(
-                                    text = pubNode.publisherName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = pubNode.publisherName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${pubNode.guides.size} ${if (pubNode.guides.size == 1) "guía" else "guías"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
+                                        modifier = Modifier.testTag("guides_publisher_toggle_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (pubNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                            contentDescription = if (pubNode.isExpanded) {
+                                                "Colapsar editorial ${pubNode.publisherName}"
+                                            } else {
+                                                "Expandir editorial ${pubNode.publisherName}"
+                                            },
+                                            tint = colorScheme.primary
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        pubNode.guides.forEach { guideNode ->
+                        if (pubNode.isExpanded) {
+                            pubNode.guides.forEach { guideNode ->
                             item(key = "guide:${guideNode.guide.id}") {
                                 GuideHeaderCard(
                                     node = guideNode,
@@ -397,6 +388,7 @@ fun ReadingGuidesScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

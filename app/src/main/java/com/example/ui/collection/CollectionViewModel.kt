@@ -6,9 +6,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.archive.NaturalOrderComparator
 import com.example.data.local.CollectionComicEntity
+import com.example.data.local.ReadingGuideEntity
+import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.repository.CollectionRepository
 import com.example.model.CollectionFormat
 import com.example.model.CollectionReadFilter
+import com.example.model.CollectionReadingFilter
 import com.example.model.CollectionStatus
 import com.example.model.IssueNumberUtils
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,25 +23,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @Immutable
-data class CollectionSeriesNode(
-    val seriesName: String,
+data class CollectionGuideNode(
+    val groupKey: String,
+    val guideId: Long?,
+    val groupName: String,
     val publisher: String,
+    val isReadingGuide: Boolean,
     val comics: List<CollectionComicEntity>,
     val totalCount: Int,
-    val readCount: Int
+    val readCount: Int,
+    val isExpanded: Boolean
 )
 
 @Immutable
 data class CollectionPublisherNode(
+    val publisherKey: String,
     val publisherName: String,
-    val seriesNodes: List<CollectionSeriesNode>,
-    val totalComicsCount: Int
+    val guideNodes: List<CollectionGuideNode>,
+    val totalComicsCount: Int,
+    val isExpanded: Boolean
 )
 
 @Immutable
 data class CollectionUiState(
     val publisherTree: List<CollectionPublisherNode> = emptyList(),
     val readFilter: CollectionReadFilter = CollectionReadFilter.HIDE_READ,
+    val readingFilter: CollectionReadingFilter = CollectionReadingFilter.ALL,
     val searchQuery: String = "",
     val totalComicsCount: Int = 0,
     val readComicsCount: Int = 0,
@@ -55,49 +65,88 @@ class CollectionViewModel(
     constructor(application: Application) : this(application, CollectionRepository(application))
 
     private val readFilter = MutableStateFlow(CollectionReadFilter.HIDE_READ)
+    private val readingFilter = MutableStateFlow(CollectionReadingFilter.ALL)
     private val searchQuery = MutableStateFlow("")
+    // All publishers and reading guides start collapsed by default
+    private val expandedPublisherKeys = MutableStateFlow<Set<String>>(emptySet())
+    private val expandedGroupKeys = MutableStateFlow<Set<String>>(emptySet())
     private val editingComicId = MutableStateFlow<Long?>(null)
     private val showAddComicDialog = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
 
-    private data class CollectionControls(
-        val filter: CollectionReadFilter,
+    private data class CollectionFilterControls(
+        val readFilter: CollectionReadFilter,
+        val readingFilter: CollectionReadingFilter,
         val query: String,
+        val expandedPublishers: Set<String>,
+        val expandedGroups: Set<String>
+    )
+
+    private data class CollectionDialogControls(
         val editingId: Long?,
         val showAdd: Boolean,
         val message: String?
     )
 
-    private val controlsFlow = combine(
+    private val filterControlsFlow = combine(
         readFilter,
+        readingFilter,
         searchQuery,
+        expandedPublisherKeys,
+        expandedGroupKeys
+    ) { rf, readingF, q, expPubs, expGroups ->
+        CollectionFilterControls(
+            readFilter = rf,
+            readingFilter = readingF,
+            query = q,
+            expandedPublishers = expPubs,
+            expandedGroups = expGroups
+        )
+    }
+
+    private val dialogControlsFlow = combine(
         editingComicId,
         showAddComicDialog,
         statusMessage
-    ) { f, q, editId, add, msg ->
-        CollectionControls(f, q, editId, add, msg)
+    ) { editId, add, msg ->
+        CollectionDialogControls(editId, add, msg)
+    }
+
+    private val catalogDataFlow = combine(
+        repository.allComics,
+        repository.allGuides,
+        repository.allGuideSteps
+    ) { comics, guides, steps ->
+        Triple(comics, guides, steps)
     }
 
     val uiState: StateFlow<CollectionUiState> = combine(
-        repository.allComics,
-        controlsFlow
-    ) { comics, controls ->
+        catalogDataFlow,
+        filterControlsFlow,
+        dialogControlsFlow
+    ) { (comics, guides, steps), filters, dialogs ->
         val readCount = comics.count { it.statusEnum() == CollectionStatus.LEIDO }
         val tree = buildCollectionTree(
             comics = comics,
-            readFilter = controls.filter,
-            query = controls.query
+            guides = guides,
+            steps = steps,
+            readFilter = filters.readFilter,
+            readingFilter = filters.readingFilter,
+            query = filters.query,
+            expandedPublisherKeys = filters.expandedPublishers,
+            expandedGroupKeys = filters.expandedGroups
         )
-        val editing = controls.editingId?.let { id -> comics.firstOrNull { it.id == id } }
+        val editing = dialogs.editingId?.let { id -> comics.firstOrNull { it.id == id } }
         CollectionUiState(
             publisherTree = tree,
-            readFilter = controls.filter,
-            searchQuery = controls.query,
+            readFilter = filters.readFilter,
+            readingFilter = filters.readingFilter,
+            searchQuery = filters.query,
             totalComicsCount = comics.size,
             readComicsCount = readCount,
             editingComic = editing,
-            showAddComicDialog = controls.showAdd,
-            statusMessage = controls.message
+            showAddComicDialog = dialogs.showAdd,
+            statusMessage = dialogs.message
         )
     }.stateIn(
         scope = viewModelScope,
@@ -107,10 +156,43 @@ class CollectionViewModel(
 
     fun setReadFilter(filter: CollectionReadFilter) {
         readFilter.value = filter
+        if (filter == CollectionReadFilter.ONLY_READ && readingFilter.value == CollectionReadingFilter.ONLY_READING) {
+            readingFilter.value = CollectionReadingFilter.ALL
+        }
+    }
+
+    fun setReadingFilter(filter: CollectionReadingFilter) {
+        readingFilter.value = filter
+        if (filter == CollectionReadingFilter.ONLY_READING && readFilter.value == CollectionReadFilter.ONLY_READ) {
+            readFilter.value = CollectionReadFilter.HIDE_READ
+        }
     }
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
+    }
+
+    fun togglePublisherExpanded(publisherKey: String) {
+        expandedPublisherKeys.update { current ->
+            if (publisherKey in current) current - publisherKey else current + publisherKey
+        }
+    }
+
+    fun toggleGroupExpanded(groupKey: String) {
+        expandedGroupKeys.update { current ->
+            if (groupKey in current) current - groupKey else current + groupKey
+        }
+    }
+
+    fun expandAll() {
+        val tree = uiState.value.publisherTree
+        expandedPublisherKeys.value = tree.mapTo(LinkedHashSet()) { it.publisherKey }
+        expandedGroupKeys.value = tree.flatMap { it.guideNodes }.mapTo(LinkedHashSet()) { it.groupKey }
+    }
+
+    fun collapseAll() {
+        expandedPublisherKeys.value = emptySet()
+        expandedGroupKeys.value = emptySet()
     }
 
     fun openComicEditor(comic: CollectionComicEntity) {
@@ -193,83 +275,182 @@ class CollectionViewModel(
     }
 
     companion object {
+        private data class PublisherAccumulator(
+            var displayName: String,
+            val guideNodes: MutableList<CollectionGuideNode> = mutableListOf()
+        )
+
+        private fun matchesStatusFilters(
+            comic: CollectionComicEntity,
+            readFilter: CollectionReadFilter,
+            readingFilter: CollectionReadingFilter
+        ): Boolean {
+            val status = comic.statusEnum()
+            val matchesRead = when (readFilter) {
+                CollectionReadFilter.HIDE_READ -> status != CollectionStatus.LEIDO
+                CollectionReadFilter.ONLY_READ -> status == CollectionStatus.LEIDO
+                CollectionReadFilter.ALL -> true
+            }
+            val matchesReading = when (readingFilter) {
+                CollectionReadingFilter.ALL -> true
+                CollectionReadingFilter.ONLY_READING -> status == CollectionStatus.LEYENDO
+            }
+            return matchesRead && matchesReading
+        }
+
+        private fun matchesQuery(comic: CollectionComicEntity, cleanQuery: String): Boolean {
+            if (cleanQuery.isEmpty()) return true
+            return comic.title.contains(cleanQuery, ignoreCase = true) ||
+                comic.seriesName.contains(cleanQuery, ignoreCase = true) ||
+                comic.publisher.contains(cleanQuery, ignoreCase = true) ||
+                comic.issueNumber.contains(cleanQuery, ignoreCase = true)
+        }
+
         fun buildCollectionTree(
             comics: List<CollectionComicEntity>,
+            guides: List<ReadingGuideEntity> = emptyList(),
+            steps: List<ReadingGuideStepEntity> = emptyList(),
             readFilter: CollectionReadFilter,
-            query: String
+            readingFilter: CollectionReadingFilter = CollectionReadingFilter.ALL,
+            query: String = "",
+            expandedPublisherKeys: Set<String> = emptySet(),
+            expandedGroupKeys: Set<String> = emptySet()
         ): List<CollectionPublisherNode> {
+            if (comics.isEmpty()) return emptyList()
+
             val cleanQuery = query.trim()
-            val filtered = comics.filter { comic ->
-                val status = comic.statusEnum()
-                val matchesRead = when (readFilter) {
-                    CollectionReadFilter.HIDE_READ -> status != CollectionStatus.LEIDO
-                    CollectionReadFilter.ONLY_READ -> status == CollectionStatus.LEIDO
-                    CollectionReadFilter.ALL -> true
-                }
-                val matchesQuery = cleanQuery.isEmpty() ||
-                    comic.title.contains(cleanQuery, ignoreCase = true) ||
-                    comic.seriesName.contains(cleanQuery, ignoreCase = true) ||
-                    comic.publisher.contains(cleanQuery, ignoreCase = true) ||
-                    comic.issueNumber.contains(cleanQuery, ignoreCase = true)
-                matchesRead && matchesQuery
+            val comicsById = comics.associateBy { it.id }
+            val allLinkedComicIds = steps.mapNotNullTo(HashSet()) { it.linkedComicId }
+            val stepsByGuide = steps.groupBy { it.guideId }
+            val byPublisher = LinkedHashMap<String, PublisherAccumulator>()
+
+            fun getPublisherAccumulator(rawPublisher: String): Pair<String, PublisherAccumulator> {
+                val display = rawPublisher.trim().ifBlank { "Sin editorial" }
+                val key = display.lowercase()
+                val acc = byPublisher.getOrPut(key) { PublisherAccumulator(displayName = display) }
+                return key to acc
             }
 
-            if (filtered.isEmpty()) return emptyList()
+            // 1. Group guide-linked comics under Editorial -> Reading Guide -> reading order
+            for (guide in guides) {
+                val guideSteps = (stepsByGuide[guide.id] ?: emptyList())
+                    .sortedWith(compareBy<ReadingGuideStepEntity> { it.sortOrder }.thenBy { it.id })
+                if (guideSteps.isEmpty()) continue
 
-            val byPublisher = LinkedHashMap<String, MutableList<CollectionComicEntity>>()
-            for (comic in filtered) {
-                val pub = comic.publisher.trim().ifBlank { "Sin editorial" }
-                val canonicalKey = pub.lowercase()
-                val bucket = byPublisher.entries.firstOrNull { it.key.lowercase() == canonicalKey }?.value
-                if (bucket != null) {
-                    bucket.add(comic)
-                } else {
-                    byPublisher[pub] = mutableListOf(comic)
+                val guideMatchesQuery = cleanQuery.isNotEmpty() && (
+                    guide.name.contains(cleanQuery, ignoreCase = true) ||
+                        guide.publisher.contains(cleanQuery, ignoreCase = true) ||
+                        guide.seriesName.contains(cleanQuery, ignoreCase = true)
+                    )
+
+                val seenComicIds = HashSet<Long>()
+                val guideComics = ArrayList<Pair<Int, CollectionComicEntity>>()
+                for (step in guideSteps) {
+                    val comicId = step.linkedComicId ?: continue
+                    if (!seenComicIds.add(comicId)) continue
+                    val comic = comicsById[comicId] ?: continue
+                    if (!matchesStatusFilters(comic, readFilter, readingFilter)) continue
+                    if (!guideMatchesQuery && !matchesQuery(comic, cleanQuery)) continue
+                    guideComics.add(step.sortOrder to comic)
+                }
+
+                if (guideComics.isEmpty()) continue
+
+                val orderedComics = guideComics
+                    .sortedWith { (orderA, comicA), (orderB, comicB) ->
+                        val orderCmp = orderA.compareTo(orderB)
+                        if (orderCmp != 0) orderCmp
+                        else IssueNumberUtils.compareIssues(
+                            numA = comicA.issueNumber,
+                            dateA = comicA.releaseDate,
+                            titleA = comicA.title,
+                            numB = comicB.issueNumber,
+                            dateB = comicB.releaseDate,
+                            titleB = comicB.title
+                        )
+                    }
+                    .map { it.second }
+
+                val rawPub = guide.publisher.trim().ifBlank { orderedComics.first().publisher.trim() }
+                val (pubKey, pubAcc) = getPublisherAccumulator(rawPub)
+                val groupKey = "guide:${guide.id}|$pubKey"
+                pubAcc.guideNodes.add(
+                    CollectionGuideNode(
+                        groupKey = groupKey,
+                        guideId = guide.id,
+                        groupName = guide.name,
+                        publisher = pubAcc.displayName,
+                        isReadingGuide = true,
+                        comics = orderedComics,
+                        totalCount = orderedComics.size,
+                        readCount = orderedComics.count { it.statusEnum() == CollectionStatus.LEIDO },
+                        isExpanded = groupKey in expandedGroupKeys
+                    )
+                )
+            }
+
+            // 2. Fallback for comics in Collection not linked to any reading guide
+            val unlinkedFiltered = comics.filter { comic ->
+                comic.id !in allLinkedComicIds &&
+                    matchesStatusFilters(comic, readFilter, readingFilter) &&
+                    matchesQuery(comic, cleanQuery)
+            }
+
+            if (unlinkedFiltered.isNotEmpty()) {
+                val unlinkedBuckets = LinkedHashMap<String, MutableList<CollectionComicEntity>>()
+                val unlinkedDisplayNames = HashMap<String, Pair<String, String>>()
+                for (comic in unlinkedFiltered) {
+                    val pubDisplay = comic.publisher.trim().ifBlank { "Sin editorial" }
+                    val seriesDisplay = comic.seriesName.trim().ifBlank { comic.title }
+                    val bucketKey = "${pubDisplay.lowercase()}|${seriesDisplay.lowercase()}"
+                    unlinkedBuckets.getOrPut(bucketKey) { mutableListOf() }.add(comic)
+                    unlinkedDisplayNames.putIfAbsent(bucketKey, pubDisplay to seriesDisplay)
+                }
+
+                for ((bucketKey, bucketComics) in unlinkedBuckets) {
+                    val (rawPub, seriesDisplay) = unlinkedDisplayNames.getValue(bucketKey)
+                    val (pubKey, pubAcc) = getPublisherAccumulator(rawPub)
+                    val sortedComics = bucketComics.sortedWith { a, b ->
+                        IssueNumberUtils.compareIssues(
+                            numA = a.issueNumber,
+                            dateA = a.releaseDate,
+                            titleA = a.title,
+                            numB = b.issueNumber,
+                            dateB = b.releaseDate,
+                            titleB = b.title
+                        )
+                    }
+                    val groupKey = "series:$pubKey|${seriesDisplay.lowercase()}"
+                    pubAcc.guideNodes.add(
+                        CollectionGuideNode(
+                            groupKey = groupKey,
+                            guideId = null,
+                            groupName = seriesDisplay,
+                            publisher = pubAcc.displayName,
+                            isReadingGuide = false,
+                            comics = sortedComics,
+                            totalCount = sortedComics.size,
+                            readCount = sortedComics.count { it.statusEnum() == CollectionStatus.LEIDO },
+                            isExpanded = groupKey in expandedGroupKeys
+                        )
+                    )
                 }
             }
+
+            if (byPublisher.isEmpty()) return emptyList()
 
             return byPublisher.entries
-                .sortedWith { a, b -> NaturalOrderComparator.compare(a.key, b.key) }
-                .map { (publisherName, pubComics) ->
-                    val bySeries = LinkedHashMap<String, MutableList<CollectionComicEntity>>()
-                    for (comic in pubComics) {
-                        val seriesLabel = comic.seriesName.trim().ifBlank { comic.title }
-                        val existingBucket = bySeries.entries
-                            .firstOrNull { it.key.equals(seriesLabel, ignoreCase = true) }
-                            ?.value
-                        if (existingBucket != null) {
-                            existingBucket.add(comic)
-                        } else {
-                            bySeries[seriesLabel] = mutableListOf(comic)
-                        }
+                .sortedWith { a, b -> NaturalOrderComparator.compare(a.value.displayName, b.value.displayName) }
+                .map { (pubKey, acc) ->
+                    val sortedGuides = acc.guideNodes.sortedWith { a, b ->
+                        NaturalOrderComparator.compare(a.groupName, b.groupName)
                     }
-
-                    val seriesNodes = bySeries.entries
-                        .sortedWith { a, b -> NaturalOrderComparator.compare(a.key, b.key) }
-                        .map { (seriesLabel, seriesComics) ->
-                            val sortedComics = seriesComics.sortedWith { a, b ->
-                                IssueNumberUtils.compareIssues(
-                                    numA = a.issueNumber,
-                                    dateA = a.releaseDate,
-                                    titleA = a.title,
-                                    numB = b.issueNumber,
-                                    dateB = b.releaseDate,
-                                    titleB = b.title
-                                )
-                            }
-                            CollectionSeriesNode(
-                                seriesName = seriesLabel,
-                                publisher = publisherName,
-                                comics = sortedComics,
-                                totalCount = sortedComics.size,
-                                readCount = sortedComics.count { it.statusEnum() == CollectionStatus.LEIDO }
-                            )
-                        }
-
                     CollectionPublisherNode(
-                        publisherName = publisherName,
-                        seriesNodes = seriesNodes,
-                        totalComicsCount = pubComics.size
+                        publisherKey = pubKey,
+                        publisherName = acc.displayName,
+                        guideNodes = sortedGuides,
+                        totalComicsCount = sortedGuides.sumOf { it.totalCount },
+                        isExpanded = pubKey in expandedPublisherKeys
                     )
                 }
         }

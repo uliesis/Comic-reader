@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,11 +41,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +67,7 @@ import com.example.ui.collection.CollectionCoverThumbnail
 @Composable
 fun ExploreTabContent(
     state: ExploreUiState,
+    onBack: (() -> Unit)? = null,
     onSourceChange: (ExploreSource) -> Unit,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
@@ -76,57 +83,89 @@ fun ExploreTabContent(
     onOpenSettings: () -> Unit,
     onOpenCollection: () -> Unit,
     onOpenGuides: () -> Unit,
-    onShowSnackbarMessage: (String) -> Unit,
+    onShowSnackbarMessage: ((String) -> Unit)? = null,
     onClearStatusMessage: () -> Unit
 ) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage
         if (msg != null) {
-            onShowSnackbarMessage(msg)
+            if (onShowSnackbarMessage != null) {
+                onShowSnackbarMessage(msg)
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
             onClearStatusMessage()
         }
     }
 
-    val selectedSeries = state.selectedSeries
-    if (selectedSeries != null) {
-        BackHandler {
-            onCloseSeriesDetail()
-        }
-        ExploreSeriesDetailContent(
-            series = selectedSeries,
-            state = state,
-            onBack = onCloseSeriesDetail,
-            onToggleIssueChecked = onToggleIssueChecked,
-            onSelectAll = onSelectAll,
-            onDeselectAll = onDeselectAll,
-            onImportFullSeries = onImportFullSeries,
-            onImportSelected = onImportSelected,
-            onConfirmCreateGuide = onConfirmCreateGuide,
-            onDismissGuidePrompt = onDismissGuidePrompt
-        )
-        return
-    }
+    val content: @Composable (Modifier) -> Unit = { containerModifier ->
+        val selectedSeries = state.selectedSeries
+        if (selectedSeries != null) {
+            BackHandler {
+                onCloseSeriesDetail()
+            }
+            Box(modifier = containerModifier.fillMaxSize()) {
+                ExploreSeriesDetailContent(
+                    series = selectedSeries,
+                    state = state,
+                    onBack = onCloseSeriesDetail,
+                    onToggleIssueChecked = onToggleIssueChecked,
+                    onSelectAll = onSelectAll,
+                    onDeselectAll = onDeselectAll,
+                    onImportFullSeries = onImportFullSeries,
+                    onImportSelected = onImportSelected,
+                    onConfirmCreateGuide = onConfirmCreateGuide,
+                    onDismissGuidePrompt = onDismissGuidePrompt
+                )
+            }
+        } else {
+            val isComicVineBlocked = state.selectedSource == ExploreSource.COMIC_VINE && !state.hasComicVineKey
 
-    val colorScheme = MaterialTheme.colorScheme
-    val isComicVineBlocked = state.selectedSource == ExploreSource.COMIC_VINE && !state.hasComicVineKey
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Explorar",
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(modifier = containerModifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(
+                            start = if (onBack != null) 6.dp else 18.dp,
+                            end = 12.dp,
+                            top = 10.dp,
+                            bottom = 6.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("explore_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "Volver"
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Explorar",
+                            style = if (onBack != null) {
+                                MaterialTheme.typography.headlineSmall
+                            } else {
+                                MaterialTheme.typography.displaySmall
+                            },
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -341,7 +380,7 @@ fun ExploreTabContent(
                         start = 16.dp,
                         end = 16.dp,
                         top = 4.dp,
-                        bottom = 116.dp
+                        bottom = 32.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -358,6 +397,25 @@ fun ExploreTabContent(
                 }
             }
         }
+            }
+        }
+    }
+
+    if (onShowSnackbarMessage == null) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            }
+        ) { innerPadding ->
+            content(Modifier.padding(innerPadding))
+        }
+    } else {
+        content(Modifier)
     }
 }
 
@@ -515,7 +573,7 @@ private fun ExploreSeriesDetailContent(
                         start = 16.dp,
                         end = 16.dp,
                         top = 6.dp,
-                        bottom = 120.dp
+                        bottom = 32.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()

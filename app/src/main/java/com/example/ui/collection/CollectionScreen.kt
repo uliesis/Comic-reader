@@ -28,7 +28,11 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,19 +52,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CollectionComicEntity
 import com.example.model.CollectionFormat
 import com.example.model.CollectionReadFilter
+import com.example.model.CollectionReadingFilter
 import com.example.model.CollectionStatus
 
 @Composable
 fun CollectionScreen(
     state: CollectionUiState,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onOpenExplore: () -> Unit = {},
     onOpenGuides: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit,
     onReadFilterChange: (CollectionReadFilter) -> Unit,
+    onReadingFilterChange: (CollectionReadingFilter) -> Unit,
+    onTogglePublisherExpanded: (String) -> Unit,
+    onToggleGroupExpanded: (String) -> Unit,
+    onExpandAll: () -> Unit,
+    onCollapseAll: () -> Unit,
     onOpenComicEditor: (CollectionComicEntity) -> Unit,
     onCloseComicEditor: () -> Unit,
     onOpenAddDialog: () -> Unit,
@@ -68,6 +81,8 @@ fun CollectionScreen(
     onAddManualComic: (String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit,
     onUpdateComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit,
     onDeleteComic: (Long) -> Unit,
+    onShowSnackbarMessage: ((String) -> Unit)? = null,
+    bottomContentPadding: Dp = 112.dp,
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -76,47 +91,50 @@ fun CollectionScreen(
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage
         if (msg != null) {
-            snackbarHostState.showSnackbar(msg)
+            if (onShowSnackbarMessage != null) {
+                onShowSnackbarMessage(msg)
+            } else {
+                snackbarHostState.showSnackbar(msg)
+            }
             onClearStatus()
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding()
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+    val bodyContent: @Composable (Modifier) -> Unit = { containerModifier ->
+        Column(modifier = containerModifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                    .padding(
+                        start = if (onBack != null) 6.dp else 18.dp,
+                        end = 8.dp,
+                        top = 10.dp,
+                        bottom = 6.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("collection_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Volver"
-                    )
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("collection_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Volver"
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Colección",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = if (onBack != null) {
+                            MaterialTheme.typography.headlineSmall
+                        } else {
+                            MaterialTheme.typography.headlineMedium
+                        },
                         fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -126,19 +144,26 @@ fun CollectionScreen(
                         color = colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(
+
+                IconButton(
+                    onClick = onOpenExplore,
+                    modifier = Modifier.testTag("collection_open_explore_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Explore,
+                        contentDescription = "Explorar",
+                        tint = colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
                     onClick = onOpenGuides,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("collection_open_guides_button")
+                    modifier = Modifier.testTag("collection_open_guides_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = "Guías de lectura",
+                        tint = colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Guías")
                 }
                 IconButton(
                     onClick = onOpenAddDialog,
@@ -150,12 +175,24 @@ fun CollectionScreen(
                         tint = colorScheme.primary
                     )
                 }
+                if (onOpenSettings != null) {
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("collection_open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Ajustes",
+                            tint = colorScheme.primary
+                        )
+                    }
+                }
             }
 
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text("Buscar por título, serie o editorial...") },
+                placeholder = { Text("Buscar por título, guía, serie o editorial...") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
@@ -176,8 +213,9 @@ fun CollectionScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 CollectionReadFilter.entries.forEach { filter ->
                     val selected = state.readFilter == filter
@@ -207,6 +245,62 @@ fun CollectionScreen(
                         }
                     }
                 }
+
+                TextButton(
+                    onClick = onExpandAll,
+                    modifier = Modifier.testTag("collection_expand_all_button")
+                ) {
+                    Text("Expandir")
+                }
+                TextButton(
+                    onClick = onCollapseAll,
+                    modifier = Modifier.testTag("collection_collapse_all_button")
+                ) {
+                    Text("Colapsar")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Mostrar:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant
+                )
+                CollectionReadingFilter.entries.forEach { filter ->
+                    val selected = state.readingFilter == filter
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) colorScheme.secondaryContainer else colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) colorScheme.secondary else colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .clip(CircleShape)
+                            .clickable { onReadingFilterChange(filter) }
+                            .testTag("collection_reading_filter_${filter.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
 
             if (state.publisherTree.isEmpty()) {
@@ -220,6 +314,8 @@ fun CollectionScreen(
                         text = when {
                             state.totalComicsCount == 0 ->
                                 "Tu colección está vacía. Importa series desde Explorar o añade cómics manualmente con +."
+                            state.readingFilter == CollectionReadingFilter.ONLY_READING && state.searchQuery.isBlank() ->
+                                "No tienes guías ni cómics en estado \"Leyendo\". Marca algún número como \"Leyendo\" o cambia a \"Todas\"."
                             state.readFilter == CollectionReadFilter.HIDE_READ && state.readComicsCount == state.totalComicsCount ->
                                 "Todos tus cómics están marcados como leídos. Cambia el filtro a \"Ver los leídos\" o \"Ver todos\" para verlos."
                             else -> "No hay cómics que coincidan con los filtros."
@@ -234,82 +330,62 @@ fun CollectionScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 6.dp,
-                        bottom = 32.dp
+                        bottom = bottomContentPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { publisherNode ->
-                        item(key = "pub:${publisherNode.publisherName}") {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = publisherNode.publisherName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${publisherNode.totalComicsCount}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                        item(key = "pub:${publisherNode.publisherKey}") {
+                            CollectionPublisherHeaderCard(
+                                publisherNode = publisherNode,
+                                onToggleExpand = { onTogglePublisherExpanded(publisherNode.publisherKey) }
+                            )
                         }
 
-                        publisherNode.seriesNodes.forEach { seriesNode ->
-                            item(key = "series:${publisherNode.publisherName}|${seriesNode.seriesName}") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 8.dp, top = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = seriesNode.seriesName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${seriesNode.totalCount} números",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.onSurfaceVariant
+                        if (publisherNode.isExpanded) {
+                            publisherNode.guideNodes.forEach { guideNode ->
+                                item(key = "group:${guideNode.groupKey}") {
+                                    CollectionGuideHeaderCard(
+                                        guideNode = guideNode,
+                                        onToggleExpand = { onToggleGroupExpanded(guideNode.groupKey) }
                                     )
                                 }
-                            }
 
-                            items(
-                                items = seriesNode.comics,
-                                key = { "comic:${it.id}" }
-                            ) { comic ->
-                                CollectionComicRow(
-                                    comic = comic,
-                                    onClick = { onOpenComicEditor(comic) }
-                                )
+                                if (guideNode.isExpanded) {
+                                    items(
+                                        items = guideNode.comics,
+                                        key = { comic -> "comic:${guideNode.groupKey}:${comic.id}" }
+                                    ) { comic ->
+                                        CollectionComicRow(
+                                            comic = comic,
+                                            onClick = { onOpenComicEditor(comic) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (onShowSnackbarMessage == null) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            }
+        ) { innerPadding ->
+            bodyContent(Modifier.padding(innerPadding))
+        }
+    } else {
+        bodyContent(Modifier)
     }
 
     state.editingComic?.let { comic ->
@@ -335,6 +411,123 @@ fun CollectionScreen(
 }
 
 @Composable
+private fun CollectionPublisherHeaderCard(
+    publisherNode: CollectionPublisherNode,
+    onToggleExpand: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggleExpand,
+        shape = MaterialTheme.shapes.small,
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("collection_publisher_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = publisherNode.publisherName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val guideCount = publisherNode.guideNodes.size
+                Text(
+                    text = "$guideCount ${if (guideCount == 1) "guía" else "guías"} • ${publisherNode.totalComicsCount} ${if (publisherNode.totalComicsCount == 1) "número" else "números"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.testTag("collection_publisher_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (publisherNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (publisherNode.isExpanded) {
+                        "Colapsar editorial ${publisherNode.publisherName}"
+                    } else {
+                        "Expandir editorial ${publisherNode.publisherName}"
+                    },
+                    tint = colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionGuideHeaderCard(
+    guideNode: CollectionGuideNode,
+    onToggleExpand: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggleExpand,
+        shape = MaterialTheme.shapes.small,
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp)
+            .testTag("collection_guide_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = guideNode.groupName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val prefix = if (guideNode.isReadingGuide) "Guía de lectura" else "Sin guía"
+                Text(
+                    text = "$prefix • ${guideNode.totalCount} ${if (guideNode.totalCount == 1) "número" else "números"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.testTag("collection_guide_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (guideNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (guideNode.isExpanded) {
+                        "Colapsar guía ${guideNode.groupName}"
+                    } else {
+                        "Expandir guía ${guideNode.groupName}"
+                    },
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CollectionComicRow(
     comic: CollectionComicEntity,
     onClick: () -> Unit
@@ -347,7 +540,7 @@ private fun CollectionComicRow(
         border = BorderStroke(1.dp, colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp)
+            .padding(start = 20.dp)
             .testTag("collection_comic_row")
     ) {
         Row(
