@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.ByteArrayOutputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,6 +9,71 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val semverTagRegex = Regex("^[vV]?\\d+\\.\\d+(?:\\.\\d+)?(?:[-+].*)?$")
+
+fun normalizeVersionTag(raw: String?): String? {
+  val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+  if (!semverTagRegex.matches(trimmed)) return null
+  return trimmed.trimStart('v', 'V').trim().takeIf { it.isNotEmpty() }
+}
+
+fun computeVersionCode(versionName: String): Int {
+  val core = versionName.substringBefore('-').substringBefore('+').trim()
+  val parts = core.split('.').mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+  val major = parts.getOrElse(0) { 1 }.coerceIn(0, 200_000)
+  val minor = parts.getOrElse(1) { 0 }.coerceIn(0, 99)
+  val patch = parts.getOrElse(2) { 0 }.coerceIn(0, 99)
+  return major * 10_000 + minor * 100 + patch
+}
+
+fun readGitTag(vararg args: String): String? {
+  if (!rootDir.resolve(".git").exists()) return null
+  return runCatching {
+    val exec = providers.exec {
+      workingDir = rootDir
+      commandLine("git", *args)
+      isIgnoreExitValue = true
+      errorOutput = ByteArrayOutputStream()
+    }
+    if (exec.result.get().exitValue == 0) {
+      normalizeVersionTag(exec.standardOutput.asText.get())
+    } else {
+      null
+    }
+  }.getOrNull()
+}
+
+fun resolveVersionName(): String {
+  val fallbackVersion = "1.9.3"
+
+  // 1. Explicit Gradle property passed from CI or CLI (e.g. -PversionTag=v1.9.3)
+  val propTag = normalizeVersionTag(providers.gradleProperty("versionTag").orNull)
+  if (propTag != null) return propTag
+
+  // 2. GitHub Actions tag ref when running on a pushed tag
+  val ghRef = providers.environmentVariable("GITHUB_REF").orNull?.trim().orEmpty()
+  val ghRefType = providers.environmentVariable("GITHUB_REF_TYPE").orNull?.trim().orEmpty()
+  val ghRefName = providers.environmentVariable("GITHUB_REF_NAME").orNull?.trim().orEmpty()
+  if (ghRef.startsWith("refs/tags/") || ghRefType == "tag") {
+    val envTag = normalizeVersionTag(
+      ghRefName.ifEmpty { ghRef.removePrefix("refs/tags/") }
+    )
+    if (envTag != null) return envTag
+  }
+
+  // 3. Git repository tags (exact tag on HEAD first, then nearest reachable version tag)
+  readGitTag("describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD")?.let { return it }
+  readGitTag("describe", "--tags", "--exact-match", "--match", "[0-9]*", "HEAD")?.let { return it }
+  readGitTag("describe", "--tags", "--match", "v[0-9]*", "--abbrev=0")?.let { return it }
+  readGitTag("describe", "--tags", "--match", "[0-9]*", "--abbrev=0")?.let { return it }
+
+  // 4. Safe fallback when no .git or tags exist (e.g. AI Studio container)
+  return fallbackVersion
+}
+
+val resolvedVersionName = resolveVersionName()
+val resolvedVersionCode = computeVersionCode(resolvedVersionName)
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +82,8 @@ android {
     applicationId = "com.aistudio.panelflow.krmvqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.9.1"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

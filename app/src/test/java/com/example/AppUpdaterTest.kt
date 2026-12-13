@@ -296,15 +296,23 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun `default AppUpdater uses BuildConfig 1_9_1 and compares v-tags numerically`() = runBlocking {
-        assertEquals("1.9.1", BuildConfig.VERSION_NAME)
-        assertTrue(BuildConfig.VERSION_CODE >= 2)
+    fun `default AppUpdater uses BuildConfig version and monotonic versionCode`() = runBlocking {
+        val currentVersion = BuildConfig.VERSION_NAME
+        assertFalse(currentVersion.startsWith("v", ignoreCase = true))
+        val parts = currentVersion.substringBefore('-').split('.').map { it.toInt() }
+        assertTrue("Expected numeric semver in BuildConfig.VERSION_NAME, got $currentVersion", parts.size >= 2)
+        val expectedCode = parts[0] * 10_000 + parts[1] * 100 + parts.getOrElse(2) { 0 }
+        assertEquals(expectedCode, BuildConfig.VERSION_CODE)
 
-        assertTrue(UpdateVersionComparator.isNewerVersion("v1.10.0", BuildConfig.VERSION_NAME))
-        assertTrue(UpdateVersionComparator.isNewerVersion("v1.9.2", BuildConfig.VERSION_NAME))
-        assertFalse(UpdateVersionComparator.isNewerVersion("v1.9.1", BuildConfig.VERSION_NAME))
-        assertFalse(UpdateVersionComparator.isNewerVersion("v1.9.0", BuildConfig.VERSION_NAME))
-        assertFalse(UpdateVersionComparator.isNewerVersion("v1.8.0", BuildConfig.VERSION_NAME))
+        val nextMinorTag = "v${parts[0]}.${parts[1] + 1}.0"
+        val prevPatchTag = if (parts.getOrElse(2) { 0 } > 0) {
+            "v${parts[0]}.${parts[1]}.${parts[2] - 1}"
+        } else {
+            "v${(parts[0] - 1).coerceAtLeast(0)}.9.9"
+        }
+        assertTrue(UpdateVersionComparator.isNewerVersion(nextMinorTag, currentVersion))
+        assertFalse(UpdateVersionComparator.isNewerVersion("v$currentVersion", currentVersion))
+        assertFalse(UpdateVersionComparator.isNewerVersion(prevPatchTag, currentVersion))
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val updater = AppUpdater(context = context, isDebugBuild = false)
@@ -312,13 +320,13 @@ class AppUpdaterTest {
         val sameVersionJson = """
             [
               {
-                "tag_name": "v1.9.1",
+                "tag_name": "v$currentVersion",
                 "draft": false,
                 "prerelease": false,
                 "body": "Current",
-                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/v1.9.1",
+                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/v$currentVersion",
                 "assets": [
-                  {"name": "PanelFlow-v1.9.1.apk", "browser_download_url": "https://example.com/191.apk", "size": 1000}
+                  {"name": "PanelFlow-v$currentVersion.apk", "browser_download_url": "https://example.com/current.apk", "size": 1000}
                 ]
               }
             ]
@@ -328,21 +336,21 @@ class AppUpdaterTest {
             updater.checkForUpdate(forceManual = true, skippedTag = "") { sameVersionJson }
         )
 
-        val newerTenJson = """
+        val newerReleaseJson = """
             [
               {
-                "tag_name": "v1.10.0",
+                "tag_name": "$nextMinorTag",
                 "draft": false,
                 "prerelease": false,
                 "body": "Next",
-                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/v1.10.0",
+                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/$nextMinorTag",
                 "assets": [
-                  {"name": "PanelFlow-v1.10.0.apk", "browser_download_url": "https://example.com/1100.apk", "size": 1000}
+                  {"name": "PanelFlow-$nextMinorTag.apk", "browser_download_url": "https://example.com/next.apk", "size": 1000}
                 ]
               }
             ]
         """.trimIndent()
-        val available = updater.checkForUpdate(forceManual = true, skippedTag = "") { newerTenJson }
+        val available = updater.checkForUpdate(forceManual = true, skippedTag = "") { newerReleaseJson }
         assertTrue(available is UpdateCheckOutcome.UpdateAvailable)
     }
 
@@ -351,9 +359,9 @@ class AppUpdaterTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val staleOld = File(updatesDir, "PanelFlow-v1.8.0.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val staleInstalled = File(updatesDir, "PanelFlow-v1.9.1.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val partialTmp = File(updatesDir, "PanelFlow-v1.9.2.apk.tmp").apply { writeBytes(byteArrayOf(1)) }
-        val newerKept = File(updatesDir, "PanelFlow-v1.9.2.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val staleInstalled = File(updatesDir, "PanelFlow-v${BuildConfig.VERSION_NAME}.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val partialTmp = File(updatesDir, "PanelFlow-v9.9.9.apk.tmp").apply { writeBytes(byteArrayOf(1)) }
+        val newerKept = File(updatesDir, "PanelFlow-v9.9.9.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
 
         try {
             val updater = AppUpdater(context = context, isDebugBuild = false)
@@ -371,7 +379,7 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun `settings sheet shows BuildConfig 1_9_1 in Acerca de and update check message`() {
+    fun `settings sheet shows BuildConfig version and build in Acerca de and update check message`() {
         composeRule.setContent {
             PanelFlowTheme {
                 PreferencesBottomSheet(
@@ -398,12 +406,12 @@ class AppUpdaterTest {
         composeRule.onNodeWithTag("settings_about_version_text")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("PanelFlow v1.9.1 (build ${BuildConfig.VERSION_CODE})")
+        composeRule.onNodeWithText("PanelFlow v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
             .assertIsDisplayed()
         composeRule.onNodeWithTag("update_check_status_text")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Tienes la versión 1.9.1 (ya es la última).")
+        composeRule.onNodeWithText("Tienes la versión ${BuildConfig.VERSION_NAME} (ya es la última).")
             .assertIsDisplayed()
     }
 }
