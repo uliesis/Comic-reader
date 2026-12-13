@@ -1,0 +1,338 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.local.AppDatabase
+import com.example.data.local.CollectionComicEntity
+import com.example.data.local.CollectionDao
+import com.example.data.local.EncryptedApiKeyStore
+import com.example.data.local.ImportBatchResult
+import com.example.data.local.ImportableComicDraft
+import com.example.data.local.ReadingGuideEntity
+import com.example.data.local.ReadingGuideStepEntity
+import com.example.data.remote.CatalogMetadataClient
+import com.example.model.CollectionFormat
+import com.example.model.CollectionStatus
+import com.example.model.ExploreSource
+import com.example.model.IssueNumberUtils
+import com.example.model.RemoteIssueItem
+import com.example.model.RemoteSeriesDetailResult
+import com.example.model.RemoteSeriesSummary
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+data class SeriesDetailFilteredResult(
+    val series: RemoteSeriesSummary,
+    val allRemoteIssues: List<RemoteIssueItem>,
+    val remainingIssues: List<RemoteIssueItem>,
+    val hiddenExistingCount: Int
+)
+
+class CollectionRepository(
+    context: Context,
+    private val database: AppDatabase = AppDatabase.getInstance(context),
+    private val apiKeyStore: EncryptedApiKeyStore = EncryptedApiKeyStore(context),
+    private val metadataClient: CatalogMetadataClient = CatalogMetadataClient()
+) {
+    private val dao: CollectionDao = database.collectionDao()
+
+    val allComics: Flow<List<CollectionComicEntity>> = dao.observeAllComics()
+
+    val readingNowComics: Flow<List<CollectionComicEntity>> = dao.observeAllComics().map { list ->
+        list.filter { it.statusEnum() == CollectionStatus.LEYENDO }
+            .sortedWith(
+                compareByDescending<CollectionComicEntity> { it.updatedAt }
+                    .thenBy { it.seriesName.lowercase() }
+                    .thenBy { it.issueSortOrder }
+            )
+    }
+
+    val allGuides: Flow<List<ReadingGuideEntity>> = dao.observeAllGuides()
+    val allGuideSteps: Flow<List<ReadingGuideStepEntity>> = dao.observeAllGuideSteps()
+
+    val hasComicVineKeyFlow: Flow<Boolean> = apiKeyStore.hasComicVineKeyFlow
+    val maskedComicVineKeyHintFlow: Flow<String?> = apiKeyStore.maskedKeyHintFlow
+
+    fun hasComicVineApiKey(): Boolean = apiKeyStore.hasComicVineApiKey()
+
+    fun getMaskedComicVineKeyHint(): String? = apiKeyStore.getMaskedComicVineApiKeyHint()
+
+    fun saveComicVineApiKey(rawKey: String): Boolean = apiKeyStore.saveComicVineApiKey(rawKey)
+
+    fun clearComicVineApiKey() = apiKeyStore.clearComicVineApiKey()
+
+    suspend fun searchSeries(query: String, source: ExploreSource): List<RemoteSeriesSummary> {
+        val key = apiKeyStore.readComicVineApiKeyForRequest()
+        return metadataClient.searchSeries(
+            query = query,
+            source = source,
+            comicVineApiKey = key
+        )
+    }
+
+    suspend fun fetchSeriesDetailFiltered(series: RemoteSeriesSummary): SeriesDetailFilteredResult {
+        val key = apiKeyStore.readComicVineApiKeyForRequest()
+        val detail: RemoteSeriesDetailResult = metadataClient.fetchSeriesDetail(
+            series = series,
+            comicVineApiKey = key
+        )
+        val existing = dao.getAllComicsOnce()
+        val existingExternalKeys = HashSet<String>(existing.size)
+        val existingNameNumKeys = HashSet<String>(existing.size)
+
+        for (comic in existing) {
+            if (comic.source.isNotBlank() && comic.externalSeriesId.isNotBlank() && comic.externalIssueId.isNotBlank()) {
+                existingExternalKeys.add("${comic.source}|${comic.externalSeriesId}|${comic.externalIssueId}")
+            }
+            val normSeries = comic.seriesName.trim().lowercase()
+            val normNum = IssueNumberUtils.normalizeIssueNumber(comic.issueNumber).lowercase()
+            if (normSeries.isNotBlank() && normNum.isNotBlank()) {
+                existingNameNumKeys.add("$normSeries|$normNum")
+            }
+        }
+
+        var hiddenCount = 0
+        val remaining = ArrayList<RemoteIssueItem>(detail.issues.size)
+        for (issue in detail.issues) {
+            val extKey = "${issue.source.name}|${issue.externalSeriesId}|${issue.externalIssueId}"
+            val nameNumKey = "${issue.seriesTitle.trim().lowercase()}|${IssueNumberUtils.normalizeIssueNumber(issue.issueNumber).lowercase()}"
+            if (extKey in existingExternalKeys || nameNumKey in existingNameNumKeys) {
+                hiddenCount++
+            } else {
+                remaining.add(issue)
+            }
+        }
+
+        return SeriesDetailFilteredResult(
+            series = detail.series,
+            allRemoteIssues = detail.issues,
+            remainingIssues = remaining,
+            hiddenExistingCount = hiddenCount
+        )
+    }
+
+    suspend fun importRemoteIssues(
+        series: RemoteSeriesSummary,
+        issues: List<RemoteIssueItem>,
+        createGuide: Boolean
+    ): ImportBatchResult {
+        if (issues.isEmpty()) {
+            return ImportBatchResult(importedCount = 0, skippedExistingCount = 0, createdGuideId = null)
+        }
+
+        // If any issue arrives without a cover, check Comic Vine first (if key exists).
+        val needsCoverLookup = issues.any { it.coverUrl.isNullOrBlank() }
+        val cvCoversByNum = if (needsCoverLookup && series.source != ExploreSource.COMIC_VINE) {
+            val key = apiKeyStore.readComicVineApiKeyForRequest()
+            if (!key.isNullOrBlank()) {
+                metadataClient.lookupComicVineIssueCoversForSeries(series.title, key)
+            } else {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+
+        val sorted = issues.sortedWith { a, b ->
+            IssueNumberUtils.compareIssues(
+                numA = a.issueNumber,
+                dateA = a.releaseDate,
+                titleA = a.displayTitle,
+                numB = b.issueNumber,
+                dateB = b.releaseDate,
+                titleB = b.displayTitle
+            )
+        }
+
+        val drafts = sorted.map { item ->
+            val normNum = IssueNumberUtils.normalizeIssueNumber(item.issueNumber).lowercase()
+            val resolvedCover = item.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+                ?: cvCoversByNum[normNum]
+            ImportableComicDraft(
+                title = item.displayTitle,
+                issueNumber = item.issueNumber.trim(),
+                issueSortOrder = IssueNumberUtils.parseSortKey(item.issueNumber),
+                publisher = item.publisher.ifBlank { series.publisher }.trim(),
+                seriesName = item.seriesTitle.ifBlank { series.title }.trim(),
+                coverUrl = resolvedCover,
+                releaseDate = item.releaseDate.trim(),
+                source = item.source.name,
+                externalSeriesId = item.externalSeriesId,
+                externalIssueId = item.externalIssueId
+            )
+        }
+
+        return dao.importIssuesTransactional(
+            drafts = drafts,
+            createGuide = createGuide,
+            guideName = series.title,
+            guidePublisher = series.publisher,
+            guideSeriesName = series.title,
+            guideSource = series.source.name,
+            guideExternalSeriesId = series.externalId,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun addManualComic(
+        title: String,
+        issueNumber: String,
+        publisher: String,
+        seriesName: String,
+        format: CollectionFormat,
+        status: CollectionStatus,
+        customCoverUrl: String?
+    ): Long {
+        val cleanTitle = title.trim().ifBlank { "Cómic" }
+        val cleanNum = issueNumber.trim()
+        val cleanSeries = seriesName.trim().ifBlank { cleanTitle }
+        val cleanCustomCover = customCoverUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+        var fetchedCover: String? = null
+        if (cleanCustomCover == null) {
+            val key = apiKeyStore.readComicVineApiKeyForRequest()
+            if (!key.isNullOrBlank()) {
+                val covers = metadataClient.lookupComicVineIssueCoversForSeries(cleanSeries, key)
+                val normNum = IssueNumberUtils.normalizeIssueNumber(cleanNum).lowercase()
+                fetchedCover = covers[normNum] ?: covers.values.firstOrNull()
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        return dao.insertComic(
+            CollectionComicEntity(
+                title = cleanTitle,
+                issueNumber = cleanNum,
+                issueSortOrder = IssueNumberUtils.parseSortKey(cleanNum),
+                publisher = publisher.trim(),
+                seriesName = cleanSeries,
+                format = format.name,
+                status = status.name,
+                coverUrl = fetchedCover,
+                customCoverUrl = cleanCustomCover,
+                source = "MANUAL",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun updateComic(
+        comicId: Long,
+        title: String,
+        issueNumber: String,
+        publisher: String,
+        seriesName: String,
+        format: CollectionFormat,
+        status: CollectionStatus,
+        coverUrl: String?,
+        customCoverUrl: String?
+    ) {
+        dao.updateComicAndSyncSteps(
+            comicId = comicId,
+            title = title,
+            issueNumber = issueNumber,
+            publisher = publisher,
+            seriesName = seriesName,
+            format = format,
+            status = status,
+            coverUrl = coverUrl,
+            customCoverUrl = customCoverUrl,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun deleteComic(comicId: Long) {
+        dao.deleteComicAndUnlinkSteps(comicId)
+    }
+
+    suspend fun createManualGuide(
+        name: String,
+        publisher: String,
+        seriesName: String
+    ): Long {
+        val now = System.currentTimeMillis()
+        val cleanName = name.trim().ifBlank { "Nueva guía" }
+        return dao.insertGuide(
+            ReadingGuideEntity(
+                name = cleanName,
+                publisher = publisher.trim(),
+                seriesName = seriesName.trim().ifBlank { cleanName },
+                source = "MANUAL",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun addStepToGuide(
+        guideId: Long,
+        title: String,
+        issueNumber: String,
+        publisher: String,
+        seriesName: String,
+        coverUrl: String? = null,
+        linkedComicId: Long? = null
+    ): Long {
+        var resolvedCover = coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (resolvedCover == null && linkedComicId == null && seriesName.isNotBlank()) {
+            val key = apiKeyStore.readComicVineApiKeyForRequest()
+            if (!key.isNullOrBlank()) {
+                val covers = metadataClient.lookupComicVineIssueCoversForSeries(seriesName, key)
+                val normNum = IssueNumberUtils.normalizeIssueNumber(issueNumber).lowercase()
+                resolvedCover = covers[normNum]
+            }
+        }
+        return dao.addStepToGuideTransactional(
+            guideId = guideId,
+            title = title,
+            issueNumber = issueNumber,
+            publisher = publisher,
+            seriesName = seriesName,
+            coverUrl = resolvedCover,
+            linkedComicId = linkedComicId,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun toggleStepRead(stepId: Long, markAsRead: Boolean) {
+        dao.toggleStepReadTransactional(
+            stepId = stepId,
+            markAsRead = markAsRead,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun toggleStepReading(stepId: Long, markAsReading: Boolean) {
+        dao.toggleStepReadingTransactional(
+            stepId = stepId,
+            markAsReading = markAsReading,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun moveStep(guideId: Long, stepId: Long, moveUp: Boolean) {
+        dao.moveGuideStep(
+            guideId = guideId,
+            stepId = stepId,
+            moveUp = moveUp,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun ensureComicForStepEdit(stepId: Long): CollectionComicEntity? {
+        return dao.ensureComicLinkedForStepTransactional(
+            stepId = stepId,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun deleteGuide(guideId: Long) {
+        dao.deleteGuideById(guideId)
+    }
+
+    suspend fun deleteStep(stepId: Long) {
+        dao.deleteStepById(stepId)
+    }
+
+    suspend fun getAllComicsSnapshot(): List<CollectionComicEntity> = dao.getAllComicsOnce()
+}

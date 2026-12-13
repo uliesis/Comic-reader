@@ -11,6 +11,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.ui.collection.CollectionScreen
+import com.example.ui.collection.CollectionViewModel
+import com.example.ui.explore.ExploreTabContent
+import com.example.ui.explore.ExploreViewModel
+import com.example.ui.guides.ReadingGuidesScreen
+import com.example.ui.guides.ReadingGuidesViewModel
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.reader.ReaderScreen
@@ -21,6 +27,8 @@ import com.example.ui.stats.ReadingStatsViewModel
 object Routes {
     const val LIBRARY = "library"
     const val STATS = "stats"
+    const val COLLECTION = "collection"
+    const val GUIDES = "guides"
     const val READER = "reader/{bookUriB64}"
 
     fun reader(bookUri: String): String {
@@ -55,6 +63,9 @@ fun PanelFlowNavHost(
         startDestination = Routes.LIBRARY
     ) {
         composable(Routes.LIBRARY) {
+            val exploreViewModel: ExploreViewModel = viewModel()
+            val exploreState by exploreViewModel.uiState.collectAsStateWithLifecycle()
+
             LibraryScreen(
                 state = libraryState,
                 updateState = updateState,
@@ -121,6 +132,34 @@ fun PanelFlowNavHost(
                 onRequestCover = libraryViewModel::requestBookCover,
                 onCancelImport = libraryViewModel::cancelImport,
                 onOpenStats = { navController.navigate(Routes.STATS) },
+                onOpenCollection = { navController.navigate(Routes.COLLECTION) },
+                onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
+                onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
+                onUpdateCollectionComic = libraryViewModel::updateCollectionComic,
+                onDeleteCollectionComic = libraryViewModel::deleteCollectionComic,
+                exploreContent = { openSettings, showMessage ->
+                    ExploreTabContent(
+                        state = exploreState,
+                        onSourceChange = exploreViewModel::setSource,
+                        onQueryChange = exploreViewModel::onSearchQueryChange,
+                        onSearch = exploreViewModel::search,
+                        onOpenSeriesDetail = exploreViewModel::openSeriesDetail,
+                        onCloseSeriesDetail = exploreViewModel::closeSeriesDetail,
+                        onToggleIssueChecked = exploreViewModel::toggleIssueChecked,
+                        onSelectAll = exploreViewModel::selectAllRemainingIssues,
+                        onDeselectAll = exploreViewModel::deselectAllRemainingIssues,
+                        onImportFullSeries = exploreViewModel::requestImportFullSeries,
+                        onImportSelected = exploreViewModel::requestImportSelectedIssues,
+                        onConfirmCreateGuide = exploreViewModel::confirmImport,
+                        onDismissGuidePrompt = exploreViewModel::dismissGuidePrompt,
+                        onOpenSettings = openSettings,
+                        onOpenCollection = { navController.navigate(Routes.COLLECTION) },
+                        onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                        onShowSnackbarMessage = showMessage,
+                        onClearStatusMessage = exploreViewModel::clearStatusMessage
+                    )
+                },
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -133,6 +172,61 @@ fun PanelFlowNavHost(
                 state = statsState,
                 onBack = { navController.popBackStack() },
                 onClearStats = statsViewModel::clearAllStatistics
+            )
+        }
+
+        composable(Routes.COLLECTION) {
+            val collectionViewModel: CollectionViewModel = viewModel()
+            val collectionState by collectionViewModel.uiState.collectAsStateWithLifecycle()
+
+            CollectionScreen(
+                state = collectionState,
+                onBack = { navController.popBackStack() },
+                onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                onSearchQueryChange = collectionViewModel::onSearchQueryChange,
+                onReadFilterChange = collectionViewModel::setReadFilter,
+                onOpenComicEditor = collectionViewModel::openComicEditor,
+                onCloseComicEditor = collectionViewModel::closeComicEditor,
+                onOpenAddDialog = collectionViewModel::openAddComicDialog,
+                onCloseAddDialog = collectionViewModel::closeAddComicDialog,
+                onAddManualComic = collectionViewModel::addManualComic,
+                onUpdateComic = collectionViewModel::updateComic,
+                onDeleteComic = collectionViewModel::deleteComic,
+                onClearStatus = collectionViewModel::clearStatusMessage
+            )
+        }
+
+        composable(Routes.GUIDES) {
+            val guidesViewModel: ReadingGuidesViewModel = viewModel()
+            val guidesState by guidesViewModel.uiState.collectAsStateWithLifecycle()
+
+            ReadingGuidesScreen(
+                state = guidesState,
+                onBack = { navController.popBackStack() },
+                onOpenCollection = { navController.navigate(Routes.COLLECTION) },
+                onGuideFilterChange = guidesViewModel::setGuideFilter,
+                onStepsFilterChange = guidesViewModel::setStepsFilter,
+                onToggleGuideExpanded = guidesViewModel::toggleGuideExpanded,
+                onExpandAll = guidesViewModel::expandAllGuides,
+                onCollapseAll = guidesViewModel::collapseAllGuides,
+                onToggleShowReadStepsForGuide = guidesViewModel::toggleShowReadStepsForGuide,
+                onToggleStepRead = guidesViewModel::toggleStepRead,
+                onToggleStepReading = guidesViewModel::toggleStepReading,
+                onMoveStepUp = guidesViewModel::moveStepUp,
+                onMoveStepDown = guidesViewModel::moveStepDown,
+                onOpenStepEditor = guidesViewModel::openStepComicEditor,
+                onCloseComicEditor = guidesViewModel::closeComicEditor,
+                onSaveEditedComic = guidesViewModel::saveEditedComic,
+                onDeleteEditedComic = guidesViewModel::deleteEditedComic,
+                onOpenCreateGuideDialog = guidesViewModel::openCreateGuideDialog,
+                onCloseCreateGuideDialog = guidesViewModel::closeCreateGuideDialog,
+                onCreateManualGuide = guidesViewModel::createManualGuide,
+                onOpenAddStepDialog = guidesViewModel::openAddStepDialog,
+                onCloseAddStepDialog = guidesViewModel::closeAddStepDialog,
+                onAddStepToGuide = guidesViewModel::addStepToGuide,
+                onDeleteGuide = guidesViewModel::deleteGuide,
+                onDeleteStep = guidesViewModel::deleteStep,
+                onClearStatus = guidesViewModel::clearStatusMessage
             )
         }
 

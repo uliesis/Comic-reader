@@ -77,7 +77,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -665,10 +668,15 @@ fun PreferencesBottomSheet(
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
     onCheckForUpdatesNow: () -> Unit = {},
     onInstallReadyUpdate: () -> Unit = {},
-    onResetSeriesGrouping: () -> Unit = {}
+    onResetSeriesGrouping: () -> Unit = {},
+    hasComicVineApiKey: Boolean = false,
+    maskedComicVineApiKeyHint: String? = null,
+    onSaveComicVineApiKey: (String) -> Unit = {},
+    onClearComicVineApiKey: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showResetSeriesConfirm by remember { mutableStateOf(false) }
+    var comicVineKeyInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -792,6 +800,86 @@ fun PreferencesBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Reset Series Grouping")
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("comic_vine_api_key_section"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Comic Vine API key",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (hasComicVineApiKey) {
+                        maskedComicVineApiKeyHint ?: "Guardada de forma cifrada en este dispositivo."
+                    } else {
+                        "Se guarda cifrada solo en este teléfono para buscar en Comic Vine desde Explorar."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasComicVineApiKey) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.testTag("comic_vine_key_status_text")
+                )
+                OutlinedTextField(
+                    value = comicVineKeyInput,
+                    onValueChange = { comicVineKeyInput = it },
+                    label = { Text("Comic Vine API key") },
+                    placeholder = {
+                        Text(if (hasComicVineApiKey) "Escribe nueva clave para reemplazar" else "Introduce tu API key")
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("comic_vine_api_key_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val keyToSave = comicVineKeyInput.trim()
+                            if (keyToSave.isNotEmpty()) {
+                                onSaveComicVineApiKey(keyToSave)
+                                comicVineKeyInput = ""
+                            }
+                        },
+                        enabled = comicVineKeyInput.trim().isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("comic_vine_save_key_button")
+                    ) {
+                        Text("Guardar")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            comicVineKeyInput = ""
+                            onClearComicVineApiKey()
+                        },
+                        enabled = hasComicVineApiKey || comicVineKeyInput.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("comic_vine_clear_key_button")
+                    ) {
+                        Text("Borrar")
+                    }
                 }
             }
 

@@ -1,0 +1,85 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.example.model.CollectionFormat
+import com.example.model.CollectionStatus
+
+@Entity(
+    tableName = "collection_comics",
+    indices = [
+        Index(value = ["source", "externalSeriesId", "externalIssueId"]),
+        Index(value = ["publisher", "seriesName"])
+    ]
+)
+data class CollectionComicEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val issueNumber: String = "",
+    val issueSortOrder: Double = 0.0,
+    val publisher: String = "",
+    val seriesName: String,
+    val format: String = CollectionFormat.DIGITAL.name,
+    val status: String = CollectionStatus.LO_QUIERO.name,
+    val coverUrl: String? = null,
+    val customCoverUrl: String? = null,
+    val releaseDate: String = "",
+    val source: String = "",
+    val externalSeriesId: String = "",
+    val externalIssueId: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun formatEnum(): CollectionFormat = CollectionFormat.fromRaw(format)
+    fun statusEnum(): CollectionStatus = CollectionStatus.fromRaw(status)
+
+    val effectiveCoverUrl: String?
+        get() = customCoverUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+@Entity(tableName = "reading_guides")
+data class ReadingGuideEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val publisher: String = "",
+    val seriesName: String = "",
+    val source: String = "",
+    val externalSeriesId: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "reading_guide_steps",
+    foreignKeys = [
+        ForeignKey(
+            entity = ReadingGuideEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["guideId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["guideId", "sortOrder"]),
+        Index(value = ["linkedComicId"])
+    ]
+)
+data class ReadingGuideStepEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val guideId: Long,
+    val sortOrder: Int,
+    val linkedComicId: Long? = null,
+    val title: String,
+    val issueNumber: String = "",
+    val publisher: String = "",
+    val seriesName: String = "",
+    val coverUrl: String? = null,
+    val releaseDate: String = "",
+    val isRead: Boolean = false,
+    val isReading: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

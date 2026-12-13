@@ -9,15 +9,19 @@ import com.example.BuildConfig
 import com.example.data.archive.NaturalOrderComparator
 import com.example.data.library.ParsedSeriesInfo
 import com.example.data.library.SeriesNameParser
+import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
+import com.example.data.repository.CollectionRepository
 import com.example.data.repository.ImportProgressState
 import com.example.data.repository.LibraryRepository
 import com.example.data.update.AppUpdater
 import com.example.data.update.GitHubReleaseInfo
 import com.example.data.update.UpdateCheckOutcome
 import com.example.model.AppThemeMode
+import com.example.model.CollectionFormat
+import com.example.model.CollectionStatus
 import com.example.model.ComicType
 import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
@@ -372,7 +376,10 @@ data class LibraryUiState(
     val importProgress: ImportProgressState = ImportProgressState(),
     val statusMessage: String? = null,
     val bookForSetup: ComicBookEntity? = null,
-    val selectedBookUris: Set<String> = emptySet()
+    val selectedBookUris: Set<String> = emptySet(),
+    val collectionReadingNow: List<CollectionComicEntity> = emptyList(),
+    val hasComicVineApiKey: Boolean = false,
+    val maskedComicVineApiKeyHint: String? = null
 )
 
 @Immutable
@@ -397,6 +404,7 @@ data class AppUpdateUiState(
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val collectionRepository = CollectionRepository(application)
     private val appUpdater = AppUpdater(application)
 
     private val searchQuery = MutableStateFlow("")
@@ -465,13 +473,47 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    val uiState: StateFlow<LibraryUiState> = combine(
+    private data class CollectionUiInfo(
+        val readingNow: List<CollectionComicEntity>,
+        val hasApiKey: Boolean,
+        val maskedHint: String?
+    )
+
+    private val collectionUiInfoFlow = combine(
+        collectionRepository.readingNowComics,
+        collectionRepository.hasComicVineKeyFlow,
+        collectionRepository.maskedComicVineKeyHintFlow
+    ) { readingNow, hasKey, hint ->
+        CollectionUiInfo(readingNow = readingNow, hasApiKey = hasKey, maskedHint = hint)
+    }
+
+    private data class CoreLibraryData(
+        val folders: List<LinkedFolderEntity>,
+        val books: List<ComicBookEntity>,
+        val prefs: ReaderPreferences,
+        val qs: QuerySortState,
+        val action: ActionState
+    )
+
+    private val coreLibraryFlow = combine(
         repository.folders,
         repository.books,
         repository.preferences,
         querySortFlow,
         actionFlow
     ) { folders, books, prefs, qs, action ->
+        CoreLibraryData(folders, books, prefs, qs, action)
+    }
+
+    val uiState: StateFlow<LibraryUiState> = combine(
+        coreLibraryFlow,
+        collectionUiInfoFlow
+    ) { core, colInfo ->
+        val folders = core.folders
+        val books = core.books
+        val prefs = core.prefs
+        val qs = core.qs
+        val action = core.action
         val filtered = filterAndSortLibraryBooks(
             books = books,
             query = qs.query,
@@ -521,7 +563,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             importProgress = action.progress,
             statusMessage = action.status,
             bookForSetup = refreshedSetupBook,
-            selectedBookUris = activeSelection
+            selectedBookUris = activeSelection,
+            collectionReadingNow = colInfo.readingNow,
+            hasComicVineApiKey = colInfo.hasApiKey,
+            maskedComicVineApiKeyHint = colInfo.maskedHint
         )
     }
         .flowOn(Dispatchers.Default)
@@ -846,6 +891,53 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
         viewModelScope.launch { repository.setAutoUpdateWifiOnly(wifiOnly) }
+    }
+
+    fun saveComicVineApiKey(rawKey: String) {
+        val ok = collectionRepository.saveComicVineApiKey(rawKey)
+        statusMessage.value = if (ok) {
+            "API key de Comic Vine guardada de forma cifrada."
+        } else {
+            "Introduce una API key válida."
+        }
+    }
+
+    fun clearComicVineApiKey() {
+        collectionRepository.clearComicVineApiKey()
+        statusMessage.value = "API key de Comic Vine borrada."
+    }
+
+    fun updateCollectionComic(
+        comic: CollectionComicEntity,
+        title: String,
+        issueNumber: String,
+        publisher: String,
+        seriesName: String,
+        format: CollectionFormat,
+        status: CollectionStatus,
+        customCoverUrl: String?
+    ) {
+        viewModelScope.launch {
+            collectionRepository.updateComic(
+                comicId = comic.id,
+                title = title,
+                issueNumber = issueNumber,
+                publisher = publisher,
+                seriesName = seriesName,
+                format = format,
+                status = status,
+                coverUrl = comic.coverUrl,
+                customCoverUrl = customCoverUrl
+            )
+            statusMessage.value = "Cómic actualizado"
+        }
+    }
+
+    fun deleteCollectionComic(comicId: Long) {
+        viewModelScope.launch {
+            collectionRepository.deleteComic(comicId)
+            statusMessage.value = "Cómic eliminado de la colección"
+        }
     }
 
     private suspend fun maybeRunAutomaticUpdateCheck() {

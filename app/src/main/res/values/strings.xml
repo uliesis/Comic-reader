@@ -26,4 +26,14 @@
     <string name="cd_empty_illustration">Comic studio desk illustration</string>
     <string name="stats_title">Estadísticas</string>
     <string name="cd_stats">Estadísticas de lectura</string>
+    <string name="tab_explore">Explorar</string>
+    <string name="collection_title">Colección</string>
+    <string name="guides_title">Guías de lectura</string>
+    <string name="reading_now_section">Estás leyendo</string>
+    <string name="comic_vine_missing_key_message">Pon tu API key en Ajustes para buscar en Comic Vine</string>
+    <string name="cd_collection_cover">Portada de cómic</string>
+    <string name="cd_move_step_up">Subir paso</string>
+    <string name="cd_move_step_down">Bajar paso</string>
+    <string name="cd_expand_guide">Expandir guía</string>
+    <string name="cd_collapse_guide">Contraer guía</string>
 </resources>

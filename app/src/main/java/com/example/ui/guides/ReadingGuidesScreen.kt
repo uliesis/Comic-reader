@@ -1,0 +1,841 @@
+package com.example.ui.guides
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.CollectionComicEntity
+import com.example.data.local.ReadingGuideEntity
+import com.example.data.local.ReadingGuideStepEntity
+import com.example.model.CollectionFormat
+import com.example.model.CollectionStatus
+import com.example.model.GuideStepsFilter
+import com.example.model.GuideVisibilityFilter
+import com.example.ui.collection.CollectionComicEditorSheet
+import com.example.ui.collection.CollectionCoverThumbnail
+
+@Composable
+fun ReadingGuidesScreen(
+    state: ReadingGuidesUiState,
+    onBack: () -> Unit,
+    onOpenCollection: () -> Unit,
+    onGuideFilterChange: (GuideVisibilityFilter) -> Unit,
+    onStepsFilterChange: (GuideStepsFilter) -> Unit,
+    onToggleGuideExpanded: (Long) -> Unit,
+    onExpandAll: () -> Unit,
+    onCollapseAll: () -> Unit,
+    onToggleShowReadStepsForGuide: (Long) -> Unit,
+    onToggleStepRead: (ReadingGuideStepEntity) -> Unit,
+    onToggleStepReading: (ReadingGuideStepEntity) -> Unit,
+    onMoveStepUp: (Long, Long) -> Unit,
+    onMoveStepDown: (Long, Long) -> Unit,
+    onOpenStepEditor: (ReadingGuideStepEntity) -> Unit,
+    onCloseComicEditor: () -> Unit,
+    onSaveEditedComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit,
+    onDeleteEditedComic: (Long) -> Unit,
+    onOpenCreateGuideDialog: () -> Unit,
+    onCloseCreateGuideDialog: () -> Unit,
+    onCreateManualGuide: (String, String, String) -> Unit,
+    onOpenAddStepDialog: (ReadingGuideEntity) -> Unit,
+    onCloseAddStepDialog: () -> Unit,
+    onAddStepToGuide: (ReadingGuideEntity, String, String, CollectionComicEntity?) -> Unit,
+    onDeleteGuide: (Long) -> Unit,
+    onDeleteStep: (Long) -> Unit,
+    onClearStatus: () -> Unit
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+    var guidePendingDelete by remember { mutableStateOf<ReadingGuideEntity?>(null) }
+
+    LaunchedEffect(state.statusMessage) {
+        val msg = state.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            onClearStatus()
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("guides_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Volver"
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Guías de lectura",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${state.totalGuidesCount} guías • ${state.completedGuidesCount} leídas",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = onOpenCollection,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("guides_open_collection_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CollectionsBookmark,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Colección")
+                }
+                IconButton(
+                    onClick = onOpenCreateGuideDialog,
+                    modifier = Modifier.testTag("guides_new_guide_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Nueva guía",
+                        tint = colorScheme.primary
+                    )
+                }
+            }
+
+            // Guide completion filter + expand/collapse controls
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GuideVisibilityFilter.entries.forEach { filter ->
+                    val selected = state.guideFilter == filter
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) colorScheme.primary else colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .clickable { onGuideFilterChange(filter) }
+                            .testTag("guides_visibility_filter_${filter.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onExpandAll,
+                    modifier = Modifier.testTag("guides_expand_all_button")
+                ) {
+                    Text("Expandir")
+                }
+                TextButton(
+                    onClick = onCollapseAll,
+                    modifier = Modifier.testTag("guides_collapse_all_button")
+                ) {
+                    Text("Colapsar")
+                }
+            }
+
+            // Steps filter: Sin leer / Ver los leídos / Ver todos
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Pasos:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant
+                )
+                GuideStepsFilter.entries.forEach { sf ->
+                    val selected = state.stepsFilter == sf
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) colorScheme.secondaryContainer else colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) colorScheme.secondary else colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .clip(CircleShape)
+                            .clickable { onStepsFilterChange(sf) }
+                            .testTag("guides_steps_filter_${sf.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = sf.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.publisherTree.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = when {
+                            state.totalGuidesCount == 0 ->
+                                "No tienes guías de lectura todavía. Puedes crear una al importar desde Explorar o con el botón +."
+                            state.guideFilter == GuideVisibilityFilter.UNREAD_ONLY && state.completedGuidesCount > 0 ->
+                                "Has completado tus guías activas. Cambia el filtro a \"Leídas\" o \"Todas\" para ver las terminadas."
+                            else -> "No hay guías que mostrar con este filtro."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 32.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    state.publisherTree.forEach { pubNode ->
+                        item(key = "gpub:${pubNode.publisherName}") {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = pubNode.publisherName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        pubNode.guides.forEach { guideNode ->
+                            item(key = "guide:${guideNode.guide.id}") {
+                                GuideHeaderCard(
+                                    node = guideNode,
+                                    onToggleExpand = { onToggleGuideExpanded(guideNode.guide.id) },
+                                    onAddStep = { onOpenAddStepDialog(guideNode.guide) },
+                                    onDeleteGuide = { guidePendingDelete = guideNode.guide }
+                                )
+                            }
+
+                            if (guideNode.isExpanded) {
+                                if (guideNode.readStepsCount > 0 && state.stepsFilter == GuideStepsFilter.UNREAD) {
+                                    item(key = "guide_read_toggle:${guideNode.guide.id}") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp),
+                                            horizontalArrangement = Arrangement.Start
+                                        ) {
+                                            TextButton(
+                                                onClick = { onToggleShowReadStepsForGuide(guideNode.guide.id) },
+                                                modifier = Modifier.testTag("guide_toggle_read_steps_button")
+                                            ) {
+                                                Text(
+                                                    text = if (guideNode.showingReadStepsForGuide) {
+                                                        "Ocultar pasos leídos (${guideNode.readStepsCount})"
+                                                    } else {
+                                                        "Ver los pasos leídos (${guideNode.readStepsCount})"
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (guideNode.visibleSteps.isEmpty()) {
+                                    item(key = "guide_empty:${guideNode.guide.id}") {
+                                        Text(
+                                            text = if (guideNode.totalSteps == 0) {
+                                                "Guía vacía. Pulsa + para añadir pasos."
+                                            } else {
+                                                "No hay pasos sin leer en esta guía."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    val canReorder = guideNode.allSteps.size > 1 &&
+                                        guideNode.visibleSteps.size == guideNode.allSteps.size
+                                    itemsIndexed(
+                                        items = guideNode.visibleSteps,
+                                        key = { _, step -> "step:${step.id}" }
+                                    ) { index, step ->
+                                        val isFirstInAll = guideNode.allSteps.firstOrNull()?.id == step.id
+                                        val isLastInAll = guideNode.allSteps.lastOrNull()?.id == step.id
+                                        GuideStepRow(
+                                            step = step,
+                                            canMoveUp = !isFirstInAll && (canReorder || guideNode.allSteps.size > 1),
+                                            canMoveDown = !isLastInAll && (canReorder || guideNode.allSteps.size > 1),
+                                            onToggleRead = { onToggleStepRead(step) },
+                                            onToggleReading = { onToggleStepReading(step) },
+                                            onMoveUp = { onMoveStepUp(guideNode.guide.id, step.id) },
+                                            onMoveDown = { onMoveStepDown(guideNode.guide.id, step.id) },
+                                            onOpenEditor = { onOpenStepEditor(step) },
+                                            onDeleteStep = { onDeleteStep(step.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    state.editingComic?.let { comic ->
+        CollectionComicEditorSheet(
+            existingComic = comic,
+            onDismiss = onCloseComicEditor,
+            onSave = { title, num, pub, series, fmt, status, customCover ->
+                onSaveEditedComic(comic, title, num, pub, series, fmt, status, customCover)
+            },
+            onDelete = onDeleteEditedComic
+        )
+    }
+
+    if (state.showCreateGuideDialog) {
+        CreateManualGuideDialog(
+            onDismiss = onCloseCreateGuideDialog,
+            onConfirm = onCreateManualGuide
+        )
+    }
+
+    state.addStepForGuide?.let { guide ->
+        AddGuideStepDialog(
+            guide = guide,
+            availableComics = state.collectionComics,
+            onDismiss = onCloseAddStepDialog,
+            onAdd = { title, num, linkedComic ->
+                onAddStepToGuide(guide, title, num, linkedComic)
+            }
+        )
+    }
+
+    guidePendingDelete?.let { guide ->
+        AlertDialog(
+            onDismissRequest = { guidePendingDelete = null },
+            title = { Text("Eliminar guía") },
+            text = { Text("¿Eliminar la guía \"${guide.name}\"? Los cómics de tu colección no se borrarán.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteGuide(guide.id)
+                        guidePendingDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_guide_button")
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { guidePendingDelete = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun GuideHeaderCard(
+    node: ReadingGuideNode,
+    onToggleExpand: () -> Unit,
+    onAddStep: () -> Unit,
+    onDeleteGuide: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggleExpand,
+        shape = MaterialTheme.shapes.medium,
+        color = colorScheme.surface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp)
+            .testTag("guide_header_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = node.guide.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (node.isCompleted) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("guide_completed_badge")
+                        ) {
+                            Text(
+                                text = "Leída",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "${node.readStepsCount}/${node.totalSteps} pasos leídos",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            IconButton(
+                onClick = onAddStep,
+                modifier = Modifier.testTag("guide_add_step_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Añadir paso",
+                    tint = colorScheme.primary
+                )
+            }
+            IconButton(
+                onClick = onDeleteGuide,
+                modifier = Modifier.testTag("guide_delete_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Eliminar guía",
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.testTag("guide_expand_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (node.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (node.isExpanded) "Colapsar guía" else "Expandir guía"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideStepRow(
+    step: ReadingGuideStepEntity,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onToggleRead: () -> Unit,
+    onToggleReading: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onDeleteStep: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp)
+            .testTag("guide_step_row")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Checkbox(
+                    checked = step.isRead,
+                    onCheckedChange = { onToggleRead() },
+                    modifier = Modifier.testTag("guide_step_read_checkbox")
+                )
+                CollectionCoverThumbnail(
+                    coverUrl = step.coverUrl,
+                    title = step.title,
+                    modifier = Modifier.size(width = 40.dp, height = 58.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenEditor)
+                        .padding(vertical = 4.dp)
+                        .testTag("guide_step_title_button"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (step.issueNumber.isNotBlank()) {
+                            Text(
+                                text = "#${step.issueNumber}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary
+                            )
+                        }
+                        if (step.isReading) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, colorScheme.primary),
+                                modifier = Modifier.testTag("guide_step_reading_badge")
+                            ) {
+                                Text(
+                                    text = "Leyendo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = step.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (step.isRead) TextDecoration.LineThrough else null,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onToggleReading,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("guide_step_reading_toggle_button")
+                ) {
+                    Text(
+                        text = if (step.isReading) "Dejar de leer" else "Marcar como leyendo",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onMoveUp,
+                        enabled = canMoveUp,
+                        modifier = Modifier.testTag("guide_step_move_up_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowUpward,
+                            contentDescription = "Subir paso"
+                        )
+                    }
+                    IconButton(
+                        onClick = onMoveDown,
+                        enabled = canMoveDown,
+                        modifier = Modifier.testTag("guide_step_move_down_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowDownward,
+                            contentDescription = "Bajar paso"
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeleteStep,
+                        modifier = Modifier.testTag("guide_step_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Eliminar paso",
+                            tint = colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateManualGuideDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, publisher: String, seriesName: String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var publisher by remember { mutableStateOf("") }
+    var seriesName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva guía de lectura") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre de la guía") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_guide_name_input")
+                )
+                OutlinedTextField(
+                    value = publisher,
+                    onValueChange = { publisher = it },
+                    label = { Text("Editorial (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = seriesName,
+                    onValueChange = { seriesName = it },
+                    label = { Text("Serie (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim(), publisher.trim(), seriesName.trim()) },
+                enabled = name.trim().isNotEmpty(),
+                modifier = Modifier.testTag("confirm_new_guide_button")
+            ) {
+                Text("Crear")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddGuideStepDialog(
+    guide: ReadingGuideEntity,
+    availableComics: List<CollectionComicEntity>,
+    onDismiss: () -> Unit,
+    onAdd: (title: String, issueNumber: String, linkedComic: CollectionComicEntity?) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var issueNumber by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Añadir paso a ${guide.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Título del paso") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = issueNumber,
+                    onValueChange = { issueNumber = it },
+                    label = { Text("Número (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (availableComics.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "O elegir de tu colección:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        itemsIndexed(availableComics.take(30), key = { _, c -> c.id }) { _, comic ->
+                            Surface(
+                                onClick = { onAdd(comic.title, comic.issueNumber, comic) },
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (comic.issueNumber.isNotBlank()) {
+                                        "${comic.seriesName} #${comic.issueNumber} — ${comic.title}"
+                                    } else {
+                                        comic.title
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(title.trim(), issueNumber.trim(), null) },
+                enabled = title.trim().isNotEmpty()
+            ) {
+                Text("Añadir")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}

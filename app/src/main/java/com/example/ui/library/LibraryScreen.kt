@@ -57,6 +57,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
@@ -65,11 +67,13 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
@@ -107,6 +111,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -134,14 +139,21 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
 import com.example.model.AppThemeMode
+import com.example.model.CollectionFormat
+import com.example.model.CollectionStatus
 import com.example.model.ComicType
 import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanPreset
+import com.example.ui.collection.CollectionComicEditorSheet
+import com.example.ui.collection.CollectionCoverThumbnail
+import com.example.ui.collection.CollectionStatusBadge
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -153,6 +165,7 @@ private enum class LibraryTab(
 ) {
     READING("Reading", Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
     LIBRARY("Library", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
+    EXPLORE("Explorar", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_tab_explore"),
     SEARCH("Search", Icons.Filled.Search, Icons.Outlined.Search, "nav_tab_search"),
     FOLDERS("Folders", Icons.Filled.Folder, Icons.Outlined.FolderOpen, "nav_tab_folders")
 }
@@ -218,9 +231,17 @@ fun LibraryScreen(
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit = { _, _, _, _ -> },
     onCancelImport: () -> Unit = {},
     onOpenStats: () -> Unit = {},
+    onOpenCollection: () -> Unit = {},
+    onOpenGuides: () -> Unit = {},
+    onSaveComicVineApiKey: (String) -> Unit = {},
+    onClearComicVineApiKey: () -> Unit = {},
+    onUpdateCollectionComic: (CollectionComicEntity, String, String, String, String, CollectionFormat, CollectionStatus, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteCollectionComic: (Long) -> Unit = {},
+    exploreContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     var activeTab by rememberSaveable { mutableStateOf(LibraryTab.READING) }
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showPrefsSheet by remember { mutableStateOf(false) }
@@ -228,6 +249,7 @@ fun LibraryScreen(
     var booksPendingMultiDelete by remember { mutableStateOf<List<ComicBookEntity>?>(null) }
     var booksToMoveSeries by remember { mutableStateOf<List<ComicBookEntity>?>(null) }
     var seriesToRename by remember { mutableStateOf<LibraryDisplayItem.SeriesFolderItem?>(null) }
+    var editingCollectionComic by remember { mutableStateOf<CollectionComicEntity?>(null) }
 
     val isSelectionMode = state.selectedBookUris.isNotEmpty()
     val selectedBooks = remember(state.books, state.selectedBookUris) {
@@ -425,7 +447,17 @@ fun LibraryScreen(
                             onOpenBook = onOpenBook,
                             onOpenBookSetup = onOpenBookSetup,
                             onRequestCover = onRequestCover,
-                            onGoToLibrary = { activeTab = LibraryTab.LIBRARY }
+                            onGoToLibrary = { activeTab = LibraryTab.LIBRARY },
+                            onOpenCollection = onOpenCollection,
+                            onOpenGuides = onOpenGuides,
+                            onOpenCollectionComicEditor = { editingCollectionComic = it }
+                        )
+                    }
+
+                    LibraryTab.EXPLORE -> {
+                        exploreContent(
+                            { showPrefsSheet = true },
+                            { msg -> coroutineScope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }
 
@@ -637,7 +669,27 @@ fun LibraryScreen(
                 showPrefsSheet = false
                 onInstallReadyUpdate()
             },
-            onResetSeriesGrouping = onResetSeriesGrouping
+            onResetSeriesGrouping = onResetSeriesGrouping,
+            hasComicVineApiKey = state.hasComicVineApiKey,
+            maskedComicVineApiKeyHint = state.maskedComicVineApiKeyHint,
+            onSaveComicVineApiKey = onSaveComicVineApiKey,
+            onClearComicVineApiKey = onClearComicVineApiKey
+        )
+    }
+
+    editingCollectionComic?.let { colComic ->
+        val fresh = state.collectionReadingNow.firstOrNull { it.id == colComic.id } ?: colComic
+        CollectionComicEditorSheet(
+            existingComic = fresh,
+            onDismiss = { editingCollectionComic = null },
+            onSave = { title, num, pub, series, fmt, status, customCover ->
+                onUpdateCollectionComic(fresh, title, num, pub, series, fmt, status, customCover)
+                editingCollectionComic = null
+            },
+            onDelete = { comicId ->
+                onDeleteCollectionComic(comicId)
+                editingCollectionComic = null
+            }
         )
     }
 
@@ -2149,7 +2201,10 @@ private fun ReadingTabContent(
     onOpenBook: (ComicBookEntity) -> Unit,
     onOpenBookSetup: (ComicBookEntity) -> Unit,
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit,
-    onGoToLibrary: () -> Unit
+    onGoToLibrary: () -> Unit,
+    onOpenCollection: () -> Unit = {},
+    onOpenGuides: () -> Unit = {},
+    onOpenCollectionComicEditor: (CollectionComicEntity) -> Unit = {}
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
@@ -2161,61 +2216,132 @@ private fun ReadingTabContent(
             onOpenPrefsSheet = onOpenPrefsSheet
         )
 
-        if (state.readingBooks.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
-                contentAlignment = Alignment.Center
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val gridColumns = if (maxWidth < 600.dp) {
+                GridCells.Fixed(3)
+            } else {
+                GridCells.Adaptive(minSize = 128.dp)
+            }
+            LazyVerticalGrid(
+                columns = gridColumns,
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = 112.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoStories,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Text(
-                        text = "No Volumes in Progress",
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Open any comic or manga from your Library to track your reading progress here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Button(
-                        onClick = onGoToLibrary,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("Browse Library")
+                        OutlinedButton(
+                            onClick = onOpenCollection,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_open_collection_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CollectionsBookmark,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Colección")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenGuides,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_open_guides_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Guías")
+                        }
                     }
                 }
-            }
-        } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val gridColumns = if (maxWidth < 600.dp) {
-                    GridCells.Fixed(3)
-                } else {
-                    GridCells.Adaptive(minSize = 128.dp)
+
+                if (state.collectionReadingNow.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reading_now_section"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Estás leyendo",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = state.collectionReadingNow,
+                                    key = { "col_reading:${it.id}" }
+                                ) { colComic ->
+                                    ReadingNowCollectionCard(
+                                        comic = colComic,
+                                        onClick = { onOpenCollectionComicEditor(colComic) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                LazyVerticalGrid(
-                    columns = gridColumns,
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = 112.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
+
+                if (state.readingBooks.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoStories,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Text(
+                                    text = "No Volumes in Progress",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "Open any comic or manga from your Library to track your reading progress here.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = onGoToLibrary,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Browse Library")
+                                }
+                            }
+                        }
+                    }
+                } else {
                     state.continueReadingBook?.let { resumeBook ->
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             ContinueReadingCard(
@@ -2244,6 +2370,64 @@ private fun ReadingTabContent(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingNowCollectionCard(
+    comic: CollectionComicEntity,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        modifier = Modifier
+            .width(210.dp)
+            .testTag("reading_now_collection_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CollectionCoverThumbnail(
+                coverUrl = comic.effectiveCoverUrl,
+                title = comic.title,
+                modifier = Modifier.size(width = 46.dp, height = 66.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = comic.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sub = buildString {
+                    append(comic.seriesName)
+                    if (comic.issueNumber.isNotBlank()) {
+                        append(" #")
+                        append(comic.issueNumber)
+                    }
+                }
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CollectionStatusBadge(status = comic.statusEnum())
             }
         }
     }
@@ -2650,13 +2834,13 @@ private fun FloatingBottomNavigationPill(
         shadowElevation = 10.dp,
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .widthIn(max = 520.dp)
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2678,7 +2862,7 @@ private fun FloatingBottomNavigationPill(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -2686,7 +2870,7 @@ private fun FloatingBottomNavigationPill(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                             contentDescription = tab.label,
                             tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Text(
                             text = tab.label,

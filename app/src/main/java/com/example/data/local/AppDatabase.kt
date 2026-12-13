@@ -16,14 +16,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DetectedPagePanelsEntity::class,
         ReadingHistoryEntity::class,
         ReadingDailyStatsEntity::class,
-        ReadingCountedPageEntity::class
+        ReadingCountedPageEntity::class,
+        CollectionComicEntity::class,
+        ReadingGuideEntity::class,
+        ReadingGuideStepEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun readingStatsDao(): ReadingStatsDao
+    abstract fun collectionDao(): CollectionDao
 
     companion object {
         @Volatile
@@ -156,6 +160,80 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `collection_comics` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `issueNumber` TEXT NOT NULL DEFAULT '',
+                        `issueSortOrder` REAL NOT NULL DEFAULT 0.0,
+                        `publisher` TEXT NOT NULL DEFAULT '',
+                        `seriesName` TEXT NOT NULL,
+                        `format` TEXT NOT NULL DEFAULT 'DIGITAL',
+                        `status` TEXT NOT NULL DEFAULT 'LO_QUIERO',
+                        `coverUrl` TEXT DEFAULT NULL,
+                        `customCoverUrl` TEXT DEFAULT NULL,
+                        `releaseDate` TEXT NOT NULL DEFAULT '',
+                        `source` TEXT NOT NULL DEFAULT '',
+                        `externalSeriesId` TEXT NOT NULL DEFAULT '',
+                        `externalIssueId` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_collection_comics_source_externalSeriesId_externalIssueId` ON `collection_comics` (`source`, `externalSeriesId`, `externalIssueId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_collection_comics_publisher_seriesName` ON `collection_comics` (`publisher`, `seriesName`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_guides` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `publisher` TEXT NOT NULL DEFAULT '',
+                        `seriesName` TEXT NOT NULL DEFAULT '',
+                        `source` TEXT NOT NULL DEFAULT '',
+                        `externalSeriesId` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reading_guide_steps` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `guideId` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `linkedComicId` INTEGER DEFAULT NULL,
+                        `title` TEXT NOT NULL,
+                        `issueNumber` TEXT NOT NULL DEFAULT '',
+                        `publisher` TEXT NOT NULL DEFAULT '',
+                        `seriesName` TEXT NOT NULL DEFAULT '',
+                        `coverUrl` TEXT DEFAULT NULL,
+                        `releaseDate` TEXT NOT NULL DEFAULT '',
+                        `isRead` INTEGER NOT NULL DEFAULT 0,
+                        `isReading` INTEGER NOT NULL DEFAULT 0,
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(`guideId`) REFERENCES `reading_guides`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_guideId_sortOrder` ON `reading_guide_steps` (`guideId`, `sortOrder`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_linkedComicId` ON `reading_guide_steps` (`linkedComicId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -170,7 +248,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { instance = it }

@@ -1,0 +1,336 @@
+package com.example.ui.explore
+
+import android.app.Application
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CollectionComicEntity
+import com.example.data.remote.MissingComicVineApiKeyException
+import com.example.data.repository.CollectionRepository
+import com.example.model.ExploreSource
+import com.example.model.IssueNumberUtils
+import com.example.model.RemoteIssueItem
+import com.example.model.RemoteSeriesSummary
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Immutable
+data class PendingGuideCreationPrompt(
+    val series: RemoteSeriesSummary,
+    val issuesToImport: List<RemoteIssueItem>
+)
+
+@Immutable
+data class ExploreUiState(
+    val selectedSource: ExploreSource = ExploreSource.COMIC_VINE,
+    val searchQuery: String = "",
+    val hasComicVineKey: Boolean = false,
+    val isSearching: Boolean = false,
+    val searchError: String? = null,
+    val hasSearched: Boolean = false,
+    val searchResults: List<RemoteSeriesSummary> = emptyList(),
+    val selectedSeries: RemoteSeriesSummary? = null,
+    val isLoadingDetail: Boolean = false,
+    val detailError: String? = null,
+    val remainingIssues: List<RemoteIssueItem> = emptyList(),
+    val hiddenExistingCount: Int = 0,
+    val selectedIssueIds: Set<String> = emptySet(),
+    val isImporting: Boolean = false,
+    val pendingGuidePrompt: PendingGuideCreationPrompt? = null,
+    val statusMessage: String? = null
+)
+
+class ExploreViewModel(
+    application: Application,
+    private val repository: CollectionRepository
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(application, CollectionRepository(application))
+
+    private val internalState = MutableStateFlow(ExploreUiState())
+    private val rawSeriesDetailIssues = MutableStateFlow<List<RemoteIssueItem>>(emptyList())
+
+    private var searchJob: Job? = null
+    private var detailJob: Job? = null
+
+    val uiState: StateFlow<ExploreUiState> = combine(
+        internalState,
+        repository.hasComicVineKeyFlow,
+        repository.allComics,
+        rawSeriesDetailIssues
+    ) { state, hasKey, existingComics, rawDetailIssues ->
+        val currentSeries = state.selectedSeries
+        if (currentSeries != null && rawDetailIssues.isNotEmpty()) {
+            val (remaining, hiddenCount) = filterOutExistingIssues(rawDetailIssues, existingComics)
+            val remainingIds = remaining.asSequence().map { it.externalIssueId }.toHashSet()
+            val cleanedSelection = state.selectedIssueIds.filterTo(LinkedHashSet()) { it in remainingIds }
+            state.copy(
+                hasComicVineKey = hasKey,
+                remainingIssues = remaining,
+                hiddenExistingCount = hiddenCount,
+                selectedIssueIds = cleanedSelection
+            )
+        } else {
+            state.copy(hasComicVineKey = hasKey)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = ExploreUiState(hasComicVineKey = repository.hasComicVineApiKey())
+    )
+
+    fun setSource(source: ExploreSource) {
+        internalState.update {
+            it.copy(
+                selectedSource = source,
+                searchError = null,
+                searchResults = emptyList(),
+                hasSearched = false
+            )
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        internalState.update { it.copy(searchQuery = query, searchError = null) }
+    }
+
+    fun search() {
+        val current = internalState.value
+        val query = current.searchQuery.trim()
+        if (current.selectedSource == ExploreSource.COMIC_VINE && !repository.hasComicVineApiKey()) {
+            internalState.update {
+                it.copy(
+                    searchError = MissingComicVineApiKeyException.MESSAGE,
+                    searchResults = emptyList(),
+                    hasSearched = false
+                )
+            }
+            return
+        }
+        if (query.isEmpty()) return
+
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            internalState.update {
+                it.copy(
+                    isSearching = true,
+                    searchError = null,
+                    hasSearched = true
+                )
+            }
+            try {
+                val results = repository.searchSeries(query, current.selectedSource)
+                internalState.update {
+                    it.copy(
+                        isSearching = false,
+                        searchResults = results,
+                        searchError = null
+                    )
+                }
+            } catch (e: Exception) {
+                internalState.update {
+                    it.copy(
+                        isSearching = false,
+                        searchResults = emptyList(),
+                        searchError = e.localizedMessage ?: "No se pudo completar la búsqueda"
+                    )
+                }
+            }
+        }
+    }
+
+    fun openSeriesDetail(series: RemoteSeriesSummary) {
+        detailJob?.cancel()
+        rawSeriesDetailIssues.value = emptyList()
+        internalState.update {
+            it.copy(
+                selectedSeries = series,
+                isLoadingDetail = true,
+                detailError = null,
+                remainingIssues = emptyList(),
+                hiddenExistingCount = 0,
+                selectedIssueIds = emptySet(),
+                pendingGuidePrompt = null
+            )
+        }
+        detailJob = viewModelScope.launch {
+            try {
+                val result = repository.fetchSeriesDetailFiltered(series)
+                rawSeriesDetailIssues.value = result.allRemoteIssues
+                val defaultChecked = result.remainingIssues.mapTo(LinkedHashSet()) { it.externalIssueId }
+                internalState.update {
+                    it.copy(
+                        selectedSeries = result.series,
+                        isLoadingDetail = false,
+                        detailError = null,
+                        remainingIssues = result.remainingIssues,
+                        hiddenExistingCount = result.hiddenExistingCount,
+                        selectedIssueIds = defaultChecked
+                    )
+                }
+            } catch (e: Exception) {
+                internalState.update {
+                    it.copy(
+                        isLoadingDetail = false,
+                        detailError = e.localizedMessage ?: "No se pudieron cargar los números de la serie"
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeSeriesDetail() {
+        detailJob?.cancel()
+        rawSeriesDetailIssues.value = emptyList()
+        internalState.update {
+            it.copy(
+                selectedSeries = null,
+                isLoadingDetail = false,
+                detailError = null,
+                remainingIssues = emptyList(),
+                hiddenExistingCount = 0,
+                selectedIssueIds = emptySet(),
+                pendingGuidePrompt = null
+            )
+        }
+    }
+
+    fun toggleIssueChecked(externalIssueId: String) {
+        internalState.update { state ->
+            val updated = LinkedHashSet(state.selectedIssueIds)
+            if (externalIssueId in updated) {
+                updated.remove(externalIssueId)
+            } else {
+                updated.add(externalIssueId)
+            }
+            state.copy(selectedIssueIds = updated)
+        }
+    }
+
+    fun selectAllRemainingIssues() {
+        val current = uiState.value
+        internalState.update {
+            it.copy(selectedIssueIds = current.remainingIssues.mapTo(LinkedHashSet()) { item -> item.externalIssueId })
+        }
+    }
+
+    fun deselectAllRemainingIssues() {
+        internalState.update { it.copy(selectedIssueIds = emptySet()) }
+    }
+
+    fun requestImportFullSeries() {
+        val current = uiState.value
+        val series = current.selectedSeries ?: return
+        if (current.remainingIssues.isEmpty()) return
+        val allIds = current.remainingIssues.mapTo(LinkedHashSet()) { it.externalIssueId }
+        internalState.update {
+            it.copy(
+                selectedIssueIds = allIds,
+                pendingGuidePrompt = PendingGuideCreationPrompt(
+                    series = series,
+                    issuesToImport = current.remainingIssues
+                )
+            )
+        }
+    }
+
+    fun requestImportSelectedIssues() {
+        val current = uiState.value
+        val series = current.selectedSeries ?: return
+        val chosen = current.remainingIssues.filter { it.externalIssueId in current.selectedIssueIds }
+        if (chosen.isEmpty()) return
+        internalState.update {
+            it.copy(
+                pendingGuidePrompt = PendingGuideCreationPrompt(
+                    series = series,
+                    issuesToImport = chosen
+                )
+            )
+        }
+    }
+
+    fun dismissGuidePrompt() {
+        internalState.update { it.copy(pendingGuidePrompt = null) }
+    }
+
+    fun confirmImport(createGuide: Boolean) {
+        val prompt = internalState.value.pendingGuidePrompt ?: return
+        internalState.update { it.copy(pendingGuidePrompt = null, isImporting = true) }
+
+        viewModelScope.launch {
+            try {
+                val result = repository.importRemoteIssues(
+                    series = prompt.series,
+                    issues = prompt.issuesToImport,
+                    createGuide = createGuide
+                )
+                val msg = buildString {
+                    append(
+                        if (result.importedCount == 1) {
+                            "1 número añadido a Colección (Digital)"
+                        } else {
+                            "${result.importedCount} números añadidos a Colección (Digital)"
+                        }
+                    )
+                    if (createGuide && result.createdGuideId != null) {
+                        append(" y guía de lectura creada")
+                    }
+                }
+                internalState.update {
+                    it.copy(
+                        isImporting = false,
+                        statusMessage = msg
+                    )
+                }
+            } catch (e: Exception) {
+                internalState.update {
+                    it.copy(
+                        isImporting = false,
+                        statusMessage = e.localizedMessage ?: "Error al importar los números"
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearStatusMessage() {
+        internalState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun filterOutExistingIssues(
+        issues: List<RemoteIssueItem>,
+        existing: List<CollectionComicEntity>
+    ): Pair<List<RemoteIssueItem>, Int> {
+        val existingExternalKeys = HashSet<String>(existing.size)
+        val existingNameNumKeys = HashSet<String>(existing.size)
+        for (comic in existing) {
+            if (comic.source.isNotBlank() && comic.externalSeriesId.isNotBlank() && comic.externalIssueId.isNotBlank()) {
+                existingExternalKeys.add("${comic.source}|${comic.externalSeriesId}|${comic.externalIssueId}")
+            }
+            val normSeries = comic.seriesName.trim().lowercase()
+            val normNum = IssueNumberUtils.normalizeIssueNumber(comic.issueNumber).lowercase()
+            if (normSeries.isNotBlank() && normNum.isNotBlank()) {
+                existingNameNumKeys.add("$normSeries|$normNum")
+            }
+        }
+
+        var hiddenCount = 0
+        val remaining = ArrayList<RemoteIssueItem>(issues.size)
+        for (issue in issues) {
+            val extKey = "${issue.source.name}|${issue.externalSeriesId}|${issue.externalIssueId}"
+            val nameNumKey = "${issue.seriesTitle.trim().lowercase()}|${IssueNumberUtils.normalizeIssueNumber(issue.issueNumber).lowercase()}"
+            if (extKey in existingExternalKeys || nameNumKey in existingNameNumKeys) {
+                hiddenCount++
+            } else {
+                remaining.add(issue)
+            }
+        }
+        return remaining to hiddenCount
+    }
+}
