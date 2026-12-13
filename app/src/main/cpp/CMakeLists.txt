@@ -28,6 +28,11 @@ set(ENABLE_PCRE2POSIX OFF CACHE BOOL "" FORCE)
 set(ENABLE_ZLIB ON CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
+list(APPEND CMAKE_MODULE_PATH
+    "${CMAKE_CURRENT_SOURCE_DIR}/libarchive/cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/libarchive/build/cmake"
+)
+
 add_subdirectory(libarchive EXCLUDE_FROM_ALL)
 
 add_library(panelflow_rar5 SHARED
