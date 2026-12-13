@@ -50,7 +50,7 @@ data class ReaderPreferences(
     val autoUpdateWifiOnly: Boolean = false,
     val lastUpdateCheckAtMs: Long = 0L,
     val skippedUpdateTag: String = "",
-    val statsMigrationCompleted: Boolean = false
+    val statsResetV2Completed: Boolean = false
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -78,7 +78,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
         val LAST_UPDATE_CHECK_AT_MS = longPreferencesKey("last_update_check_at_ms")
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
-        val STATS_MIGRATION_COMPLETED = booleanPreferencesKey("stats_migration_completed")
+        val STATS_RESET_V2_COMPLETED = booleanPreferencesKey("stats_reset_v2_completed")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -125,7 +125,7 @@ class ReaderPreferencesStore(private val context: Context) {
             autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false,
             lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
             skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG] ?: "",
-            statsMigrationCompleted = prefs[Keys.STATS_MIGRATION_COMPLETED] ?: false
+            statsResetV2Completed = prefs[Keys.STATS_RESET_V2_COMPLETED] ?: false
         )
     }
 
@@ -204,7 +204,7 @@ class ReaderPreferencesStore(private val context: Context) {
         context.dataStore.edit { it[Keys.SKIPPED_UPDATE_TAG] = tag }
     }
 
-    suspend fun setStatsMigrationCompleted(completed: Boolean) {
-        context.dataStore.edit { it[Keys.STATS_MIGRATION_COMPLETED] = completed }
+    suspend fun setStatsResetV2Completed(completed: Boolean) {
+        context.dataStore.edit { it[Keys.STATS_RESET_V2_COMPLETED] = completed }
     }
 }

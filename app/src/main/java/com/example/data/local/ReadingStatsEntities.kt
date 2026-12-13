@@ -27,3 +27,14 @@ data class ReadingDailyStatsEntity(
     val pagesRead: Int = 0,
     val readingTimeMs: Long = 0L
 )
+
+@Immutable
+@Entity(
+    tableName = "reading_counted_pages",
+    primaryKeys = ["documentUri", "dayKey", "pageIndex"]
+)
+data class ReadingCountedPageEntity(
+    val documentUri: String,
+    val dayKey: String,
+    val pageIndex: Int
+)

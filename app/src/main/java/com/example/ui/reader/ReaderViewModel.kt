@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.archive.OpenedBookSession
 import com.example.data.library.ReadingSessionTimeTracker
+import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
@@ -103,9 +104,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var lastGuidedStepIndex: Int = 0
 
     private val statsIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val statsJobLock = Any()
+    private var lastStatsJob: Job? = null
     private val timeTracker = ReadingSessionTimeTracker()
     private var trackedBookUri: String? = null
+    private var trackedDayKey: String? = null
+    private val countedPagesToday = HashSet<Int>()
+    private var trackedBookKnownFinished: Boolean = false
     private var lastTrackedPageIndex: Int = -1
+    internal var currentTimeMsProvider: () -> Long = { System.currentTimeMillis() }
 
     @Volatile
     private var viewportWidthPx: Int = 1440
@@ -186,6 +193,30 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         dispatchReadingTimeRecord(delta)
     }
 
+    private fun enqueueStatsIo(block: suspend () -> Unit): Job {
+        synchronized(statsJobLock) {
+            val prev = lastStatsJob
+            val next = statsIoScope.launch {
+                try {
+                    prev?.join()
+                } catch (_: Throwable) {
+                }
+                block()
+            }
+            lastStatsJob = next
+            return next
+        }
+    }
+
+    internal suspend fun awaitStatsWritesForTest() {
+        while (true) {
+            val current = synchronized(statsJobLock) { lastStatsJob } ?: return
+            current.join()
+            val latest = synchronized(statsJobLock) { lastStatsJob }
+            if (latest === current || latest == null) return
+        }
+    }
+
     private fun dispatchReadingTimeRecord(deltaTimeMs: Long) {
         if (deltaTimeMs <= 0L) return
         val snapshot = _uiState.value
@@ -193,14 +224,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (uri.isBlank() || snapshot.errorMessage != null) return
         val title = snapshot.title
         val pageCount = (activeSession?.pageCount ?: snapshot.pageCount).coerceAtLeast(0)
-        statsIoScope.launch {
+        val eventTimeMs = currentTimeMsProvider()
+        enqueueStatsIo {
             repository.recordReadingStatsEvent(
                 documentUri = uri,
                 fallbackTitle = title,
                 totalPages = pageCount,
                 deltaPagesRead = 0,
                 deltaTimeMs = deltaTimeMs,
-                reachedLastPage = false
+                reachedLastPage = false,
+                eventTimestampMs = eventTimeMs
             )
         }
     }
@@ -248,6 +281,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             flushActiveReadingTime(nowElapsed, pauseForeground = false)
             timeTracker.reset(nowElapsed)
             trackedBookUri = null
+            trackedDayKey = null
+            countedPagesToday.clear()
+            trackedBookKnownFinished = false
             lastTrackedPageIndex = -1
         }
         cancelActivePageWork()
@@ -306,6 +342,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
+                repository.ensureCleanStatsResetOnce()
+                awaitStatsWritesForTest()
+                val todayKey = ReadingStatsCalculator.formatDayKey(currentTimeMsProvider())
+                val persistedPagesToday = repository.getCountedPagesForBookOnDay(documentUri, todayKey)
+                val alreadyFinishedInHistory = repository.isBookFinishedInHistory(documentUri)
+                trackedBookUri = documentUri
+                trackedDayKey = todayKey
+                countedPagesToday.clear()
+                countedPagesToday.addAll(persistedPagesToday)
+                trackedBookKnownFinished = alreadyFinishedInHistory
+                lastTrackedPageIndex = -1
+
                 loadPageInternal(
                     session = session,
                     pageIndex = initialPage,
@@ -337,7 +385,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         session: OpenedBookSession,
         pageIndex: Int,
         targetStep: Int = 0,
-        landOnLastStep: Boolean = false
+        landOnLastStep: Boolean = false,
+        isExplicitJumpToZero: Boolean = false
     ) {
         val safePage = pageIndex.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
         pendingAnalysisStepDelta = 0
@@ -395,7 +444,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            trackPageStatsIfNeeded(session, safePage)
+            trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
 
             scheduleSharpenCurrentPage(safePage, bitmap)
 
@@ -665,7 +714,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (clamped == _uiState.value.currentPage) return
         pageLoadJob?.cancel()
         pageLoadJob = viewModelScope.launch {
-            loadPageInternal(session, clamped, targetStep = 0)
+            loadPageInternal(
+                session = session,
+                pageIndex = clamped,
+                targetStep = 0,
+                isExplicitJumpToZero = (clamped == 0)
+            )
         }
     }
 
@@ -1296,42 +1350,70 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun trackPageStatsIfNeeded(session: OpenedBookSession, safePage: Int) {
+    private fun trackPageStatsIfNeeded(
+        session: OpenedBookSession,
+        safePage: Int,
+        isExplicitJumpToZero: Boolean = false
+    ) {
         if (session.pageCount <= 0) return
-        val isInitialForSession = trackedBookUri != session.documentUri || lastTrackedPageIndex == -1
-        val reachedLastPage = safePage >= session.pageCount - 1
-        if (isInitialForSession) {
-            trackedBookUri = session.documentUri
-            lastTrackedPageIndex = safePage
-            val initialPagesDelta = if (session.pageCount == 1) 1 else 0
-            if (initialPagesDelta > 0 || reachedLastPage) {
-                val title = _uiState.value.title
-                statsIoScope.launch {
-                    repository.recordReadingStatsEvent(
-                        documentUri = session.documentUri,
-                        fallbackTitle = title,
-                        totalPages = session.pageCount,
-                        deltaPagesRead = initialPagesDelta,
-                        deltaTimeMs = 0L,
-                        reachedLastPage = reachedLastPage
-                    )
-                }
+        val uri = session.documentUri
+        val eventTimeMs = currentTimeMsProvider()
+        val todayKey = ReadingStatsCalculator.formatDayKey(eventTimeMs)
+        val lastPageIndex = session.pageCount - 1
+        val reachedLastPage = safePage >= lastPageIndex
+
+        val switchedComic = trackedBookUri != uri
+        val switchedDay = trackedDayKey != todayKey
+        if (switchedComic || switchedDay) {
+            trackedBookUri = uri
+            trackedDayKey = todayKey
+            countedPagesToday.clear()
+            lastTrackedPageIndex = -1
+            if (switchedComic) {
+                trackedBookKnownFinished = false
             }
-            return
         }
-        if (safePage == lastTrackedPageIndex) return
+
+        if (safePage == 0 &&
+            session.pageCount > 1 &&
+            isExplicitJumpToZero &&
+            trackedBookKnownFinished &&
+            lastPageIndex in countedPagesToday &&
+            0 in countedPagesToday
+        ) {
+            countedPagesToday.clear()
+            enqueueStatsIo {
+                repository.resetCountedPagesForBookOnDay(uri, todayKey)
+            }
+        }
+
+        val isNewPageToday = countedPagesToday.add(safePage)
+        val deltaPages = if (isNewPageToday) 1 else 0
+        val shouldMarkFinishedNow = reachedLastPage && !trackedBookKnownFinished
+
+        if (lastTrackedPageIndex != -1 && safePage != lastTrackedPageIndex) {
+            noteReadingActivity()
+        }
         lastTrackedPageIndex = safePage
-        noteReadingActivity()
-        val title = _uiState.value.title
-        statsIoScope.launch {
-            repository.recordReadingStatsEvent(
-                documentUri = session.documentUri,
-                fallbackTitle = title,
-                totalPages = session.pageCount,
-                deltaPagesRead = 1,
-                deltaTimeMs = 0L,
-                reachedLastPage = reachedLastPage
-            )
+
+        if (shouldMarkFinishedNow) {
+            trackedBookKnownFinished = true
+        }
+
+        if (deltaPages > 0 || shouldMarkFinishedNow) {
+            val title = _uiState.value.title
+            enqueueStatsIo {
+                repository.recordReadingStatsEvent(
+                    documentUri = uri,
+                    fallbackTitle = title,
+                    totalPages = session.pageCount,
+                    deltaPagesRead = deltaPages,
+                    deltaTimeMs = 0L,
+                    reachedLastPage = reachedLastPage,
+                    eventTimestampMs = eventTimeMs,
+                    countedPageIndex = if (deltaPages > 0) safePage else null
+                )
+            }
         }
     }
 

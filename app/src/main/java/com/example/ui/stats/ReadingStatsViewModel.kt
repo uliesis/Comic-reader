@@ -28,7 +28,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
 
     init {
         viewModelScope.launch {
-            repository.ensureInitialReadingStatsMigrated()
+            repository.ensureCleanStatsResetOnce()
         }
     }
 

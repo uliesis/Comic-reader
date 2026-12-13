@@ -1,7 +1,10 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.library.ReadingSessionTimeTracker
 import com.example.data.library.ReadingStatsCalculator
@@ -11,28 +14,36 @@ import com.example.data.local.ReaderPreferencesStore
 import com.example.data.local.ReadingDailyStatsEntity
 import com.example.data.local.ReadingHistoryEntity
 import com.example.data.repository.LibraryRepository
+import com.example.model.ReadingMode
+import com.example.ui.reader.ReaderViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Calendar
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ReadingStatsTest {
 
     private lateinit var context: Context
+    private lateinit var application: Application
     private lateinit var db: AppDatabase
     private lateinit var repo: LibraryRepository
     private lateinit var prefsStore: ReaderPreferencesStore
@@ -40,6 +51,7 @@ class ReadingStatsTest {
     @Before
     fun setUp() = runBlocking {
         context = ApplicationProvider.getApplicationContext()
+        application = context as Application
         db = AppDatabase.getInstance(context)
         repo = LibraryRepository(context)
         prefsStore = ReaderPreferencesStore(context)
@@ -47,11 +59,51 @@ class ReadingStatsTest {
         withContext(Dispatchers.IO) {
             db.clearAllTables()
         }
-        prefsStore.setStatsMigrationCompleted(false)
+        prefsStore.setStatsResetV2Completed(false)
+    }
+
+    private fun createTempCbz(fileName: String, pageCount: Int): File {
+        val cbzFile = File(context.cacheDir, "${System.nanoTime()}_$fileName")
+        val imageBytes = ByteArrayOutputStream().use { baos ->
+            val bmp = Bitmap.createBitmap(16, 24, Bitmap.Config.ARGB_8888)
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+            bmp.recycle()
+            baos.toByteArray()
+        }
+        ZipOutputStream(FileOutputStream(cbzFile)).use { zos ->
+            for (i in 0 until pageCount) {
+                zos.putNextEntry(ZipEntry(String.format("page_%03d.png", i + 1)))
+                zos.write(imageBytes)
+                zos.closeEntry()
+            }
+        }
+        return cbzFile
+    }
+
+    private suspend fun awaitReaderCondition(
+        vm: ReaderViewModel,
+        timeoutMs: Long = 10_000L,
+        predicate: () -> Boolean
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (predicate()) {
+                vm.awaitStatsWritesForTest()
+                return
+            }
+            delay(15L)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        vm.awaitStatsWritesForTest()
+        assertTrue(
+            "Timed out waiting for ReaderViewModel condition (page=${vm.uiState.value.currentPage}, loading=${vm.uiState.value.isLoading}, err=${vm.uiState.value.errorMessage})",
+            predicate()
+        )
     }
 
     @Test
-    fun `initial migration runs once without duplication and does not resurrect after clear`() = runBlocking {
+    fun `first launch clears stale stats once without inventing stats from library and preserves library progress`() = runBlocking {
         val now = System.currentTimeMillis()
         val finishedBook = ComicBookEntity(
             documentUri = "file:///batman_01.cbz",
@@ -62,7 +114,13 @@ class ReadingStatsTest {
             fileSizeBytes = 100L,
             pageCount = 24,
             currentPage = 23,
-            lastReadAt = now
+            readingMode = "PANEL_BY_PANEL",
+            comicType = "MANGA",
+            coverPath = "/tmp/cover_batman.jpg",
+            hasCustomCover = true,
+            lastReadAt = now,
+            scanPreset = "CLEAN",
+            scanContrast = 1.25f
         )
         val readingBook = ComicBookEntity(
             documentUri = "file:///saga_02.pdf",
@@ -75,53 +133,180 @@ class ReadingStatsTest {
             currentPage = 9,
             lastReadAt = now
         )
-        val unreadBook = ComicBookEntity(
-            documentUri = "file:///unread_03.cbz",
-            folderUri = "folder://1",
-            title = "Unread 03",
-            fileName = "Unread 03.cbz",
-            format = "CBZ",
-            fileSizeBytes = 300L,
-            pageCount = 20,
-            currentPage = 0,
-            lastReadAt = 0L
+        db.libraryDao().upsertBooks(listOf(finishedBook, readingBook))
+
+        // Simulate stale invented stats left over from an older app version
+        db.readingStatsDao().upsertHistory(
+            ReadingHistoryEntity(
+                documentUri = finishedBook.documentUri,
+                title = "Batman 01",
+                seriesName = "Batman",
+                totalPages = 24,
+                pagesRead = 24,
+                readingTimeMs = 0L,
+                lastReadAt = now,
+                finishedAt = now,
+                isFinished = true
+            )
         )
-        db.libraryDao().upsertBooks(listOf(finishedBook, readingBook, unreadBook))
+        db.readingStatsDao().upsertDailyStats(
+            ReadingDailyStatsEntity(
+                dayKey = ReadingStatsCalculator.formatDayKey(now),
+                yearMonth = ReadingStatsCalculator.formatYearMonth(now),
+                pagesRead = 34,
+                readingTimeMs = 0L
+            )
+        )
 
-        repo.ensureInitialReadingStatsMigrated()
-        // Calling a second time must be a complete no-op
-        repo.ensureInitialReadingStatsMigrated()
-
-        val history = repo.readingHistory.first()
-        val daily = repo.readingDailyStats.first()
-        assertEquals(2, history.size)
-
-        val migratedBatman = history.first { it.documentUri == finishedBook.documentUri }
-        assertTrue(migratedBatman.isFinished)
-        assertEquals(24, migratedBatman.pagesRead)
-        assertEquals(24, migratedBatman.totalPages)
-        assertEquals("Batman", migratedBatman.seriesName)
-
-        val migratedSaga = history.first { it.documentUri == readingBook.documentUri }
-        assertFalse(migratedSaga.isFinished)
-        assertEquals(10, migratedSaga.pagesRead)
-        assertEquals("Saga", migratedSaga.seriesName)
-
-        assertEquals(34, daily.sumOf { it.pagesRead })
-
-        // Clearing stats must wipe both tables and never re-migrate those books on next launch
-        repo.clearAllReadingStats()
+        // First launch of new version: wipes stats once, does NOT invent from comic_books
+        repo.ensureCleanStatsResetOnce()
         assertTrue(repo.readingHistory.first().isEmpty())
         assertTrue(repo.readingDailyStats.first().isEmpty())
+        assertTrue(prefsStore.preferences.first().statsResetV2Completed)
 
-        repo.ensureInitialReadingStatsMigrated()
-        assertTrue(repo.readingHistory.first().isEmpty())
-        assertTrue(repo.readingDailyStats.first().isEmpty())
+        // Library progress, covers, and per-comic settings MUST remain intact
+        val storedBatman = db.libraryDao().getBookOnce(finishedBook.documentUri)!!
+        val storedSaga = db.libraryDao().getBookOnce(readingBook.documentUri)!!
+        assertEquals(23, storedBatman.currentPage)
+        assertEquals("/tmp/cover_batman.jpg", storedBatman.coverPath)
+        assertTrue(storedBatman.hasCustomCover)
+        assertEquals("PANEL_BY_PANEL", storedBatman.readingMode)
+        assertEquals("MANGA", storedBatman.comicType)
+        assertEquals("CLEAN", storedBatman.scanPreset)
+        assertEquals(1.25f, storedBatman.scanContrast, 0.001f)
+        assertEquals(9, storedSaga.currentPage)
+
+        // Subsequent reading records real stats and subsequent launches do NOT wipe them
+        repo.recordReadingStatsEvent(
+            documentUri = readingBook.documentUri,
+            fallbackTitle = readingBook.title,
+            totalPages = 50,
+            deltaPagesRead = 1,
+            deltaTimeMs = 15_000L,
+            reachedLastPage = false,
+            eventTimestampMs = now,
+            countedPageIndex = 9
+        )
+        repo.ensureCleanStatsResetOnce()
+
+        val historyAfterSecondLaunch = repo.readingHistory.first()
+        val dailyAfterSecondLaunch = repo.readingDailyStats.first()
+        assertEquals(1, historyAfterSecondLaunch.size)
+        assertEquals(1, historyAfterSecondLaunch.single().pagesRead)
+        assertEquals(1, dailyAfterSecondLaunch.sumOf { it.pagesRead })
+    }
+
+    @Test
+    fun `reader counts 16 pages once per page per day across backtrack same-day reopen day-change and finished reread`() = runBlocking {
+        prefsStore.setStatsResetV2Completed(true)
+        prefsStore.setDefaultReadingMode(ReadingMode.FULL_PAGE)
+
+        val cbzFile = createTempCbz("Spider-Man 01.cbz", pageCount = 16)
+        try {
+            val uri = Uri.fromFile(cbzFile).toString()
+            db.libraryDao().upsertBook(
+                ComicBookEntity(
+                    documentUri = uri,
+                    folderUri = "folder://1",
+                    title = "Spider-Man 01",
+                    fileName = "Spider-Man 01.cbz",
+                    format = "CBZ",
+                    fileSizeBytes = cbzFile.length(),
+                    lastModifiedAt = cbzFile.lastModified(),
+                    pageCount = 16,
+                    currentPage = 0,
+                    readingMode = ReadingMode.FULL_PAGE.name
+                )
+            )
+
+            val day1Cal = Calendar.getInstance().apply {
+                set(2026, Calendar.JUNE, 10, 14, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            var fakeNowMs = day1Cal.timeInMillis
+
+            val vm1 = ReaderViewModel(application).apply {
+                currentTimeMsProvider = { fakeNowMs }
+            }
+            vm1.loadBook(uri)
+            awaitReaderCondition(vm1) { !vm1.uiState.value.isLoading && vm1.uiState.value.bitmap != null && vm1.uiState.value.currentPage == 0 }
+
+            // Read 16 pages in a row (0..15) -> must sum 16
+            for (expectedPage in 1 until 16) {
+                vm1.turnPageNext()
+                awaitReaderCondition(vm1) { !vm1.uiState.value.isLoading && vm1.uiState.value.currentPage == expectedPage }
+            }
+
+            assertEquals(16, repo.readingHistory.first().single().pagesRead)
+            assertEquals(16, repo.readingDailyStats.first().sumOf { it.pagesRead })
+
+            // Go back 6 pages (15 -> 9) and advance 6 pages back (9 -> 15) -> still 16
+            for (expectedBack in 14 downTo 9) {
+                vm1.turnPagePrevious()
+                awaitReaderCondition(vm1) { !vm1.uiState.value.isLoading && vm1.uiState.value.currentPage == expectedBack }
+            }
+            for (expectedForward in 10..15) {
+                vm1.turnPageNext()
+                awaitReaderCondition(vm1) { !vm1.uiState.value.isLoading && vm1.uiState.value.currentPage == expectedForward }
+            }
+
+            assertEquals(16, repo.readingHistory.first().single().pagesRead)
+            assertEquals(16, repo.readingDailyStats.first().sumOf { it.pagesRead })
+
+            // Save progress mid-comic (page 7) and exit reader, then reopen same comic same day -> must NOT add anything
+            vm1.jumpToPage(7)
+            awaitReaderCondition(vm1) { !vm1.uiState.value.isLoading && vm1.uiState.value.currentPage == 7 }
+
+            val vm2 = ReaderViewModel(application).apply {
+                currentTimeMsProvider = { fakeNowMs }
+            }
+            vm2.loadBook(uri)
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.bitmap != null && vm2.uiState.value.currentPage == 7 }
+
+            // Navigate over already-counted pages (7 -> 8 -> 6 -> 7 -> 15) same day -> still 16
+            vm2.turnPageNext()
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == 8 }
+            vm2.turnPagePrevious()
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == 7 }
+            vm2.jumpToPage(15)
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == 15 }
+
+            assertEquals(16, repo.readingHistory.first().single().pagesRead)
+            assertEquals(16, repo.readingDailyStats.first().sumOf { it.pagesRead })
+
+            // Same day, jump to page 0 on already-finished comic -> counts re-read once per page (32 total, still 1 finished comic)
+            vm2.jumpToPage(0)
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == 0 }
+            assertEquals(17, repo.readingHistory.first().single().pagesRead)
+
+            for (expectedPage in 1..4) {
+                vm2.turnPageNext()
+                awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == expectedPage }
+            }
+            assertEquals(21, repo.readingHistory.first().single().pagesRead)
+            assertEquals(21, repo.readingDailyStats.first().sumOf { it.pagesRead })
+
+            // Advance to next day -> fresh daily registry allows counting again without losing total history
+            fakeNowMs += 86_400_000L
+            vm2.turnPageNext() // page 5 on Day 2
+            awaitReaderCondition(vm2) { !vm2.uiState.value.isLoading && vm2.uiState.value.currentPage == 5 }
+
+            val historyEnd = repo.readingHistory.first().single()
+            val dailyEnd = repo.readingDailyStats.first()
+            assertEquals(22, historyEnd.pagesRead)
+            assertTrue(historyEnd.isFinished)
+            assertEquals(2, dailyEnd.size)
+            assertEquals(21, dailyEnd[0].pagesRead)
+            assertEquals(1, dailyEnd[1].pagesRead)
+            assertEquals(1, ReadingStatsCalculator.computeSummary(listOf(historyEnd), dailyEnd).totalFinishedComics)
+        } finally {
+            cbzFile.delete()
+        }
     }
 
     @Test
     fun `deleting single or multiple comics preserves reading statistics`() = runBlocking {
-        prefsStore.setStatsMigrationCompleted(true)
+        prefsStore.setStatsResetV2Completed(true)
         val tempDir = File(context.cacheDir, "stats_delete_${System.nanoTime()}").apply { mkdirs() }
         val file1 = File(tempDir, "Spider-Man 01.cbz").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val file2 = File(tempDir, "Spider-Man 02.cbr").apply { writeBytes(byteArrayOf(4, 5, 6)) }
@@ -168,7 +353,7 @@ class ReadingStatsTest {
 
     @Test
     fun `rereading finished comic adds pages and time without double counting finished comics`() = runBlocking {
-        prefsStore.setStatsMigrationCompleted(true)
+        prefsStore.setStatsResetV2Completed(true)
         val uri = "file:///invincible_01.cbz"
         val book = ComicBookEntity(uri, "folder://1", "Invincible 01", "Invincible 01.cbz", "CBZ", 50L, pageCount = 20)
         db.libraryDao().upsertBook(book)

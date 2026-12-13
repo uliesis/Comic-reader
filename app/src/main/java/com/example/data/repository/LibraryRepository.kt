@@ -80,7 +80,7 @@ class LibraryRepository(context: Context) {
 
     private val coverSemaphore = Semaphore(3)
     private val inFlightOrAttemptedCovers = ConcurrentHashMap.newKeySet<String>()
-    private val statsMigrationMutex = Mutex()
+    private val statsResetMutex = Mutex()
 
     // In-memory LRU cache for auto-detected panel bounding boxes per comic + file version + page
     private val detectedPanelMemoryCache = LruCache<String, List<NormalizedRect>>(150)
@@ -613,7 +613,7 @@ class LibraryRepository(context: Context) {
         if (books.isEmpty()) {
             return@withContext BatchDeleteResult(0, 0, emptySet())
         }
-        ensureInitialReadingStatsMigrated()
+        ensureCleanStatsResetOnce()
         val deletedBooks = mutableListOf<ComicBookEntity>()
         var failedCount = 0
         for (book in books) {
@@ -643,7 +643,7 @@ class LibraryRepository(context: Context) {
         book: ComicBookEntity,
         deleteFromDevice: Boolean
     ): Boolean = withContext(Dispatchers.IO) {
-        ensureInitialReadingStatsMigrated()
+        ensureCleanStatsResetOnce()
         var deletedPhysical = true
         if (deleteFromDevice) {
             deletedPhysical = deletePhysicalFile(book.documentUri)
@@ -988,58 +988,35 @@ class LibraryRepository(context: Context) {
         }
     }
 
-    suspend fun ensureInitialReadingStatsMigrated() {
-        statsMigrationMutex.withLock {
+    suspend fun ensureCleanStatsResetOnce() {
+        statsResetMutex.withLock {
             val prefs = prefsStore.preferences.first()
-            if (prefs.statsMigrationCompleted) return
+            if (prefs.statsResetV2Completed) return
             withContext(Dispatchers.IO) {
-                val allBooks = dao.getAllBooksOnce()
-                val historyEntries = ArrayList<ReadingHistoryEntity>()
-                val dailyIncrements = LinkedHashMap<String, Pair<String, Int>>()
-                for (book in allBooks) {
-                    if (book.currentPage <= 0 && book.lastReadAt <= 0L) continue
-                    val resolvedTotalPages = book.pageCount.coerceAtLeast(
-                        if (book.currentPage > 0) book.currentPage + 1 else 0
-                    )
-                    val rawPagesRead = (book.currentPage + 1).coerceAtLeast(1)
-                    val clampedPagesRead = if (resolvedTotalPages > 0) {
-                        rawPagesRead.coerceIn(1, resolvedTotalPages)
-                    } else {
-                        rawPagesRead
-                    }
-                    val finished = book.isFinished()
-                    val finishedAt = if (finished) {
-                        book.lastReadAt.takeIf { it > 0L }
-                    } else {
-                        null
-                    }
-                    historyEntries.add(
-                        ReadingHistoryEntity(
-                            documentUri = book.documentUri,
-                            title = book.title,
-                            seriesName = ReadingStatsCalculator.resolveSeriesName(book),
-                            totalPages = resolvedTotalPages,
-                            pagesRead = clampedPagesRead,
-                            readingTimeMs = 0L,
-                            lastReadAt = book.lastReadAt,
-                            finishedAt = finishedAt,
-                            isFinished = finished,
-                            updatedAt = book.lastReadAt
-                        )
-                    )
-                    if (book.lastReadAt > 0L && clampedPagesRead > 0) {
-                        val dayKey = ReadingStatsCalculator.formatDayKey(book.lastReadAt)
-                        dailyIncrements[book.documentUri] = dayKey to clampedPagesRead
-                    }
-                }
-                if (historyEntries.isNotEmpty()) {
-                    statsDao.migrateInitialEntries(
-                        historyEntries = historyEntries,
-                        dailyIncrements = dailyIncrements
-                    )
-                }
+                statsDao.clearAllStats()
             }
-            prefsStore.setStatsMigrationCompleted(true)
+            prefsStore.setStatsResetV2Completed(true)
+        }
+    }
+
+    suspend fun getCountedPagesForBookOnDay(documentUri: String, dayKey: String): Set<Int> {
+        if (documentUri.isBlank() || dayKey.isBlank()) return emptySet()
+        return withContext(Dispatchers.IO) {
+            statsDao.getCountedPagesForBookOnDay(documentUri, dayKey).toHashSet()
+        }
+    }
+
+    suspend fun isBookFinishedInHistory(documentUri: String): Boolean {
+        if (documentUri.isBlank()) return false
+        return withContext(Dispatchers.IO) {
+            statsDao.getHistoryForBook(documentUri)?.isFinished == true
+        }
+    }
+
+    suspend fun resetCountedPagesForBookOnDay(documentUri: String, dayKey: String) {
+        if (documentUri.isBlank() || dayKey.isBlank()) return
+        withContext(Dispatchers.IO) {
+            statsDao.clearCountedPagesForBookOnDay(documentUri, dayKey)
         }
     }
 
@@ -1050,10 +1027,11 @@ class LibraryRepository(context: Context) {
         deltaPagesRead: Int,
         deltaTimeMs: Long,
         reachedLastPage: Boolean,
-        eventTimestampMs: Long = System.currentTimeMillis()
+        eventTimestampMs: Long = System.currentTimeMillis(),
+        countedPageIndex: Int? = null
     ) {
         if (documentUri.isBlank()) return
-        ensureInitialReadingStatsMigrated()
+        ensureCleanStatsResetOnce()
         withContext(Dispatchers.IO) {
             val book = dao.getBookOnce(documentUri)
             val resolvedTitle = book?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
@@ -1071,14 +1049,15 @@ class LibraryRepository(context: Context) {
                 reachedLastPage = reachedLastPage,
                 eventTimestampMs = eventTimestampMs,
                 dayKey = dayKey,
-                yearMonth = yearMonth
+                yearMonth = yearMonth,
+                countedPageIndex = countedPageIndex
             )
         }
     }
 
     suspend fun clearAllReadingStats() {
-        statsMigrationMutex.withLock {
-            prefsStore.setStatsMigrationCompleted(true)
+        statsResetMutex.withLock {
+            prefsStore.setStatsResetV2Completed(true)
             withContext(Dispatchers.IO) {
                 statsDao.clearAllStats()
             }

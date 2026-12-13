@@ -22,9 +22,6 @@ interface ReadingStatsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHistory(entity: ReadingHistoryEntity)
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertHistoryIfAbsent(entity: ReadingHistoryEntity): Long
-
     @Query("SELECT * FROM reading_daily_stats ORDER BY dayKey ASC")
     fun observeAllDailyStats(): Flow<List<ReadingDailyStatsEntity>>
 
@@ -33,6 +30,21 @@ interface ReadingStatsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDailyStats(entity: ReadingDailyStatsEntity)
+
+    @Query("SELECT pageIndex FROM reading_counted_pages WHERE documentUri = :documentUri AND dayKey = :dayKey")
+    suspend fun getCountedPagesForBookOnDay(documentUri: String, dayKey: String): List<Int>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCountedPage(entity: ReadingCountedPageEntity): Long
+
+    @Query("DELETE FROM reading_counted_pages WHERE documentUri = :documentUri AND dayKey = :dayKey")
+    suspend fun clearCountedPagesForBookOnDay(documentUri: String, dayKey: String)
+
+    @Query("DELETE FROM reading_counted_pages WHERE dayKey != :currentDayKey")
+    suspend fun pruneCountedPagesExceptDay(currentDayKey: String)
+
+    @Query("DELETE FROM reading_counted_pages")
+    suspend fun clearAllCountedPages()
 
     @Query("DELETE FROM reading_history")
     suspend fun clearAllHistory()
@@ -44,6 +56,7 @@ interface ReadingStatsDao {
     suspend fun clearAllStats() {
         clearAllHistory()
         clearAllDailyStats()
+        clearAllCountedPages()
     }
 
     @Transaction
@@ -75,8 +88,25 @@ interface ReadingStatsDao {
         reachedLastPage: Boolean,
         eventTimestampMs: Long,
         dayKey: String,
-        yearMonth: String
+        yearMonth: String,
+        countedPageIndex: Int? = null
     ) {
+        var effectiveDeltaPages = deltaPagesRead.coerceAtLeast(0)
+        if (effectiveDeltaPages > 0 && countedPageIndex != null) {
+            val insertedId = insertCountedPage(
+                ReadingCountedPageEntity(
+                    documentUri = documentUri,
+                    dayKey = dayKey,
+                    pageIndex = countedPageIndex
+                )
+            )
+            if (insertedId == -1L) {
+                effectiveDeltaPages = 0
+            } else {
+                pruneCountedPagesExceptDay(dayKey)
+            }
+        }
+
         val existing = getHistoryForBook(documentUri)
         val resolvedTitle = title.ifBlank { existing?.title ?: "Comic Volume" }
         val resolvedSeries = seriesName?.trim()?.takeIf { it.isNotEmpty() } ?: existing?.seriesName
@@ -95,7 +125,7 @@ interface ReadingStatsDao {
                 title = resolvedTitle,
                 seriesName = resolvedSeries,
                 totalPages = resolvedTotalPages,
-                pagesRead = (existing?.pagesRead ?: 0) + deltaPagesRead.coerceAtLeast(0),
+                pagesRead = (existing?.pagesRead ?: 0) + effectiveDeltaPages,
                 readingTimeMs = (existing?.readingTimeMs ?: 0L) + deltaTimeMs.coerceAtLeast(0L),
                 lastReadAt = maxOf(existing?.lastReadAt ?: 0L, eventTimestampMs),
                 finishedAt = resolvedFinishedAt,
@@ -104,35 +134,13 @@ interface ReadingStatsDao {
             )
         )
 
-        if (deltaPagesRead > 0 || deltaTimeMs > 0L) {
+        if (effectiveDeltaPages > 0 || deltaTimeMs > 0L) {
             incrementDailyStats(
                 dayKey = dayKey,
                 yearMonth = yearMonth,
-                deltaPagesRead = deltaPagesRead,
+                deltaPagesRead = effectiveDeltaPages,
                 deltaTimeMs = deltaTimeMs
             )
-        }
-    }
-
-    @Transaction
-    suspend fun migrateInitialEntries(
-        historyEntries: List<ReadingHistoryEntity>,
-        dailyIncrements: Map<String, Pair<String, Int>>
-    ) {
-        for (entry in historyEntries) {
-            val insertedRowId = insertHistoryIfAbsent(entry)
-            if (insertedRowId != -1L && entry.pagesRead > 0) {
-                // Only add daily bucket for newly migrated records
-                val dayEntry = dailyIncrements[entry.documentUri] ?: continue
-                val (dayKey, pages) = dayEntry
-                val yearMonth = dayKey.take(7)
-                incrementDailyStats(
-                    dayKey = dayKey,
-                    yearMonth = yearMonth,
-                    deltaPagesRead = pages,
-                    deltaTimeMs = 0L
-                )
-            }
         }
     }
 }
