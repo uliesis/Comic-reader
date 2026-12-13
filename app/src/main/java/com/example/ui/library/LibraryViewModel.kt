@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.archive.NaturalOrderComparator
 import com.example.data.library.ParsedSeriesInfo
 import com.example.data.library.SeriesNameParser
@@ -13,6 +14,9 @@ import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.repository.ImportProgressState
 import com.example.data.repository.LibraryRepository
+import com.example.data.update.AppUpdater
+import com.example.data.update.GitHubReleaseInfo
+import com.example.data.update.UpdateCheckOutcome
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.LibraryViewMode
@@ -27,11 +31,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
@@ -368,9 +375,28 @@ data class LibraryUiState(
     val selectedBookUris: Set<String> = emptySet()
 )
 
+@Immutable
+data class AppUpdateUiState(
+    val isReleaseBuild: Boolean = !BuildConfig.DEBUG,
+    val isChecking: Boolean = false,
+    val availableRelease: GitHubReleaseInfo? = null,
+    val showAvailableDialog: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val showDownloadProgressDialog: Boolean = false,
+    val downloadingVersionTag: String? = null,
+    val readyApkPath: String? = null,
+    val readyVersionTag: String? = null,
+    val pendingInstallerLaunch: Boolean = false,
+    val showUnknownSourcesPermissionDialog: Boolean = false
+)
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val appUpdater = AppUpdater(application)
 
     private val searchQuery = MutableStateFlow("")
     private val activeFilter = MutableStateFlow(LibraryFilter.ALL)
@@ -381,8 +407,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
     private val selectedBookUris = MutableStateFlow<Set<String>>(emptySet())
+    private val _updateState = MutableStateFlow(AppUpdateUiState(isReleaseBuild = appUpdater.isReleaseBuild()))
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
     private var activeImportJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var apkDownloadJob: Job? = null
 
     private data class QuerySortState(
         val query: String,
@@ -426,6 +456,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             if (pruned > 0) {
                 statusMessage.value = "Folder permissions reset after reinstall. Please link your comic folder again."
             }
+            maybeRunAutomaticUpdateCheck()
         }
     }
 
@@ -644,7 +675,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val count = repository.linkAndScanFolder(treeUri)
                 statusMessage.value = if (count == 0) {
-                    "Folder linked, but no CBZ or CBR files were found inside."
+                    "Folder linked, but no CBZ, CBR or PDF files were found inside."
                 } else {
                     "Linked folder and found $count ${if (count == 1) "volume" else "volumes"}."
                 }
@@ -730,7 +761,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (imported != null) {
                     onReady(imported.documentUri)
                 } else {
-                    statusMessage.value = "Could not open the selected CBZ/CBR file."
+                    statusMessage.value = "Could not open the selected CBZ, CBR or PDF file."
                 }
             } catch (_: CancellationException) {
                 statusMessage.value = "File import cancelled."
@@ -803,4 +834,269 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
     }
+
+    fun setAutoUpdateEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoUpdateEnabled(enabled) }
+    }
+
+    fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { repository.setAutoUpdateWifiOnly(wifiOnly) }
+    }
+
+    private suspend fun maybeRunAutomaticUpdateCheck() {
+        if (!appUpdater.isReleaseBuild()) return
+        val prefs = repository.preferences.first()
+        val nowMs = System.currentTimeMillis()
+        val shouldCheck = AppUpdater.shouldRunAutomaticUpdateCheck(
+            isDebugBuild = !appUpdater.isReleaseBuild(),
+            autoUpdateEnabled = prefs.autoUpdateEnabled,
+            autoUpdateWifiOnly = prefs.autoUpdateWifiOnly,
+            isWifiConnected = appUpdater.isWifiConnected(),
+            lastCheckAtMs = prefs.lastUpdateCheckAtMs,
+            nowMs = nowMs
+        )
+        if (!shouldCheck) return
+        if (updateCheckJob?.isActive == true) return
+
+        updateCheckJob = viewModelScope.launch {
+            val outcome = appUpdater.checkForUpdate(
+                forceManual = false,
+                skippedTag = prefs.skippedUpdateTag
+            )
+            when (outcome) {
+                is UpdateCheckOutcome.UpdateAvailable -> {
+                    repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
+                    _updateState.update {
+                        it.copy(
+                            availableRelease = outcome.release,
+                            showAvailableDialog = true
+                        )
+                    }
+                }
+                is UpdateCheckOutcome.SkippedVersion,
+                UpdateCheckOutcome.UpToDate -> {
+                    repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
+                }
+                UpdateCheckOutcome.DisabledInDebug,
+                UpdateCheckOutcome.Error -> Unit
+            }
+        }
+    }
+
+    fun checkForUpdatesManually() {
+        if (!appUpdater.isReleaseBuild()) {
+            statusMessage.value = "Las actualizaciones automáticas solo están disponibles en la versión release."
+            return
+        }
+        val current = _updateState.value
+        if (current.isDownloading) {
+            _updateState.update { it.copy(showDownloadProgressDialog = true) }
+            return
+        }
+        if (updateCheckJob?.isActive == true) return
+
+        updateCheckJob = viewModelScope.launch {
+            _updateState.update { it.copy(isChecking = true) }
+            try {
+                val prefs = repository.preferences.first()
+                val outcome = appUpdater.checkForUpdate(
+                    forceManual = true,
+                    skippedTag = prefs.skippedUpdateTag
+                )
+                when (outcome) {
+                    is UpdateCheckOutcome.UpdateAvailable -> {
+                        repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
+                        _updateState.update {
+                            it.copy(
+                                isChecking = false,
+                                availableRelease = outcome.release,
+                                showAvailableDialog = true
+                            )
+                        }
+                    }
+                    is UpdateCheckOutcome.SkippedVersion -> {
+                        repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
+                        _updateState.update {
+                            it.copy(
+                                isChecking = false,
+                                availableRelease = outcome.release,
+                                showAvailableDialog = true
+                            )
+                        }
+                    }
+                    UpdateCheckOutcome.UpToDate -> {
+                        repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
+                        _updateState.update { it.copy(isChecking = false) }
+                        statusMessage.value = "Ya tienes la última versión (${BuildConfig.VERSION_NAME})."
+                    }
+                    UpdateCheckOutcome.DisabledInDebug -> {
+                        _updateState.update { it.copy(isChecking = false) }
+                        statusMessage.value = "Las actualizaciones automáticas solo están disponibles en la versión release."
+                    }
+                    UpdateCheckOutcome.Error -> {
+                        _updateState.update { it.copy(isChecking = false) }
+                        statusMessage.value = "No se pudo comprobar si hay actualizaciones."
+                    }
+                }
+            } catch (e: CancellationException) {
+                _updateState.update { it.copy(isChecking = false) }
+                throw e
+            }
+        }
+    }
+
+    fun startUpdateDownloadAndInstall() {
+        val state = _updateState.value
+        val release = state.availableRelease ?: return
+        if (!appUpdater.isReleaseBuild()) return
+
+        _updateState.update { it.copy(showAvailableDialog = false) }
+
+        if (apkDownloadJob?.isActive == true && state.downloadingVersionTag == release.tagName) {
+            _updateState.update { it.copy(showDownloadProgressDialog = true) }
+            return
+        }
+
+        val existingApk = appUpdater.getDownloadedApkIfReady(release)
+        if (existingApk != null) {
+            requestInstallForApk(existingApk, release.tagName)
+            return
+        }
+
+        apkDownloadJob?.cancel()
+        apkDownloadJob = viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    isDownloading = true,
+                    showDownloadProgressDialog = true,
+                    downloadingVersionTag = release.tagName,
+                    downloadProgress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = release.apkSizeBytes
+                )
+            }
+            val result = appUpdater.downloadApk(release) { fraction, downloaded, total ->
+                _updateState.update {
+                    it.copy(
+                        downloadProgress = fraction,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { apkFile ->
+                    _updateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            showDownloadProgressDialog = false,
+                            downloadingVersionTag = null
+                        )
+                    }
+                    requestInstallForApk(apkFile, release.tagName)
+                },
+                onFailure = {
+                    _updateState.update {
+                        it.copy(
+                            isDownloading = false,
+                            showDownloadProgressDialog = false,
+                            downloadingVersionTag = null
+                        )
+                    }
+                    statusMessage.value = "No se pudo descargar la actualización."
+                }
+            )
+        }
+    }
+
+    private fun requestInstallForApk(apkFile: File, versionTag: String) {
+        if (!apkFile.exists() || apkFile.length() <= 0L) return
+        if (appUpdater.canInstallPackages()) {
+            _updateState.update {
+                it.copy(
+                    readyApkPath = apkFile.absolutePath,
+                    readyVersionTag = versionTag,
+                    pendingInstallerLaunch = true,
+                    showUnknownSourcesPermissionDialog = false
+                )
+            }
+        } else {
+            _updateState.update {
+                it.copy(
+                    readyApkPath = apkFile.absolutePath,
+                    readyVersionTag = versionTag,
+                    pendingInstallerLaunch = false,
+                    showUnknownSourcesPermissionDialog = true
+                )
+            }
+        }
+    }
+
+    fun installDownloadedUpdateIfReady() {
+        val path = _updateState.value.readyApkPath ?: return
+        val tag = _updateState.value.readyVersionTag ?: ""
+        requestInstallForApk(File(path), tag)
+    }
+
+    fun onAppResumedForUpdateInstall() {
+        val state = _updateState.value
+        val path = state.readyApkPath ?: return
+        if (state.showUnknownSourcesPermissionDialog && appUpdater.canInstallPackages()) {
+            requestInstallForApk(File(path), state.readyVersionTag ?: "")
+        }
+    }
+
+    fun consumePendingInstallerLaunch() {
+        _updateState.update { it.copy(pendingInstallerLaunch = false) }
+    }
+
+    fun dismissUnknownSourcesPermissionDialog() {
+        _updateState.update { it.copy(showUnknownSourcesPermissionDialog = false) }
+    }
+
+    fun hideDownloadProgressDialog() {
+        _updateState.update { it.copy(showDownloadProgressDialog = false) }
+    }
+
+    fun showDownloadProgressDialog() {
+        if (_updateState.value.isDownloading) {
+            _updateState.update { it.copy(showDownloadProgressDialog = true) }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        apkDownloadJob?.cancel()
+        apkDownloadJob = null
+        _updateState.update {
+            it.copy(
+                isDownloading = false,
+                showDownloadProgressDialog = false,
+                downloadingVersionTag = null,
+                downloadProgress = null,
+                downloadedBytes = 0L,
+                totalBytes = 0L
+            )
+        }
+    }
+
+    fun dismissUpdateDialogLater() {
+        _updateState.update { it.copy(showAvailableDialog = false) }
+    }
+
+    fun skipCurrentUpdateVersion() {
+        val tag = _updateState.value.availableRelease?.tagName.orEmpty()
+        _updateState.update {
+            it.copy(
+                showAvailableDialog = false,
+                availableRelease = null
+            )
+        }
+        if (tag.isNotBlank()) {
+            viewModelScope.launch { repository.setSkippedUpdateTag(tag) }
+        }
+    }
+
+    fun buildApkInstallIntent(apkPath: String) = appUpdater.createInstallIntent(File(apkPath))
+
+    fun buildUnknownSourcesSettingsIntent() = appUpdater.createUnknownSourcesSettingsIntent()
 }

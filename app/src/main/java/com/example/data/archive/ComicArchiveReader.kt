@@ -3,7 +3,9 @@ package com.example.data.archive
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -58,6 +60,7 @@ class OpenedBookSession(
     private val pfd: ParcelFileDescriptor? = null,
     private val rarArchive: Archive? = null,
     private val rarHeadersByName: Map<String, FileHeader> = emptyMap(),
+    private val pdfRenderer: PdfRenderer? = null,
     private val localArchiveFile: File? = null
 ) : Closeable {
     val pageCount: Int get() = pageEntries.size
@@ -70,11 +73,13 @@ class OpenedBookSession(
     fun zipHandle(): ZipFile? = zipFile
     fun rarHandle(): Archive? = rarArchive
     fun rarHeader(entryName: String): FileHeader? = rarHeadersByName[entryName]
+    fun pdfHandle(): PdfRenderer? = pdfRenderer
     fun archiveFileOrNull(): File? = localArchiveFile
 
     override fun close() {
         if (closed) return
         closed = true
+        runCatching { pdfRenderer?.close() }
         runCatching { zipFile?.close() }
         runCatching { rarArchive?.close() }
         runCatching { pfd?.close() }
@@ -211,6 +216,41 @@ class ComicArchiveReader(private val context: Context) {
                     localArchiveFile = rarFile
                 )
             }
+
+            ArchiveFormat.PDF -> {
+                val (renderer, pfd, localFile) = withContext(Dispatchers.IO) {
+                    openPdfRandomAccess(uri, fileSizeBytes, lastModifiedAt)
+                }
+                val totalPages = try {
+                    renderer.pageCount
+                } catch (e: Throwable) {
+                    runCatching { renderer.close() }
+                    runCatching { pfd.close() }
+                    throw UnsupportedArchiveException("Could not read PDF page count.", e)
+                }
+                if (totalPages <= 0) {
+                    runCatching { renderer.close() }
+                    runCatching { pfd.close() }
+                    throw UnsupportedArchiveException("No readable pages were found inside this PDF.")
+                }
+                val entries = List(totalPages) { idx ->
+                    PageIndexEntry(
+                        entryName = "page_${idx + 1}.pdf",
+                        uncompressedSize = -1L,
+                        entryIndex = idx
+                    )
+                }
+                OpenedBookSession(
+                    documentUri = documentUri,
+                    fileSizeBytes = fileSizeBytes,
+                    lastModifiedAt = lastModifiedAt,
+                    detectedFormat = ArchiveFormat.PDF,
+                    pageEntries = entries,
+                    pfd = pfd,
+                    pdfRenderer = renderer,
+                    localArchiveFile = localFile
+                )
+            }
         }
     }
 
@@ -236,13 +276,22 @@ class ComicArchiveReader(private val context: Context) {
             }
         }
 
+        val isPdf = session.detectedFormat == ArchiveFormat.PDF
         val reqW = if (highRes) {
-            max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+            if (isPdf) {
+                max(targetWidth, targetHeight).coerceAtLeast(1200).let { (it * 1.5f).roundToInt().coerceIn(1800, 2400) }
+            } else {
+                max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+            }
         } else {
             targetWidth.coerceIn(720, 2200)
         }
         val reqH = if (highRes) {
-            max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+            if (isPdf) {
+                max(targetWidth, targetHeight).coerceAtLeast(1200).let { (it * 1.5f).roundToInt().coerceIn(1800, 2400) }
+            } else {
+                max(targetWidth, targetHeight).coerceAtLeast(1440).let { (it * 2).coerceIn(2200, 3400) }
+            }
         } else {
             targetHeight.coerceIn(960, 2600)
         }
@@ -373,6 +422,7 @@ class ComicArchiveReader(private val context: Context) {
         val coverPath = when (format) {
             ArchiveFormat.CBZ -> extractCbzCoverOnly(uri, coverFile, reqW, reqH)
             ArchiveFormat.CBR -> extractCbrCoverOnly(uri, fileSizeBytes, lastModifiedAt, coverFile, reqW, reqH)
+            ArchiveFormat.PDF -> extractPdfCoverOnly(uri, fileSizeBytes, lastModifiedAt, coverFile, reqW, reqH)
         }
         return coverPath to format
     }
@@ -542,6 +592,30 @@ class ComicArchiveReader(private val context: Context) {
         }
     }
 
+    private suspend fun extractPdfCoverOnly(
+        uri: Uri,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long,
+        coverFile: File,
+        targetWidthPx: Int,
+        targetHeightPx: Int
+    ): String? {
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val (renderer, pfd, _) = openPdfRandomAccess(uri, fileSizeBytes, lastModifiedAt)
+                try {
+                    if (renderer.pageCount <= 0) return@runCatching null
+                    val thumb = renderPdfPage(renderer, 0, targetWidthPx, targetHeightPx)
+                        ?: return@runCatching null
+                    saveThumbnailScaled(thumb, coverFile, targetWidthPx, targetHeightPx)
+                } finally {
+                    runCatching { renderer.close() }
+                    runCatching { pfd.close() }
+                }
+            }.getOrNull()
+        }
+    }
+
     private suspend fun decodeSessionEntryBitmap(
         session: OpenedBookSession,
         entry: PageIndexEntry,
@@ -551,6 +625,7 @@ class ComicArchiveReader(private val context: Context) {
         return withContext(Dispatchers.IO) {
             session.ioMutex.withLock {
                 coroutineContext.ensureActive()
+                if (session.isClosed()) return@withLock null
                 when (session.detectedFormat) {
                     ArchiveFormat.CBZ -> {
                         val zip = session.zipHandle() ?: return@withLock null
@@ -578,8 +653,59 @@ class ComicArchiveReader(private val context: Context) {
                             decodeSampledBitmapFromBytes(bytes, reqWidth, reqHeight)
                         }
                     }
+
+                    ArchiveFormat.PDF -> {
+                        val renderer = session.pdfHandle() ?: return@withLock null
+                        renderPdfPage(renderer, entry.entryIndex.coerceAtLeast(0), reqWidth, reqHeight)
+                    }
                 }
             }
+        }
+    }
+
+    private fun renderPdfPage(
+        renderer: PdfRenderer,
+        pageIndex: Int,
+        reqWidth: Int,
+        reqHeight: Int
+    ): Bitmap? {
+        if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+        val page = try {
+            renderer.openPage(pageIndex)
+        } catch (_: Throwable) {
+            return null
+        }
+        return try {
+            val srcW = page.width.coerceAtLeast(1)
+            val srcH = page.height.coerceAtLeast(1)
+            val targetW = reqWidth.coerceAtLeast(120)
+            val targetH = reqHeight.coerceAtLeast(160)
+            val fitScale = min(
+                targetW.toFloat() / srcW.toFloat(),
+                targetH.toFloat() / srcH.toFloat()
+            ).coerceIn(0.1f, 3.5f)
+            var dstW = (srcW * fitScale).roundToInt().coerceAtLeast(1)
+            var dstH = (srcH * fitScale).roundToInt().coerceAtLeast(1)
+
+            // Guard against excessive pixel allocations on low-memory devices
+            val maxPixels = 5_500_000L
+            val pixelCount = dstW.toLong() * dstH.toLong()
+            if (pixelCount > maxPixels) {
+                val shrink = kotlin.math.sqrt(maxPixels.toDouble() / pixelCount.toDouble()).toFloat()
+                dstW = (dstW * shrink).roundToInt().coerceAtLeast(1)
+                dstH = (dstH * shrink).roundToInt().coerceAtLeast(1)
+            }
+
+            val bitmap = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.WHITE)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            bitmap
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { page.close() }
         }
     }
 
@@ -714,6 +840,64 @@ class ComicArchiveReader(private val context: Context) {
         }
         val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
         return Triple(ZipFile(cached), null, cached)
+    }
+
+    private fun openPdfRandomAccess(
+        uri: Uri,
+        fileSizeBytes: Long,
+        lastModifiedAt: Long
+    ): Triple<PdfRenderer, ParcelFileDescriptor, File?> {
+        if (uri.scheme == "file") {
+            val localFile = uri.path?.let { File(it) }
+            if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                return try {
+                    Triple(PdfRenderer(pfd), pfd, localFile)
+                } catch (e: SecurityException) {
+                    runCatching { pfd.close() }
+                    throw UnsupportedArchiveException("Password-protected PDF files are not supported.", e)
+                } catch (e: Throwable) {
+                    runCatching { pfd.close() }
+                    throw UnsupportedArchiveException("Could not open PDF file (${e.localizedMessage ?: "corrupt"}).", e)
+                }
+            }
+            throw UnsupportedArchiveException("Imported PDF file could not be found.")
+        }
+
+        val pfd = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        } catch (e: SecurityException) {
+            throw ArchivePermissionException(
+                "Permission to read this file from storage was revoked or expired. Please re-link its folder.",
+                e
+            )
+        } catch (_: Throwable) {
+            null
+        }
+
+        if (pfd != null) {
+            try {
+                return Triple(PdfRenderer(pfd), pfd, null)
+            } catch (e: SecurityException) {
+                runCatching { pfd.close() }
+                throw UnsupportedArchiveException("Password-protected PDF files are not supported.", e)
+            } catch (_: Throwable) {
+                // Non-seekable SAF pipe descriptor: fall back to cached local file below
+                runCatching { pfd.close() }
+            }
+        }
+
+        val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
+        val cachedPfd = ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
+        return try {
+            Triple(PdfRenderer(cachedPfd), cachedPfd, cached)
+        } catch (e: SecurityException) {
+            runCatching { cachedPfd.close() }
+            throw UnsupportedArchiveException("Password-protected PDF files are not supported.", e)
+        } catch (e: Throwable) {
+            runCatching { cachedPfd.close() }
+            throw UnsupportedArchiveException("Could not open PDF file (${e.localizedMessage ?: "corrupt"}).", e)
+        }
     }
 
     private fun extractZipIndexEntries(zip: ZipFile): List<PageIndexEntry> {
@@ -854,7 +1038,7 @@ class ComicArchiveReader(private val context: Context) {
     }
 
     private fun sniffFormatFromUri(uri: Uri, fallback: ArchiveFormat): ArchiveFormat {
-        val header = ByteArray(4)
+        val header = ByteArray(16)
         val read = try {
             if (uri.scheme == "file") {
                 val path = uri.path
@@ -872,7 +1056,7 @@ class ComicArchiveReader(private val context: Context) {
     }
 
     private fun sniffFormatFromFile(file: File, fallback: ArchiveFormat): ArchiveFormat {
-        val header = ByteArray(4)
+        val header = ByteArray(16)
         val read = FileInputStream(file).use { it.read(header) }
         return parseMagicFormat(header, read) ?: fallback
     }
@@ -885,6 +1069,15 @@ class ComicArchiveReader(private val context: Context) {
             header[2] == 0x72.toByte() && header[3] == 0x21.toByte()
         ) {
             return ArchiveFormat.CBR
+        }
+        if (read >= 4) {
+            for (i in 0..(read - 4)) {
+                if (header[i] == 0x25.toByte() && header[i + 1] == 0x50.toByte() &&
+                    header[i + 2] == 0x44.toByte() && header[i + 3] == 0x46.toByte()
+                ) {
+                    return ArchiveFormat.PDF
+                }
+            }
         }
         return null
     }

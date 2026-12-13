@@ -29,7 +29,8 @@ enum class ComicType(
 
 enum class ArchiveFormat(val extension: String) {
     CBZ("CBZ"),
-    CBR("CBR")
+    CBR("CBR"),
+    PDF("PDF")
 }
 
 enum class PageTurnAnimation(val label: String, val description: String) {

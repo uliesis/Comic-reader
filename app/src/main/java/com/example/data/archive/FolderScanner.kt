@@ -271,10 +271,12 @@ class FolderScanner(private val context: Context) {
         return when {
             lower.endsWith(".cbz") -> ArchiveFormat.CBZ
             lower.endsWith(".cbr") -> ArchiveFormat.CBR
+            lower.endsWith(".pdf") -> ArchiveFormat.PDF
             mimeType.equals("application/vnd.comicbook+zip", ignoreCase = true) ||
                 mimeType.equals("application/x-cbz", ignoreCase = true) -> ArchiveFormat.CBZ
             mimeType.equals("application/vnd.comicbook-rar", ignoreCase = true) ||
                 mimeType.equals("application/x-cbr", ignoreCase = true) -> ArchiveFormat.CBR
+            mimeType.equals("application/pdf", ignoreCase = true) -> ArchiveFormat.PDF
             else -> null
         }
     }

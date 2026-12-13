@@ -1,14 +1,14 @@
 <resources>
     <string name="app_name">PanelFlow</string>
     <string name="library_title">PanelFlow</string>
-    <string name="library_subtitle">Personal CBZ &amp; CBR Reader</string>
+    <string name="library_subtitle">Personal CBZ, CBR &amp; PDF Reader</string>
     <string name="action_link_folder">Link Folder</string>
     <string name="action_add_folder">Add Folder</string>
     <string name="action_rescan">Rescan</string>
     <string name="action_manage_folders">Folders</string>
     <string name="action_open_file">Open File</string>
     <string name="empty_library_title">Link Your Comic Folder</string>
-    <string name="empty_library_body">Connect a folder on your device containing CBZ or CBR archives. PanelFlow remembers your reading progress, mode, and panel order for every volume.</string>
+    <string name="empty_library_body">Connect a folder on your device containing CBZ, CBR or PDF files. PanelFlow remembers your reading progress, mode, and panel order for every volume.</string>
     <string name="mode_full_page">Full Page</string>
     <string name="mode_panel_by_panel">Panel by Panel</string>
     <string name="type_comic">Comic (L→R)</string>

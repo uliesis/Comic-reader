@@ -722,7 +722,12 @@ class LibraryRepository(context: Context) {
         val fileSize = book?.fileSizeBytes ?: 0L
         val lastMod = book?.lastModifiedAt ?: 0L
 
-        val cachedEntity = withContext(Dispatchers.IO) { dao.getBookPageIndex(documentUri) }
+        val isPdfBook = book?.archiveFormatEnum() == ArchiveFormat.PDF
+        val cachedEntity = if (isPdfBook) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { dao.getBookPageIndex(documentUri) }
+        }
         val cachedData = if (cachedEntity != null &&
             cachedEntity.fileSizeBytes == fileSize &&
             cachedEntity.lastModifiedAt == lastMod
@@ -748,21 +753,25 @@ class LibraryRepository(context: Context) {
         )
 
         if (cachedData == null) {
-            val encodedJson = withContext(Dispatchers.Default) {
-                BookPageIndexEntity.encodeEntriesJson(session.pageEntries)
-            }
-            withContext(Dispatchers.IO) {
-                dao.upsertBookPageIndex(
-                    BookPageIndexEntity(
-                        documentUri = documentUri,
-                        fileSizeBytes = fileSize,
-                        lastModifiedAt = lastMod,
-                        format = session.detectedFormat.name,
-                        entriesJson = encodedJson,
-                        updatedAt = System.currentTimeMillis()
+            if (session.detectedFormat != ArchiveFormat.PDF) {
+                val encodedJson = withContext(Dispatchers.Default) {
+                    BookPageIndexEntity.encodeEntriesJson(session.pageEntries)
+                }
+                withContext(Dispatchers.IO) {
+                    dao.upsertBookPageIndex(
+                        BookPageIndexEntity(
+                            documentUri = documentUri,
+                            fileSizeBytes = fileSize,
+                            lastModifiedAt = lastMod,
+                            format = session.detectedFormat.name,
+                            entriesJson = encodedJson,
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
-                )
-                if (book != null && (book.pageCount != session.pageCount || book.format != session.detectedFormat.name)) {
+                }
+            }
+            if (book != null && (book.pageCount != session.pageCount || book.format != session.detectedFormat.name)) {
+                withContext(Dispatchers.IO) {
                     dao.updateBookPageCountAndFormat(documentUri, session.pageCount, session.detectedFormat.name)
                 }
             }
@@ -906,6 +915,10 @@ class LibraryRepository(context: Context) {
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
     suspend fun setLibraryViewMode(mode: LibraryViewMode) = prefsStore.setLibraryViewMode(mode)
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) = prefsStore.setAutoUpdateEnabled(enabled)
+    suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) = prefsStore.setAutoUpdateWifiOnly(wifiOnly)
+    suspend fun setLastUpdateCheckAtMs(timestampMs: Long) = prefsStore.setLastUpdateCheckAtMs(timestampMs)
+    suspend fun setSkippedUpdateTag(tag: String) = prefsStore.setSkippedUpdateTag(tag)
 
     suspend fun moveBookToSeries(documentUri: String, targetSeriesName: String) {
         val trimmed = targetSeriesName.trim()

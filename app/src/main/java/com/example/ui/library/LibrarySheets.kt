@@ -40,12 +40,14 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SlowMotionVideo
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -53,6 +55,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
@@ -77,12 +80,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
+import com.example.data.update.GitHubReleaseInfo
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
@@ -523,7 +528,7 @@ fun FoldersManagerBottomSheet(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "CBZ & CBR files are discovered automatically",
+                        text = "CBZ, CBR & PDF files are discovered automatically",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -547,7 +552,7 @@ fun FoldersManagerBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "No folders linked yet. Link a device folder containing your CBZ or CBR files.",
+                        text = "No folders linked yet. Link a device folder containing your CBZ, CBR or PDF files.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -642,6 +647,7 @@ fun FoldersManagerBottomSheet(
 @Composable
 fun PreferencesBottomSheet(
     preferences: ReaderPreferences,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
     onDismiss: () -> Unit,
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
@@ -655,6 +661,10 @@ fun PreferencesBottomSheet(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
+    onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
+    onCheckForUpdatesNow: () -> Unit = {},
+    onInstallReadyUpdate: () -> Unit = {},
     onResetSeriesGrouping: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -782,6 +792,96 @@ fun PreferencesBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Reset Series Grouping")
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Actualizaciones",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (updateState.isReleaseBuild) {
+                        "Versión actual: ${BuildConfig.VERSION_NAME}"
+                    } else {
+                        "Versión actual: ${BuildConfig.VERSION_NAME} (Debug — solo activo en versión release)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                PreferenceSwitchRow(
+                    title = "Buscar actualizaciones automáticamente",
+                    subtitle = "Comprueba versiones estables nuevas una vez al día al abrir la app",
+                    checked = preferences.autoUpdateEnabled,
+                    onCheckedChange = onAutoUpdateEnabledChange,
+                    modifier = Modifier.testTag("auto_update_enabled_switch")
+                )
+
+                PreferenceSwitchRow(
+                    title = "Solo con WiFi",
+                    subtitle = "Evita buscar actualizaciones automáticamente usando datos móviles",
+                    checked = preferences.autoUpdateWifiOnly,
+                    onCheckedChange = onAutoUpdateWifiOnlyChange,
+                    modifier = Modifier.testTag("auto_update_wifi_only_switch")
+                )
+
+                if (updateState.readyApkPath != null && !updateState.isDownloading) {
+                    Button(
+                        onClick = onInstallReadyUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("install_downloaded_update_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Instalar actualización (${updateState.readyVersionTag ?: "lista"})")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onCheckForUpdatesNow,
+                    enabled = !updateState.isChecking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("check_updates_now_button")
+                ) {
+                    if (updateState.isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Buscando actualizaciones...")
+                    } else if (updateState.isDownloading) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Descargando actualización...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Buscar actualizaciones")
+                    }
                 }
             }
         }
@@ -1612,5 +1712,194 @@ fun RenameSeriesDialog(
         }
     )
 }
+
+@Composable
+fun UpdateAvailableDialog(
+    release: GitHubReleaseInfo,
+    onUpdateNow: () -> Unit,
+    onLater: () -> Unit,
+    onSkipVersion: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onLater,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Nueva actualización (${release.tagName})",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Versión instalada: ${BuildConfig.VERSION_NAME} → Nueva: ${release.normalizedVersion}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                ) {
+                    Text(
+                        text = release.releaseNotes.ifBlank { "Mejoras de rendimiento y correcciones." },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        onClick = onUpdateNow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("update_now_button")
+                    ) {
+                        Text("Actualizar ahora")
+                    }
+                    OutlinedButton(
+                        onClick = onLater,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("update_later_button")
+                    ) {
+                        Text("Más tarde")
+                    }
+                    TextButton(
+                        onClick = onSkipVersion,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("update_skip_version_button")
+                    ) {
+                        Text("No mostrar para esta versión")
+                    }
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+fun UpdateDownloadProgressDialog(
+    versionTag: String,
+    progress: Float?,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    onHideInBackground: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val sizeText = if (totalBytes > 0L) {
+        val dlMb = downloadedBytes / (1024.0 * 1024.0)
+        val totMb = totalBytes / (1024.0 * 1024.0)
+        String.format(Locale.US, "%.1f / %.1f MB", dlMb, totMb)
+    } else if (downloadedBytes > 0L) {
+        val dlMb = downloadedBytes / (1024.0 * 1024.0)
+        String.format(Locale.US, "%.1f MB descargados", dlMb)
+    } else {
+        "Preparando descarga..."
+    }
+
+    AlertDialog(
+        onDismissRequest = onHideInBackground,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Descargando $versionTag") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    text = sizeText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onHideInBackground) {
+                Text("Ocultar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun InstallPermissionDialog(
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Permiso necesario para instalar") },
+        text = {
+            Text(
+                text = "La actualización ya se descargó. Para abrir el instalador de Android, permite una sola vez \"Instalar aplicaciones desconocidas\" para PanelFlow en Ajustes.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("open_install_permission_settings_button")
+            ) {
+                Text("Ir a Ajustes")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
 
 

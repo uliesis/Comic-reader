@@ -13,7 +13,7 @@ data class ParsedSeriesInfo(
 
 object SeriesNameParser {
 
-    private val EXTENSION_REGEX = Regex("""\.(cbz|cbr|zip|rar|7z)$""", RegexOption.IGNORE_CASE)
+    private val EXTENSION_REGEX = Regex("""\.(cbz|cbr|pdf|zip|rar|7z)$""", RegexOption.IGNORE_CASE)
     private val BRACKETS_REGEX = Regex("""\[[^\]]*\]""")
     private val PARENS_REGEX = Regex("""\([^)]*\)""")
     private val UNDERSCORE_REGEX = Regex("""_+""")

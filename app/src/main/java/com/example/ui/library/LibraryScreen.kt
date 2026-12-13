@@ -101,6 +101,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -125,6 +126,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -155,6 +159,7 @@ private enum class LibraryTab(
 @Composable
 fun LibraryScreen(
     state: LibraryUiState,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
     onLinkFolder: (Uri) -> Unit,
     onRescanFolders: () -> Unit,
     onUnlinkFolder: (String) -> Unit,
@@ -194,6 +199,21 @@ fun LibraryScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
+    onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
+    onCheckForUpdatesNow: () -> Unit = {},
+    onUpdateNow: () -> Unit = {},
+    onDismissUpdateLater: () -> Unit = {},
+    onSkipUpdateVersion: () -> Unit = {},
+    onHideUpdateProgress: () -> Unit = {},
+    onShowUpdateProgress: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallReadyUpdate: () -> Unit = {},
+    onConsumePendingInstallerLaunch: () -> Unit = {},
+    onDismissUnknownSourcesDialog: () -> Unit = {},
+    onAppResumedForUpdateInstall: () -> Unit = {},
+    onBuildApkInstallIntent: (String) -> Intent? = { null },
+    onBuildUnknownSourcesSettingsIntent: () -> Intent? = { null },
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit = { _, _, _, _ -> },
     onCancelImport: () -> Unit = {},
     onClearStatus: () -> Unit
@@ -283,6 +303,31 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(updateState.pendingInstallerLaunch, updateState.readyApkPath) {
+        val path = updateState.readyApkPath
+        if (updateState.pendingInstallerLaunch && !path.isNullOrBlank()) {
+            onConsumePendingInstallerLaunch()
+            onBuildApkInstallIntent(path)?.let { intent ->
+                runCatching { context.startActivity(intent) }
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, updateState.showUnknownSourcesPermissionDialog) {
+        if (!updateState.showUnknownSourcesPermissionDialog) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    onAppResumedForUpdateInstall()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
@@ -308,6 +353,21 @@ fun LibraryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
+                    )
+                }
+
+                if (updateState.isDownloading && !updateState.showDownloadProgressDialog) {
+                    UpdateBackgroundBanner(
+                        versionTag = updateState.downloadingVersionTag ?: "",
+                        progress = updateState.downloadProgress,
+                        onOpenDialog = onShowUpdateProgress,
+                        onCancel = onCancelUpdateDownload,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (state.isScanning || state.importProgress.isImporting) Modifier
+                                else Modifier.statusBarsPadding()
+                            )
                     )
                 }
 
@@ -553,6 +613,7 @@ fun LibraryScreen(
     if (showPrefsSheet) {
         PreferencesBottomSheet(
             preferences = state.preferences,
+            updateState = updateState,
             onDismiss = { showPrefsSheet = false },
             onDefaultModeChange = onDefaultModeChange,
             onDefaultTypeChange = onDefaultTypeChange,
@@ -566,8 +627,97 @@ fun LibraryScreen(
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
             onEInkModeChange = onEInkModeChange,
             onKeepScreenOnChange = onKeepScreenOnChange,
+            onAutoUpdateEnabledChange = onAutoUpdateEnabledChange,
+            onAutoUpdateWifiOnlyChange = onAutoUpdateWifiOnlyChange,
+            onCheckForUpdatesNow = onCheckForUpdatesNow,
+            onInstallReadyUpdate = {
+                showPrefsSheet = false
+                onInstallReadyUpdate()
+            },
             onResetSeriesGrouping = onResetSeriesGrouping
         )
+    }
+
+    val availableRelease = updateState.availableRelease
+    if (updateState.showAvailableDialog && availableRelease != null) {
+        UpdateAvailableDialog(
+            release = availableRelease,
+            onUpdateNow = onUpdateNow,
+            onLater = onDismissUpdateLater,
+            onSkipVersion = onSkipUpdateVersion
+        )
+    }
+
+    if (updateState.isDownloading && updateState.showDownloadProgressDialog) {
+        UpdateDownloadProgressDialog(
+            versionTag = updateState.downloadingVersionTag ?: availableRelease?.tagName ?: "",
+            progress = updateState.downloadProgress,
+            downloadedBytes = updateState.downloadedBytes,
+            totalBytes = updateState.totalBytes,
+            onHideInBackground = onHideUpdateProgress,
+            onCancel = onCancelUpdateDownload
+        )
+    }
+
+    if (updateState.showUnknownSourcesPermissionDialog) {
+        InstallPermissionDialog(
+            onOpenSettings = {
+                onBuildUnknownSourcesSettingsIntent()?.let { intent ->
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onDismiss = onDismissUnknownSourcesDialog
+        )
+    }
+}
+
+@Composable
+private fun UpdateBackgroundBanner(
+    versionTag: String,
+    progress: Float?,
+    onOpenDialog: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        color = colorScheme.surfaceVariant,
+        tonalElevation = 2.dp,
+        modifier = modifier.clickable(onClick = onOpenDialog)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Descargando actualización $versionTag...",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onCancel) {
+                    Text("Cancelar")
+                }
+            }
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colorScheme.primary
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colorScheme.primary
+                )
+            }
+        }
     }
 }
 
@@ -2165,7 +2315,7 @@ private fun SearchTabContent(
             onValueChange = onSearchQueryChange,
             placeholder = {
                 Text(
-                    if (isSeriesView) "Search series or issue titles..." else "Search CBZ or CBR titles..."
+                    if (isSeriesView) "Search series or issue titles..." else "Search CBZ, CBR or PDF titles..."
                 )
             },
             leadingIcon = {
@@ -2416,7 +2566,7 @@ private fun FoldersTabContent(
             if (state.folders.isEmpty()) {
                 item {
                     EmptyFilterNotice(
-                        text = "No folders linked yet. Tap \"Link Folder\" to discover your local CBZ and CBR files."
+                        text = "No folders linked yet. Tap \"Link Folder\" to discover your local CBZ, CBR, and PDF files."
                     )
                 }
             } else {
@@ -2906,7 +3056,7 @@ private fun EmptyLibraryState(
             )
 
             Text(
-                text = if (hasLinkedFolders) "No CBZ or CBR Files Found" else stringResource(R.string.empty_library_title),
+                text = if (hasLinkedFolders) "No CBZ, CBR or PDF Files Found" else stringResource(R.string.empty_library_title),
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center
             )

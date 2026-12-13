@@ -11,6 +11,7 @@ import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.repository.LibraryRepository
 import com.example.data.vision.PanelAndBubbleDetector
+import com.example.model.ArchiveFormat
 import com.example.model.ComicType
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
@@ -292,7 +293,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         try {
-            val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
+            val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL &&
+                session.detectedFormat != ArchiveFormat.PDF
             val bitmap = repository.decodePage(
                 session = session,
                 pageIndex = safePage,
@@ -385,12 +387,25 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } else {
-                val detected = detector.analyzePage(
-                    bitmap = bitmap,
-                    pageIndex = pageIndex,
-                    comicType = comicType,
-                    customPanels = null
-                )
+                val detected = try {
+                    detector.analyzePage(
+                        bitmap = bitmap,
+                        pageIndex = pageIndex,
+                        comicType = comicType,
+                        customPanels = null
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    detector.buildAnalysisFromRects(
+                        pageIndex = pageIndex,
+                        imageWidth = bitmap.width,
+                        imageHeight = bitmap.height,
+                        rawRects = emptyList(),
+                        comicType = comicType,
+                        isCustom = false
+                    )
+                }
                 repository.saveCachedDetectedPanels(
                     documentUri = session.documentUri,
                     fileSizeBytes = session.fileSizeBytes,
@@ -436,11 +451,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         preloadJob?.cancel()
         val targetW = viewportWidthPx
         val targetH = viewportHeightPx
-        val useHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
+        val isPdf = session.detectedFormat == ArchiveFormat.PDF
+        val useHighRes = !isPdf && _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
 
         preloadJob = viewModelScope.launch {
-            val targets = listOf(currentPage + 1, currentPage + 2, currentPage - 1)
-                .filter { it in 0 until session.pageCount }
+            val rawTargets = if (isPdf) {
+                listOf(currentPage + 1, currentPage - 1)
+            } else {
+                listOf(currentPage + 1, currentPage + 2, currentPage - 1)
+            }
+            val targets = rawTargets.filter { it in 0 until session.pageCount }
 
             for (targetPage in targets) {
                 ensureActive()

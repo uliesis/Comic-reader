@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
@@ -44,7 +45,11 @@ data class ReaderPreferences(
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
-    val libraryViewMode: LibraryViewMode = LibraryViewMode.SERIES
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.SERIES,
+    val autoUpdateEnabled: Boolean = true,
+    val autoUpdateWifiOnly: Boolean = false,
+    val lastUpdateCheckAtMs: Long = 0L,
+    val skippedUpdateTag: String = ""
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -68,6 +73,10 @@ class ReaderPreferencesStore(private val context: Context) {
         val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
+        val LAST_UPDATE_CHECK_AT_MS = longPreferencesKey("last_update_check_at_ms")
+        val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -109,7 +118,11 @@ class ReaderPreferencesStore(private val context: Context) {
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             libraryViewMode = prefs[Keys.LIBRARY_VIEW_MODE]
                 ?.let { runCatching { LibraryViewMode.valueOf(it) }.getOrNull() }
-                ?: LibraryViewMode.SERIES
+                ?: LibraryViewMode.SERIES,
+            autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
+            autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false,
+            lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
+            skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG] ?: ""
         )
     }
 
@@ -170,5 +183,21 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setLibraryViewMode(mode: LibraryViewMode) {
         context.dataStore.edit { it[Keys.LIBRARY_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_WIFI_ONLY] = wifiOnly }
+    }
+
+    suspend fun setLastUpdateCheckAtMs(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT_MS] = timestampMs }
+    }
+
+    suspend fun setSkippedUpdateTag(tag: String) {
+        context.dataStore.edit { it[Keys.SKIPPED_UPDATE_TAG] = tag }
     }
 }

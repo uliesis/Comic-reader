@@ -45,6 +45,7 @@ fun PanelFlowNavHost(
 ) {
     val navController = rememberNavController()
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by libraryViewModel.updateState.collectAsStateWithLifecycle()
 
     NavHost(
         navController = navController,
@@ -53,6 +54,7 @@ fun PanelFlowNavHost(
         composable(Routes.LIBRARY) {
             LibraryScreen(
                 state = libraryState,
+                updateState = updateState,
                 onLinkFolder = libraryViewModel::linkFolder,
                 onRescanFolders = libraryViewModel::rescanAllFolders,
                 onUnlinkFolder = libraryViewModel::unlinkFolder,
@@ -98,6 +100,21 @@ fun PanelFlowNavHost(
                 onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
                 onEInkModeChange = libraryViewModel::setEInkMode,
                 onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
+                onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
+                onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
+                onCheckForUpdatesNow = libraryViewModel::checkForUpdatesManually,
+                onUpdateNow = libraryViewModel::startUpdateDownloadAndInstall,
+                onDismissUpdateLater = libraryViewModel::dismissUpdateDialogLater,
+                onSkipUpdateVersion = libraryViewModel::skipCurrentUpdateVersion,
+                onHideUpdateProgress = libraryViewModel::hideDownloadProgressDialog,
+                onShowUpdateProgress = libraryViewModel::showDownloadProgressDialog,
+                onCancelUpdateDownload = libraryViewModel::cancelUpdateDownload,
+                onInstallReadyUpdate = libraryViewModel::installDownloadedUpdateIfReady,
+                onConsumePendingInstallerLaunch = libraryViewModel::consumePendingInstallerLaunch,
+                onDismissUnknownSourcesDialog = libraryViewModel::dismissUnknownSourcesPermissionDialog,
+                onAppResumedForUpdateInstall = libraryViewModel::onAppResumedForUpdateInstall,
+                onBuildApkInstallIntent = libraryViewModel::buildApkInstallIntent,
+                onBuildUnknownSourcesSettingsIntent = libraryViewModel::buildUnknownSourcesSettingsIntent,
                 onRequestCover = libraryViewModel::requestBookCover,
                 onCancelImport = libraryViewModel::cancelImport,
                 onClearStatus = libraryViewModel::clearStatusMessage
