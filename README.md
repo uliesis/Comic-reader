@@ -1,5 +1,9 @@
 # PanelFlow
 
+[English](#english) | [Español](#espanol)
+
+<a id="english"></a>
+
 A comic reader for Android. Read your CBZ, CBR and PDF files the way you want, page by page or panel by panel.
 
 Vibe-coded with Google AI Studio: I built it by telling AI what I wanted and testing it by reading comics. (Tested on a TCL 70 and a Bigme B7 reader)
@@ -54,7 +58,11 @@ Vibe-coded with Google AI Studio: I built it by telling AI what I wanted and tes
 
 ---
 
+<a id="espanol"></a>
+
 # PanelFlow
+
+[English](#english) | [Español](#espanol)
 
 Un lector de cómics para Android. Lee tus archivos CBZ, CBR y PDF como tú quieras, página por página o panel por panel.
 
