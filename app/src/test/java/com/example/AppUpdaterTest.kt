@@ -2,17 +2,27 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.ReaderPreferences
 import com.example.data.update.AppUpdater
 import com.example.data.update.GitHubReleaseInfo
 import com.example.data.update.UpdateCheckOutcome
 import com.example.data.update.UpdateVersionComparator
+import com.example.ui.library.AppUpdateUiState
+import com.example.ui.library.PreferencesBottomSheet
+import com.example.ui.theme.PanelFlowTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +33,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AppUpdaterTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `debug build never runs automatic or manual network update checks`() = runBlocking {
@@ -280,5 +293,117 @@ class AppUpdaterTest {
         } finally {
             cachedApk.delete()
         }
+    }
+
+    @Test
+    fun `default AppUpdater uses BuildConfig 1_9_1 and compares v-tags numerically`() = runBlocking {
+        assertEquals("1.9.1", BuildConfig.VERSION_NAME)
+        assertTrue(BuildConfig.VERSION_CODE >= 2)
+
+        assertTrue(UpdateVersionComparator.isNewerVersion("v1.10.0", BuildConfig.VERSION_NAME))
+        assertTrue(UpdateVersionComparator.isNewerVersion("v1.9.2", BuildConfig.VERSION_NAME))
+        assertFalse(UpdateVersionComparator.isNewerVersion("v1.9.1", BuildConfig.VERSION_NAME))
+        assertFalse(UpdateVersionComparator.isNewerVersion("v1.9.0", BuildConfig.VERSION_NAME))
+        assertFalse(UpdateVersionComparator.isNewerVersion("v1.8.0", BuildConfig.VERSION_NAME))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updater = AppUpdater(context = context, isDebugBuild = false)
+
+        val sameVersionJson = """
+            [
+              {
+                "tag_name": "v1.9.1",
+                "draft": false,
+                "prerelease": false,
+                "body": "Current",
+                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/v1.9.1",
+                "assets": [
+                  {"name": "PanelFlow-v1.9.1.apk", "browser_download_url": "https://example.com/191.apk", "size": 1000}
+                ]
+              }
+            ]
+        """.trimIndent()
+        assertEquals(
+            UpdateCheckOutcome.UpToDate,
+            updater.checkForUpdate(forceManual = true, skippedTag = "") { sameVersionJson }
+        )
+
+        val newerTenJson = """
+            [
+              {
+                "tag_name": "v1.10.0",
+                "draft": false,
+                "prerelease": false,
+                "body": "Next",
+                "html_url": "https://github.com/uliesis/Comic-reader/releases/tag/v1.10.0",
+                "assets": [
+                  {"name": "PanelFlow-v1.10.0.apk", "browser_download_url": "https://example.com/1100.apk", "size": 1000}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val available = updater.checkForUpdate(forceManual = true, skippedTag = "") { newerTenJson }
+        assertTrue(available is UpdateCheckOutcome.UpdateAvailable)
+    }
+
+    @Test
+    fun `cleanupStaleApks removes cached apks up to current BuildConfig version`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val staleOld = File(updatesDir, "PanelFlow-v1.8.0.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val staleInstalled = File(updatesDir, "PanelFlow-v1.9.1.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val partialTmp = File(updatesDir, "PanelFlow-v1.9.2.apk.tmp").apply { writeBytes(byteArrayOf(1)) }
+        val newerKept = File(updatesDir, "PanelFlow-v1.9.2.apk").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        try {
+            val updater = AppUpdater(context = context, isDebugBuild = false)
+            updater.cleanupStaleApks()
+            assertFalse(staleOld.exists())
+            assertFalse(staleInstalled.exists())
+            assertFalse(partialTmp.exists())
+            assertTrue(newerKept.exists())
+        } finally {
+            staleOld.delete()
+            staleInstalled.delete()
+            partialTmp.delete()
+            newerKept.delete()
+        }
+    }
+
+    @Test
+    fun `settings sheet shows BuildConfig 1_9_1 in Acerca de and update check message`() {
+        composeRule.setContent {
+            PanelFlowTheme {
+                PreferencesBottomSheet(
+                    preferences = ReaderPreferences(),
+                    updateState = AppUpdateUiState(
+                        isReleaseBuild = true,
+                        lastCheckMessage = "Tienes la versión ${BuildConfig.VERSION_NAME} (ya es la última)."
+                    ),
+                    onDismiss = {},
+                    onDefaultModeChange = {},
+                    onDefaultTypeChange = {},
+                    onShowGuidesChange = {},
+                    onDimOutsideChange = {},
+                    onAutoRotateWidePanelsChange = {},
+                    onPanelSwipeActionChange = {},
+                    onThemeModeChange = {},
+                    onDoubleTapZoomChange = {},
+                    onPageTurnAnimationChange = {},
+                    onPanelTransitionAnimatedChange = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_about_version_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("PanelFlow v1.9.1 (build ${BuildConfig.VERSION_CODE})")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("update_check_status_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Tienes la versión 1.9.1 (ya es la última).")
+            .assertIsDisplayed()
     }
 }

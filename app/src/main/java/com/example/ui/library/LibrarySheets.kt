@@ -808,9 +808,9 @@ fun PreferencesBottomSheet(
                 )
                 Text(
                     text = if (updateState.isReleaseBuild) {
-                        "Versión actual: ${BuildConfig.VERSION_NAME}"
+                        "Versión actual: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
                     } else {
-                        "Versión actual: ${BuildConfig.VERSION_NAME} (Debug — solo activo en versión release)"
+                        "Versión actual: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE} • Debug)"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -883,6 +883,36 @@ fun PreferencesBottomSheet(
                         Text("Buscar actualizaciones")
                     }
                 }
+
+                if (!updateState.lastCheckMessage.isNullOrBlank()) {
+                    Text(
+                        text = updateState.lastCheckMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("update_check_status_text")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_about_section"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Acerca de",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "PanelFlow v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("settings_about_version_text")
+                )
             }
         }
     }

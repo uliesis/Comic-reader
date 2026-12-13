@@ -60,6 +60,7 @@ class OpenedBookSession(
     private val pfd: ParcelFileDescriptor? = null,
     private val rarArchive: Archive? = null,
     private val rarHeadersByName: Map<String, FileHeader> = emptyMap(),
+    private val rar5Archive: Rar5Archive? = null,
     private val pdfRenderer: PdfRenderer? = null,
     private val localArchiveFile: File? = null
 ) : Closeable {
@@ -73,6 +74,7 @@ class OpenedBookSession(
     fun zipHandle(): ZipFile? = zipFile
     fun rarHandle(): Archive? = rarArchive
     fun rarHeader(entryName: String): FileHeader? = rarHeadersByName[entryName]
+    fun rar5Handle(): Rar5Archive? = rar5Archive
     fun pdfHandle(): PdfRenderer? = pdfRenderer
     fun archiveFileOrNull(): File? = localArchiveFile
 
@@ -82,6 +84,7 @@ class OpenedBookSession(
         runCatching { pdfRenderer?.close() }
         runCatching { zipFile?.close() }
         runCatching { rarArchive?.close() }
+        runCatching { rar5Archive?.close() }
         runCatching { pfd?.close() }
     }
 }
@@ -187,6 +190,57 @@ class ComicArchiveReader(private val context: Context) {
                         detectedFormat = ArchiveFormat.CBZ,
                         pageEntries = entries,
                         zipFile = zip,
+                        localArchiveFile = rarFile
+                    )
+                }
+
+                val isRar5 = withContext(Dispatchers.IO) {
+                    Rar5ArchiveReader.isRar5File(rarFile)
+                }
+                if (isRar5) {
+                    val rar5 = withContext(Dispatchers.IO) {
+                        Rar5ArchiveReader.open(rarFile)
+                    }
+                    if (rar5.isEncrypted) {
+                        runCatching { rar5.close() }
+                        throw UnsupportedArchiveException("Password-protected CBR archives are not supported.")
+                    }
+                    if (rar5.entries.isEmpty()) {
+                        runCatching { rar5.close() }
+                        throw UnsupportedArchiveException("No readable comic image pages were found inside this archive.")
+                    }
+                    if (rar5.entries.all { it.compressionMethod != 0 }) {
+                        val method = rar5.entries.first().compressionMethod
+                        runCatching { rar5.close() }
+                        throw UnsupportedArchiveException(
+                            "This RAR5 CBR uses compressed entries (method $method), which aren't supported in pure Java/Kotlin yet. Please re-save it without compression (Store) or convert it to CBZ."
+                        )
+                    }
+                    val entries = if (cachedIndex != null &&
+                        cachedIndex.entries.isNotEmpty() &&
+                        cachedIndex.entries.all { rar5.findEntry(it.entryName) != null }
+                    ) {
+                        cachedIndex.entries
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            rar5.entries
+                                .sortedWith(compareBy(NaturalOrderComparator) { it.name })
+                                .mapIndexed { idx, entry ->
+                                    PageIndexEntry(
+                                        entryName = entry.name,
+                                        uncompressedSize = entry.unpackedSize,
+                                        entryIndex = idx
+                                    )
+                                }
+                        }
+                    }
+                    return@withLock OpenedBookSession(
+                        documentUri = documentUri,
+                        fileSizeBytes = fileSizeBytes,
+                        lastModifiedAt = lastModifiedAt,
+                        detectedFormat = ArchiveFormat.CBR,
+                        pageEntries = entries,
+                        rar5Archive = rar5,
                         localArchiveFile = rarFile
                     )
                 }
@@ -565,28 +619,48 @@ class ComicArchiveReader(private val context: Context) {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val cached = ensureCachedArchive(uri, fileSizeBytes, lastModifiedAt)
-                Archive(cached).use { archive ->
-                    if (archive.isEncrypted) return@runCatching null
-                    val sortedHeaders = archive.fileHeaders
-                        .filter { !it.isDirectory && isSupportedImageEntry(it.fileName) }
-                        .sortedWith(compareBy(NaturalOrderComparator) { it.fileName })
-                    if (sortedHeaders.isEmpty()) return@runCatching null
-
-                    // Always prefer index 0 (true Page 1); only try next if index 0 fails to decode
-                    for (targetHeader in sortedHeaders.take(3)) {
-                        coroutineContext.ensureActive()
-                        val estSize = targetHeader.fullUnpackSize.toInt().coerceIn(4096, 16 * 1024 * 1024)
-                        val out = ByteArrayOutputStream(estSize)
-                        archive.extractFile(targetHeader, out)
-                        val bytes = out.toByteArray()
-                        val thumb = runCatching {
-                            decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
-                        }.getOrNull()
-                        if (thumb != null) {
-                            return@runCatching saveThumbnailScaled(thumb, coverFile, targetWidthPx, targetHeightPx)
+                if (Rar5ArchiveReader.isRar5File(cached)) {
+                    Rar5ArchiveReader.open(cached).use { rar5 ->
+                        if (rar5.isEncrypted) return@runCatching null
+                        val sorted = rar5.entries.sortedWith(compareBy(NaturalOrderComparator) { it.name })
+                        if (sorted.isEmpty()) return@runCatching null
+                        for (entry in sorted.take(3)) {
+                            coroutineContext.ensureActive()
+                            if (entry.compressionMethod != 0) continue
+                            val bytes = runCatching { rar5.extractEntryBytes(entry) }.getOrNull() ?: continue
+                            val thumb = runCatching {
+                                decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
+                            }.getOrNull()
+                            if (thumb != null) {
+                                return@runCatching saveThumbnailScaled(thumb, coverFile, targetWidthPx, targetHeightPx)
+                            }
                         }
+                        null
                     }
-                    null
+                } else {
+                    Archive(cached).use { archive ->
+                        if (archive.isEncrypted) return@runCatching null
+                        val sortedHeaders = archive.fileHeaders
+                            .filter { !it.isDirectory && isSupportedImageEntry(it.fileName) }
+                            .sortedWith(compareBy(NaturalOrderComparator) { it.fileName })
+                        if (sortedHeaders.isEmpty()) return@runCatching null
+
+                        // Always prefer index 0 (true Page 1); only try next if index 0 fails to decode
+                        for (targetHeader in sortedHeaders.take(3)) {
+                            coroutineContext.ensureActive()
+                            val estSize = targetHeader.fullUnpackSize.toInt().coerceIn(4096, 16 * 1024 * 1024)
+                            val out = ByteArrayOutputStream(estSize)
+                            archive.extractFile(targetHeader, out)
+                            val bytes = out.toByteArray()
+                            val thumb = runCatching {
+                                decodeSampledBitmapFromBytes(bytes, targetWidthPx, targetHeightPx)
+                            }.getOrNull()
+                            if (thumb != null) {
+                                return@runCatching saveThumbnailScaled(thumb, coverFile, targetWidthPx, targetHeightPx)
+                            }
+                        }
+                        null
+                    }
                 }
             }.getOrNull()
         }
@@ -635,22 +709,32 @@ class ComicArchiveReader(private val context: Context) {
                     }
 
                     ArchiveFormat.CBR -> {
-                        val archive = session.rarHandle() ?: return@withLock null
-                        val header = session.rarHeader(entry.entryName)
-                            ?: throw UnsupportedArchiveException("Missing page entry: ${entry.entryName}")
-                        val estSize = header.fullUnpackSize.toInt().coerceIn(4096, 20 * 1024 * 1024)
-                        val out = ByteArrayOutputStream(estSize)
-                        try {
-                            archive.extractFile(header, out)
-                        } catch (e: UnsupportedRarV5Exception) {
-                            throw UnsupportedArchiveException(
-                                "This CBR file uses RAR5 compression, which isn't supported yet.",
-                                e
-                            )
-                        }
-                        val bytes = out.toByteArray()
-                        withContext(Dispatchers.Default) {
-                            decodeSampledBitmapFromBytes(bytes, reqWidth, reqHeight)
+                        val rar5 = session.rar5Handle()
+                        if (rar5 != null) {
+                            val rar5Entry = rar5.findEntry(entry.entryName)
+                                ?: throw UnsupportedArchiveException("Missing page entry: ${entry.entryName}")
+                            val bytes = rar5.extractEntryBytes(rar5Entry)
+                            withContext(Dispatchers.Default) {
+                                decodeSampledBitmapFromBytes(bytes, reqWidth, reqHeight)
+                            }
+                        } else {
+                            val archive = session.rarHandle() ?: return@withLock null
+                            val header = session.rarHeader(entry.entryName)
+                                ?: throw UnsupportedArchiveException("Missing page entry: ${entry.entryName}")
+                            val estSize = header.fullUnpackSize.toInt().coerceIn(4096, 20 * 1024 * 1024)
+                            val out = ByteArrayOutputStream(estSize)
+                            try {
+                                archive.extractFile(header, out)
+                            } catch (e: UnsupportedRarV5Exception) {
+                                throw UnsupportedArchiveException(
+                                    "This CBR file uses RAR5 compression, which isn't supported yet.",
+                                    e
+                                )
+                            }
+                            val bytes = out.toByteArray()
+                            withContext(Dispatchers.Default) {
+                                decodeSampledBitmapFromBytes(bytes, reqWidth, reqHeight)
+                            }
                         }
                     }
 

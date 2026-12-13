@@ -390,7 +390,8 @@ data class AppUpdateUiState(
     val readyApkPath: String? = null,
     val readyVersionTag: String? = null,
     val pendingInstallerLaunch: Boolean = false,
-    val showUnknownSourcesPermissionDialog: Boolean = false
+    val showUnknownSourcesPermissionDialog: Boolean = false,
+    val lastCheckMessage: String? = null
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -451,6 +452,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            appUpdater.cleanupStaleApks()
+        }
         viewModelScope.launch {
             val pruned = repository.pruneUnpermittedEntries()
             if (pruned > 0) {
@@ -885,7 +889,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun checkForUpdatesManually() {
         if (!appUpdater.isReleaseBuild()) {
-            statusMessage.value = "Las actualizaciones automáticas solo están disponibles en la versión release."
+            val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (compilación Debug; solo activo en release)."
+            _updateState.update { it.copy(lastCheckMessage = msg) }
+            statusMessage.value = msg
             return
         }
         val current = _updateState.value
@@ -896,7 +902,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (updateCheckJob?.isActive == true) return
 
         updateCheckJob = viewModelScope.launch {
-            _updateState.update { it.copy(isChecking = true) }
+            _updateState.update { it.copy(isChecking = true, lastCheckMessage = null) }
             try {
                 val prefs = repository.preferences.first()
                 val outcome = appUpdater.checkForUpdate(
@@ -910,7 +916,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             it.copy(
                                 isChecking = false,
                                 availableRelease = outcome.release,
-                                showAvailableDialog = true
+                                showAvailableDialog = true,
+                                lastCheckMessage = "Nueva versión disponible: ${outcome.release.tagName} (tienes la ${BuildConfig.VERSION_NAME})."
                             )
                         }
                     }
@@ -920,22 +927,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             it.copy(
                                 isChecking = false,
                                 availableRelease = outcome.release,
-                                showAvailableDialog = true
+                                showAvailableDialog = true,
+                                lastCheckMessage = "Nueva versión disponible: ${outcome.release.tagName} (tienes la ${BuildConfig.VERSION_NAME})."
                             )
                         }
                     }
                     UpdateCheckOutcome.UpToDate -> {
                         repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
-                        _updateState.update { it.copy(isChecking = false) }
-                        statusMessage.value = "Ya tienes la última versión (${BuildConfig.VERSION_NAME})."
+                        val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (ya es la última)."
+                        _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
+                        statusMessage.value = msg
                     }
                     UpdateCheckOutcome.DisabledInDebug -> {
-                        _updateState.update { it.copy(isChecking = false) }
-                        statusMessage.value = "Las actualizaciones automáticas solo están disponibles en la versión release."
+                        val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (compilación Debug; solo activo en release)."
+                        _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
+                        statusMessage.value = msg
                     }
                     UpdateCheckOutcome.Error -> {
-                        _updateState.update { it.copy(isChecking = false) }
-                        statusMessage.value = "No se pudo comprobar si hay actualizaciones."
+                        val msg = "No se pudo comprobar si hay actualizaciones (tienes la versión ${BuildConfig.VERSION_NAME})."
+                        _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
+                        statusMessage.value = msg
                     }
                 }
             } catch (e: CancellationException) {

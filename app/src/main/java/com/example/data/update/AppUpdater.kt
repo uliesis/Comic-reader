@@ -46,7 +46,7 @@ object UpdateVersionComparator {
     private val PRE_RELEASE_MARKER_REGEX = Regex("(?i)(alpha|beta|rc|pre|dev|snapshot)")
 
     fun normalizeTag(rawTag: String): String {
-        return rawTag.trim().removePrefix("v").removePrefix("V").trim()
+        return rawTag.trim().trimStart('v', 'V').trim()
     }
 
     fun isPreReleaseTag(rawTag: String): Boolean {
@@ -137,6 +137,7 @@ class AppUpdater(
         }
         return withContext(Dispatchers.IO) {
             try {
+                cleanupStaleApks()
                 if (fetchReleasesJson == null && !isOnline()) {
                     return@withContext UpdateCheckOutcome.Error
                 }
@@ -257,6 +258,29 @@ class AppUpdater(
     fun getDownloadedApkIfReady(release: GitHubReleaseInfo): File? {
         val file = apkFileForRelease(release)
         return if (isAlreadyDownloaded(file, release.apkSizeBytes)) file else null
+    }
+
+    /**
+     * Deletes partial downloads and cached APKs whose version is already installed or older,
+     * ensuring post-update launches never see stale cached update packages.
+     */
+    fun cleanupStaleApks() {
+        val files = updatesDir.listFiles() ?: return
+        for (file in files) {
+            if (!file.isFile) continue
+            val name = file.name
+            if (name.endsWith(".tmp")) {
+                runCatching { file.delete() }
+                continue
+            }
+            if (name.startsWith("PanelFlow-") && name.endsWith(".apk")) {
+                val cachedTag = name.removePrefix("PanelFlow-").removeSuffix(".apk")
+                val hasNumericVersion = UpdateVersionComparator.parseNumericParts(cachedTag).isNotEmpty()
+                if (hasNumericVersion && !UpdateVersionComparator.isNewerVersion(cachedTag, currentVersionName)) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
     }
 
     private fun apkFileForRelease(release: GitHubReleaseInfo): File {
