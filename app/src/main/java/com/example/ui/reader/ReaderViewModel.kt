@@ -449,6 +449,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      */
     private fun preloadAdjacentPages(session: OpenedBookSession, currentPage: Int) {
         preloadJob?.cancel()
+        // For RAR5 (especially compressed/solid entries on low-RAM e-ink devices like Bigme B7),
+        // extract only the actively displayed page on demand rather than pre-decompressing neighbors.
+        if (session.rar5Handle() != null) return
+
         val targetW = viewportWidthPx
         val targetH = viewportHeightPx
         val isPdf = session.detectedFormat == ArchiveFormat.PDF

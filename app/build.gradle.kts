@@ -77,6 +77,7 @@ val resolvedVersionCode = computeVersionCode(resolvedVersionName)
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  ndkVersion = "27.3.13750724"
 
   defaultConfig {
     applicationId = "com.aistudio.panelflow.krmvqz"
@@ -85,7 +86,18 @@ android {
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
 
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.22.1"
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -190,7 +202,6 @@ dependencies {
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.junrar)
-  implementation(libs.commons.compress)
   implementation(libs.litert)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

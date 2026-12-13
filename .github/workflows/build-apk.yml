@@ -23,10 +23,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Android SDK platform 36
+      - name: Install Android SDK, CMake and NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "cmake;3.22.1" "ndk;27.3.13750724"
 
       # El build debug firma siempre con el debug.keystore fijo rastreado en la raíz
       # del repositorio para que las actualizaciones de la APK conserven la firma.

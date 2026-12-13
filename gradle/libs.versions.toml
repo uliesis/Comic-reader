@@ -43,7 +43,6 @@ googleid = "1.1.1"
 documentfile = "1.0.1"
 junrar = "7.5.5"
 litert = "1.0.1"
-commonsCompress = "1.26.2"
 
 
 [libraries]
@@ -101,7 +100,6 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 
 
 [plugins]

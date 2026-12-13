@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-keep class com.example.data.archive.Rar5NativeEntry { *; }
+-keep class com.example.data.archive.Rar5NativeException { *; }
+-keepclasseswithmembers class com.example.data.archive.Rar5NativeReader {
+    native <methods>;
+}
