@@ -254,6 +254,26 @@ interface CollectionDao {
     @Query("UPDATE collection_comics SET linkedDocumentUri = :documentUri, updatedAt = :nowMs WHERE id = :comicId")
     suspend fun relinkCollectionComicToFile(comicId: Long, documentUri: String, nowMs: Long)
 
+    @Query(
+        """
+        UPDATE collection_comics SET
+            description = CASE WHEN :description IS NOT NULL AND :description != '' THEN :description ELSE description END,
+            startYear = CASE WHEN :startYear != '' AND startYear = '' THEN :startYear ELSE startYear END,
+            releaseDate = CASE WHEN :releaseDate != '' AND releaseDate = '' THEN :releaseDate ELSE releaseDate END,
+            publisher = CASE WHEN :publisher != '' AND publisher = '' THEN :publisher ELSE publisher END,
+            updatedAt = :nowMs
+        WHERE id = :comicId
+        """
+    )
+    suspend fun backfillComicMetadata(
+        comicId: Long,
+        description: String?,
+        startYear: String,
+        releaseDate: String,
+        publisher: String,
+        nowMs: Long
+    )
+
     @Query("UPDATE reading_guide_steps SET currentPage = :currentPage, pageCount = :pageCount, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
     suspend fun updateStepPageProgress(documentUri: String, currentPage: Int, pageCount: Int, nowMs: Long)
 
@@ -305,12 +325,32 @@ interface CollectionDao {
             val matchedExisting = (extKey?.let { existingByExternal[it] }) ?: existingByNameIssue[nameNumKey]
             val resolvedComic = if (matchedExisting != null) {
                 skippedExisting++
-                if (!draft.linkedDocumentUri.isNullOrBlank() && matchedExisting.linkedDocumentUri != draft.linkedDocumentUri) {
-                    updateComicLinkedUri(matchedExisting.id, draft.linkedDocumentUri, nowMs)
-                    matchedExisting.copy(linkedDocumentUri = draft.linkedDocumentUri)
-                } else {
-                    matchedExisting
+                var updatedExisting = matchedExisting
+                if (!draft.linkedDocumentUri.isNullOrBlank() && updatedExisting.linkedDocumentUri != draft.linkedDocumentUri) {
+                    updateComicLinkedUri(updatedExisting.id, draft.linkedDocumentUri, nowMs)
+                    updatedExisting = updatedExisting.copy(linkedDocumentUri = draft.linkedDocumentUri)
                 }
+                val needsMetaBackfill = (updatedExisting.description.isNullOrBlank() && !draft.description.isNullOrBlank()) ||
+                    (updatedExisting.startYear.isBlank() && draft.startYear.isNotBlank()) ||
+                    (updatedExisting.releaseDate.isBlank() && draft.releaseDate.isNotBlank()) ||
+                    (updatedExisting.publisher.isBlank() && draft.publisher.isNotBlank())
+                if (needsMetaBackfill) {
+                    backfillComicMetadata(
+                        comicId = updatedExisting.id,
+                        description = draft.description,
+                        startYear = draft.startYear,
+                        releaseDate = draft.releaseDate,
+                        publisher = draft.publisher,
+                        nowMs = nowMs
+                    )
+                    updatedExisting = updatedExisting.copy(
+                        description = updatedExisting.description?.takeIf { it.isNotBlank() } ?: draft.description,
+                        startYear = updatedExisting.startYear.ifBlank { draft.startYear },
+                        releaseDate = updatedExisting.releaseDate.ifBlank { draft.releaseDate },
+                        publisher = updatedExisting.publisher.ifBlank { draft.publisher }
+                    )
+                }
+                updatedExisting
             } else {
                 val newComic = CollectionComicEntity(
                     title = draft.title,

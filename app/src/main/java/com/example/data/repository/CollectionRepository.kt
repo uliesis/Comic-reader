@@ -110,6 +110,37 @@ class CollectionRepository(
         )
     }
 
+    suspend fun enrichComicVineMetadataIfMissing(
+        comicId: Long,
+        externalIssueId: String,
+        externalSeriesId: String
+    ): Boolean {
+        val key = apiKeyStore.readComicVineApiKeyForRequest()?.trim().orEmpty()
+        if (key.isEmpty()) return false
+        if (externalIssueId.isBlank() && externalSeriesId.isBlank()) return false
+
+        val extra = runCatching {
+            metadataClient.fetchComicVineIssueMetadata(
+                externalIssueId = externalIssueId,
+                externalSeriesId = externalSeriesId,
+                apiKey = key
+            )
+        }.getOrNull() ?: return false
+
+        dao.backfillComicMetadata(
+            comicId = comicId,
+            description = extra.description,
+            startYear = extra.startYear,
+            releaseDate = extra.releaseDate,
+            publisher = extra.publisher,
+            nowMs = System.currentTimeMillis()
+        )
+        return !extra.description.isNullOrBlank() ||
+            extra.startYear.isNotBlank() ||
+            extra.releaseDate.isNotBlank() ||
+            extra.publisher.isNotBlank()
+    }
+
     val allComicLinks: Flow<List<com.example.data.local.ComicLinkEntity>> = dao.observeAllComicLinks()
 
     suspend fun importRemoteIssues(

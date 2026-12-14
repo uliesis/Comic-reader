@@ -1483,17 +1483,9 @@ private fun LibraryHomeContent(
                 onCancel = onClearSelection
             )
         } else {
-            val summaryText = if (state.books.isEmpty()) {
-                null
-            } else if (isSeriesView) {
-                "${state.seriesGridItems.size} · ${state.totalSeriesMatchedVolumes} vols"
-            } else {
-                val count = state.filteredBooks.size
-                "$count ${if (count == 1) "vol" else "vols"}"
-            }
             CompactLibraryHeader(
                 title = "Library",
-                summaryText = summaryText,
+                summaryText = null,
                 showRescan = state.folders.isNotEmpty(),
                 isScanning = state.isScanning,
                 onRescanFolders = onRescanFolders,
@@ -1556,21 +1548,14 @@ private fun LibraryHomeContent(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    // Filtro All | Manga | Comics con altura cómoda (50.dp) y área táctil amplia (>= 48.dp)
-                    TypeSegmentedBar(
-                        activeFilter = state.activeFilter,
-                        onFilterChange = onFilterChange,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Filtro de estado (All/Reading/Unread) y Ordenación con altura cómoda (42.dp)
+                    // Fila de filtros: All / Reading / Unread, dropdown All-Manga-Comics, dropdown Title/Recent
                     FilterAndSortRow(
+                        activeFilter = state.activeFilter,
                         activeStatus = state.activeStatusFilter,
                         sortOrder = state.sortOrder,
+                        onFilterChange = onFilterChange,
                         onStatusChange = onStatusFilterChange,
                         onSortOrderChange = onSortOrderChange,
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -2053,61 +2038,131 @@ private fun TypeSegmentedBar(
 
 @Composable
 private fun FilterAndSortRow(
+    activeFilter: LibraryFilter,
     activeStatus: LibraryStatusFilter,
     sortOrder: LibrarySortOrder,
+    onFilterChange: (LibraryFilter) -> Unit,
     onStatusChange: (LibraryStatusFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var typeMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val typeOptions = remember { listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS) }
+    val activeTypeLabel = when (activeFilter) {
+        LibraryFilter.ALL -> "All"
+        LibraryFilter.MANGA -> "Manga"
+        LibraryFilter.COMICS -> "Comics"
+    }
+    val typeFilterActive = activeFilter != LibraryFilter.ALL
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp),
+            .height(42.dp)
+            .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LibraryStatusFilter.entries.forEach { status ->
-                val selected = activeStatus == status
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) colorScheme.primaryContainer else colorScheme.surface,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (selected) colorScheme.primary else colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(CircleShape)
-                        .clickable { onStatusChange(status) }
-                        .testTag("status_filter_${status.name.lowercase()}")
+        LibraryStatusFilter.entries.forEach { status ->
+            val selected = activeStatus == status
+            Surface(
+                shape = CircleShape,
+                color = if (selected) colorScheme.primaryContainer else colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (selected) colorScheme.primary else colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .clickable { onStatusChange(status) }
+                    .testTag("status_filter_${status.name.lowercase()}")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = status.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text(
+                        text = status.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
 
+        // Dropdown All - Manga - Comics entre Unread y Title
+        Box {
+            Surface(
+                shape = CircleShape,
+                color = if (typeFilterActive) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (typeFilterActive) colorScheme.primary else colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .clickable { typeMenuExpanded = true }
+                    .testTag("library_type_filter_dropdown")
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = activeTypeLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (typeFilterActive) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (typeFilterActive) colorScheme.onPrimaryContainer else colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "Filtrar por tipo de cómic",
+                        tint = if (typeFilterActive) colorScheme.onPrimaryContainer else colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = typeMenuExpanded,
+                onDismissRequest = { typeMenuExpanded = false }
+            ) {
+                typeOptions.forEach { option ->
+                    val optionLabel = when (option) {
+                        LibraryFilter.ALL -> "All"
+                        LibraryFilter.MANGA -> "Manga"
+                        LibraryFilter.COMICS -> "Comics"
+                    }
+                    val isSelected = option == activeFilter
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = optionLabel,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                            )
+                        },
+                        onClick = {
+                            onFilterChange(option)
+                            typeMenuExpanded = false
+                        },
+                        modifier = Modifier.testTag("filter_${option.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        // Dropdown Title / Recent
         Box {
             Surface(
                 shape = CircleShape,
@@ -2120,7 +2175,7 @@ private fun FilterAndSortRow(
                     .testTag("library_sort_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {

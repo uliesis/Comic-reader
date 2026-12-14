@@ -407,6 +407,82 @@ class ComicLinkingAndDetailTest {
         assertFalse(step3.linkedFileMissing)
     }
 
+    @Test
+    fun comicVineSynopsisEnrichment_combinesDeckAndDescription_andBackfillsExistingComic() = runBlocking {
+        keyStore.saveComicVineApiKey("test-cv-key")
+        val cvHttp = object : CatalogHttpExecutor {
+            override fun get(url: String, headers: Map<String, String>): HttpResponsePayload = when {
+                url.contains("/issue/4000-536001/") -> HttpResponsePayload(
+                    code = 200,
+                    body = """
+                        {
+                          "status_code": 1,
+                          "results": {
+                            "id": 536001,
+                            "name": "I Am Gotham, Part One",
+                            "issue_number": "1",
+                            "cover_date": "2016-06-15",
+                            "deck": "A new duo of heroes arrives in Gotham.",
+                            "description": "<p>Batman must save a falling plane when Gotham and Gotham Girl intervene.</p>",
+                            "volume": { "id": 91273, "name": "Batman" }
+                          }
+                        }
+                    """.trimIndent()
+                )
+                url.contains("/volume/4050-91273/") -> HttpResponsePayload(
+                    code = 200,
+                    body = """
+                        {
+                          "status_code": 1,
+                          "results": {
+                            "id": 91273,
+                            "name": "Batman",
+                            "start_year": "2016",
+                            "publisher": { "name": "DC Comics" },
+                            "deck": "Rebirth era Batman."
+                          }
+                        }
+                    """.trimIndent()
+                )
+                else -> HttpResponsePayload(code = 404, body = "{}")
+            }
+
+            override fun postJson(url: String, jsonBody: String, headers: Map<String, String>): HttpResponsePayload =
+                HttpResponsePayload(code = 404, body = "{}")
+        }
+        val cvRepo = CollectionRepository(context, db, keyStore, CatalogMetadataClient(cvHttp))
+
+        // Insert a previously-imported comic that had no description or startYear yet
+        val comicId = db.collectionDao().insertComic(
+            com.example.data.local.CollectionComicEntity(
+                title = "I Am Gotham, Part One",
+                issueNumber = "1",
+                publisher = "",
+                seriesName = "Batman",
+                source = ExploreSource.COMIC_VINE.name,
+                externalSeriesId = "91273",
+                externalIssueId = "536001",
+                description = null,
+                startYear = ""
+            )
+        )
+
+        val updated = cvRepo.enrichComicVineMetadataIfMissing(
+            comicId = comicId,
+            externalIssueId = "536001",
+            externalSeriesId = "91273"
+        )
+        assertTrue(updated)
+
+        val refreshed = db.collectionDao().getComicById(comicId)!!
+        assertEquals("2016", refreshed.startYear)
+        assertEquals("2016-06-15", refreshed.releaseDate)
+        assertEquals("DC Comics", refreshed.publisher)
+        assertNotNull(refreshed.description)
+        assertTrue(refreshed.description!!.contains("A new duo of heroes arrives in Gotham."))
+        assertTrue(refreshed.description!!.contains("Batman must save a falling plane"))
+    }
+
     private class NoopHttpExecutor : CatalogHttpExecutor {
         override fun get(url: String, headers: Map<String, String>): HttpResponsePayload =
             HttpResponsePayload(code = 404, body = "{}")

@@ -27,6 +27,13 @@ data class HttpResponsePayload(
     val body: String
 )
 
+data class ComicVineIssueExtraMetadata(
+    val description: String?,
+    val startYear: String,
+    val releaseDate: String,
+    val publisher: String
+)
+
 interface CatalogHttpExecutor {
     fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponsePayload
     fun postJson(url: String, jsonBody: String, headers: Map<String, String> = emptyMap()): HttpResponsePayload
@@ -162,10 +169,83 @@ class CatalogMetadataClient(
         }.getOrDefault(emptyMap())
     }
 
+    suspend fun fetchComicVineIssueMetadata(
+        externalIssueId: String,
+        externalSeriesId: String,
+        apiKey: String
+    ): ComicVineIssueExtraMetadata? = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext null
+        val encodedKey = URLEncoder.encode(cleanKey, Charsets.UTF_8.name())
+
+        var synopsis = ""
+        var releaseDate = ""
+        var startYear = ""
+        var publisher = ""
+        var resolvedSeriesId = externalSeriesId.trim()
+
+        val numericIssueId = externalIssueId.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        if (numericIssueId != null) {
+            runCatching {
+                val issueUrl = "$COMIC_VINE_BASE/issue/4000-$numericIssueId/?api_key=$encodedKey&format=json&field_list=id,name,issue_number,cover_date,store_date,deck,description,volume"
+                val response = safeExecute("Comic Vine") { http.get(issueUrl) }
+                val json = parseComicVineJson(response)
+                val obj = json.optJSONObject("results")
+                if (obj != null) {
+                    val rawDeck = obj.optString("deck", "").takeIf { it != "null" }.orEmpty()
+                    val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
+                    synopsis = combineComicVineSynopsis(rawDeck, rawDesc)
+                    val coverDate = obj.optString("cover_date", "").takeIf { it != "null" }.orEmpty().trim()
+                    val storeDate = obj.optString("store_date", "").takeIf { it != "null" }.orEmpty().trim()
+                    releaseDate = storeDate.ifBlank { coverDate }
+                    if (resolvedSeriesId.isBlank()) {
+                        resolvedSeriesId = obj.optJSONObject("volume")?.opt("id")?.toString()?.trim().orEmpty()
+                    }
+                }
+            }
+        }
+
+        val numericSeriesId = resolvedSeriesId.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        if (numericSeriesId != null && (synopsis.isBlank() || startYear.isBlank() || publisher.isBlank())) {
+            runCatching {
+                val volUrl = "$COMIC_VINE_BASE/volume/4050-$numericSeriesId/?api_key=$encodedKey&format=json&field_list=id,name,start_year,publisher,deck,description"
+                val response = safeExecute("Comic Vine") { http.get(volUrl) }
+                val json = parseComicVineJson(response)
+                val obj = json.optJSONObject("results")
+                if (obj != null) {
+                    if (synopsis.isBlank()) {
+                        val rawDeck = obj.optString("deck", "").takeIf { it != "null" }.orEmpty()
+                        val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
+                        synopsis = combineComicVineSynopsis(rawDeck, rawDesc)
+                    }
+                    if (startYear.isBlank()) {
+                        startYear = obj.optString("start_year", "").takeIf { it != "null" }.orEmpty().trim()
+                    }
+                    if (publisher.isBlank()) {
+                        publisher = decodeHtmlEntities(
+                            obj.optJSONObject("publisher")?.optString("name", "").orEmpty()
+                        ).trim()
+                    }
+                }
+            }
+        }
+
+        if (synopsis.isBlank() && startYear.isBlank() && releaseDate.isBlank() && publisher.isBlank()) {
+            null
+        } else {
+            ComicVineIssueExtraMetadata(
+                description = synopsis.takeIf { it.isNotBlank() },
+                startYear = startYear,
+                releaseDate = releaseDate,
+                publisher = publisher
+            )
+        }
+    }
+
     internal fun searchComicVine(query: String, apiKey: String): List<RemoteSeriesSummary> {
         val encodedQuery = URLEncoder.encode(query, Charsets.UTF_8.name())
         val encodedKey = URLEncoder.encode(apiKey, Charsets.UTF_8.name())
-        val url = "$COMIC_VINE_BASE/search/?api_key=$encodedKey&format=json&resources=volume&query=$encodedQuery&limit=20&field_list=id,name,start_year,count_of_issues,publisher,image,description"
+        val url = "$COMIC_VINE_BASE/search/?api_key=$encodedKey&format=json&resources=volume&query=$encodedQuery&limit=20&field_list=id,name,start_year,count_of_issues,publisher,image,deck,description"
         val response = safeExecute("Comic Vine") { http.get(url) }
         val json = parseComicVineJson(response)
         val results = json.optJSONArray("results") ?: return emptyList()
@@ -181,8 +261,9 @@ class CatalogMetadataClient(
                 val startYear = obj.optString("start_year", "").takeIf { it != "null" }.orEmpty().trim()
                 val issueCount = obj.optInt("count_of_issues", 0).coerceAtLeast(0)
                 val coverUrl = extractComicVineImageUrl(obj.optJSONObject("image"))
+                val rawDeck = obj.optString("deck", "").takeIf { it != "null" }.orEmpty()
                 val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
-                val desc = cleanHtmlDescription(rawDesc)
+                val desc = combineComicVineSynopsis(rawDeck, rawDesc)
                 add(
                     RemoteSeriesSummary(
                         source = ExploreSource.COMIC_VINE,
@@ -212,7 +293,7 @@ class CatalogMetadataClient(
 
         while (offset < totalExpected && collected.size < maxIssues) {
             val pageSize = min(COMIC_VINE_PAGE_SIZE, maxIssues - collected.size)
-            val url = "$COMIC_VINE_BASE/issues/?api_key=$encodedKey&format=json&filter=volume:$encodedVolumeId&sort=issue_number:asc&limit=$pageSize&offset=$offset&field_list=id,issue_number,name,cover_date,store_date,image,description"
+            val url = "$COMIC_VINE_BASE/issues/?api_key=$encodedKey&format=json&filter=volume:$encodedVolumeId&sort=issue_number:asc&limit=$pageSize&offset=$offset&field_list=id,issue_number,name,cover_date,store_date,image,deck,description"
             val response = safeExecute("Comic Vine") { http.get(url) }
             val json = parseComicVineJson(response)
             val totalResults = json.optInt("number_of_total_results", 0)
@@ -233,8 +314,9 @@ class CatalogMetadataClient(
                 val storeDate = obj.optString("store_date", "").takeIf { it != "null" }.orEmpty().trim()
                 val releaseDate = storeDate.ifBlank { coverDate }
                 val coverUrl = extractComicVineImageUrl(obj.optJSONObject("image"))
+                val rawDeck = obj.optString("deck", "").takeIf { it != "null" }.orEmpty()
                 val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
-                val desc = cleanHtmlDescription(rawDesc)
+                val desc = combineComicVineSynopsis(rawDeck, rawDesc)
                 val displayTitle = when {
                     cleanTitle.isNotBlank() -> cleanTitle
                     rawIssueNum.isNotBlank() -> "${series.title} #$rawIssueNum"
@@ -530,6 +612,17 @@ class CatalogMetadataClient(
                 .replace("&apos;", "'")
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
+        }
+
+        internal fun combineComicVineSynopsis(deckRaw: String, descriptionRaw: String): String {
+            val cleanDeck = cleanHtmlDescription(deckRaw)
+            val cleanDesc = cleanHtmlDescription(descriptionRaw)
+            return when {
+                cleanDesc.isBlank() -> cleanDeck
+                cleanDeck.isBlank() -> cleanDesc
+                cleanDesc.contains(cleanDeck, ignoreCase = true) -> cleanDesc
+                else -> "$cleanDeck\n\n$cleanDesc"
+            }
         }
 
         internal fun cleanHtmlDescription(raw: String): String {

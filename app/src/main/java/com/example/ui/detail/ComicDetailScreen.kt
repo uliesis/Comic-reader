@@ -331,8 +331,8 @@ fun ComicDetailScreen(
 
                     // METADATA SECTION
                     if (state.isLinked) {
-                        // "Si el cómic está linkeado a la información de Comic Vine, abajo del botón muestra su información:
-                        // título, número, serie, editorial, año, fecha y descripción."
+                        // "Si el cómic está linkeado a Comic Vine, muestra abajo del botón Leer su sinopsis,
+                        // junto con su título, número, serie, editorial, año, fecha y descripción."
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -379,20 +379,97 @@ fun ComicDetailScreen(
                                 }
                             }
 
-                            if (!state.publisher.isNullOrBlank() || !state.year.isNullOrBlank()) {
-                                Text(
-                                    text = listOfNotNull(state.publisher, state.year).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
-                                )
+                            val metaItems = buildList {
+                                if (!state.publisher.isNullOrBlank()) add("Editorial" to state.publisher)
+                                if (!state.year.isNullOrBlank()) add("Año" to state.year)
+                                if (!state.releaseDate.isNullOrBlank()) add("Fecha" to state.releaseDate)
+                            }
+                            if (metaItems.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (eInk) eInkPaper else colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (eInk) eInkInk.copy(alpha = 0.6f) else colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        metaItems.forEach { (label, value) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "$label:",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = value,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = if (eInk) eInkInk else colorScheme.onBackground,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            if (!state.releaseDate.isNullOrBlank()) {
-                                Text(
-                                    text = "Fecha: ${state.releaseDate}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
-                                )
+                            if (!state.description.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (eInk) eInkPaper else colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (eInk) eInkInk else colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("comic_detail_synopsis")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Sinopsis",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (eInk) eInkInk else colorScheme.primary
+                                        )
+                                        Text(
+                                            text = state.description,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (eInk) eInkInk else colorScheme.onBackground,
+                                            lineHeight = MaterialTheme.typography.bodyMedium.lineHeight
+                                        )
+                                    }
+                                }
+                            } else if (state.isFetchingRemoteSynopsis) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "Cargando sinopsis de Comic Vine…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
 
                             if (!state.fileName.isNullOrBlank()) {
@@ -400,22 +477,6 @@ fun ComicDetailScreen(
                                     text = "Archivo: ${state.fileName}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (eInk) eInkInk.copy(alpha = 0.7f) else colorScheme.outline
-                                )
-                            }
-
-                            if (!state.description.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Descripción",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (eInk) eInkInk else colorScheme.onBackground
-                                )
-                                Text(
-                                    text = state.description,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (eInk) eInkInk else colorScheme.onBackground,
-                                    lineHeight = MaterialTheme.typography.bodyMedium.lineHeight
                                 )
                             }
                         }

@@ -38,6 +38,7 @@ data class ComicDetailUiState(
     val collectionComicId: Long? = null,
     val guideId: Long? = null,
     val linkSource: String? = null,
+    val isFetchingRemoteSynopsis: Boolean = false,
     val eInkMode: Boolean = false,
     val statusMessage: String? = null,
     // Linking dialog state
@@ -64,6 +65,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
     private var initialDocUri: String? = null
     private var initialColId: Long? = null
     private var initialStepId: Long? = null
+    private val attemptedEnrichComicIds = mutableSetOf<Long>()
 
     init {
         viewModelScope.launch {
@@ -172,6 +174,9 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
             colEntity?.description?.takeIf { it.isNotBlank() }
         } else null
 
+        val resolvedSource = colEntity?.source?.takeIf { it.isNotBlank() }
+            ?: comicLink?.source?.takeIf { it.isNotBlank() }
+
         _uiState.update {
             it.copy(
                 isLoading = false,
@@ -192,8 +197,43 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
                 guideStepId = resolvedStepId,
                 collectionComicId = resolvedColId,
                 guideId = stepEntity?.guideId ?: comicLink?.guideId,
-                linkSource = colEntity?.source ?: comicLink?.source
+                linkSource = resolvedSource
             )
+        }
+
+        // If this comic is already explicitly linked to Comic Vine and has no cached synopsis yet
+        // (for instance, imported before synopsis storage existed), fetch it once on-demand and cache it.
+        val targetCol = colEntity
+        val extIssueId = targetCol?.externalIssueId?.takeIf { it.isNotBlank() }
+            ?: comicLink?.externalIssueId.orEmpty()
+        val extSeriesId = targetCol?.externalSeriesId?.takeIf { it.isNotBlank() }
+            ?: comicLink?.externalSeriesId.orEmpty()
+        val isComicVineLinked = hasRemoteMetadata &&
+            resolvedSource.equals(com.example.model.ExploreSource.COMIC_VINE.name, ignoreCase = true)
+        if (
+            isComicVineLinked &&
+            description.isNullOrBlank() &&
+            targetCol != null &&
+            (extIssueId.isNotBlank() || extSeriesId.isNotBlank()) &&
+            targetCol.id !in attemptedEnrichComicIds &&
+            collectionRepository.hasComicVineApiKey()
+        ) {
+            attemptedEnrichComicIds.add(targetCol.id)
+            viewModelScope.launch(Dispatchers.IO) {
+                _uiState.update { it.copy(isFetchingRemoteSynopsis = true) }
+                val updated = try {
+                    collectionRepository.enrichComicVineMetadataIfMissing(
+                        comicId = targetCol.id,
+                        externalIssueId = extIssueId,
+                        externalSeriesId = extSeriesId
+                    )
+                } finally {
+                    _uiState.update { it.copy(isFetchingRemoteSynopsis = false) }
+                }
+                if (updated) {
+                    reloadDetailInternal()
+                }
+            }
         }
     }
 
