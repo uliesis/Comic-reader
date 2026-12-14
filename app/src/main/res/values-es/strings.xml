@@ -43,7 +43,7 @@
     <!-- Pestañas de navegación -->
     <string name="tab_library">Biblioteca</string>
     <string name="tab_reading">Leyendo</string>
-    <string name="tab_collection">Colección</string>
+    <string name="tab_collection">Seguimiento</string>
     <string name="tab_stats">Estadísticas</string>
     <string name="tab_folders">Carpetas</string>
     <string name="tab_explore">Explorar</string>

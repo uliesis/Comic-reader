@@ -23,7 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.AlertDialog
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,6 +60,7 @@ import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
+import com.example.ui.i18n.ProvideAppLocale
 
 @Composable
 fun CollectionCoverThumbnail(
@@ -175,6 +176,7 @@ fun CollectionComicEditorSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ProvideAppLocale {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,6 +358,7 @@ fun CollectionComicEditorSheet(
                     Text(stringResource(if (isNew) R.string.action_add else R.string.action_save))
                 }
             }
+        }
         }
     }
 

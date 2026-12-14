@@ -215,6 +215,7 @@ class ReaderPreferencesStore(private val context: Context) {
     }
 
     suspend fun setAppLanguage(language: AppLanguage) {
+        com.example.ui.i18n.AppLocaleManager.persistLanguageSync(context, language)
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
     }
 }

@@ -118,6 +118,7 @@ import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanPreset
+import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.DoubleTapZoomSelectorBlock
 import com.example.ui.library.PageTurnAnimationSelectorBlock
@@ -718,6 +719,7 @@ fun ReaderScreen(
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
+            ProvideAppLocale {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -945,6 +947,7 @@ fun ReaderScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -955,6 +958,7 @@ fun ReaderScreen(
             sheetState = sheetState,
             containerColor = colorScheme.surface
         ) {
+            ProvideAppLocale {
             var jumpInput by remember { mutableStateOf("") }
             var jumpError by remember { mutableStateOf(false) }
 
@@ -1107,6 +1111,7 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

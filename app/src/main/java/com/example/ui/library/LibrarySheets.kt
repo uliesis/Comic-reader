@@ -48,7 +48,7 @@ import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.ZoomIn
-import androidx.compose.material3.AlertDialog
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -106,6 +106,7 @@ import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import com.example.ui.i18n.ProvideAppLocale
 import java.util.Locale
 import kotlin.math.abs
 
@@ -135,6 +136,7 @@ fun BookSetupBottomSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ProvideAppLocale {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -315,6 +317,7 @@ fun BookSetupBottomSheet(
                     Text(stringResource(R.string.book_setup_start_reading))
                 }
             }
+        }
         }
     }
 }
@@ -587,6 +590,7 @@ fun FoldersManagerBottomSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ProvideAppLocale {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -721,6 +725,7 @@ fun FoldersManagerBottomSheet(
                 }
             }
         }
+        }
     }
 }
 
@@ -764,6 +769,7 @@ fun PreferencesBottomSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        ProvideAppLocale {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1211,6 +1217,7 @@ fun PreferencesBottomSheet(
                 )
             }
         }
+        }
     }
 
     if (showResetSeriesConfirm) {
@@ -1223,27 +1230,33 @@ fun PreferencesBottomSheet(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text(stringResource(R.string.prefs_reset_series_dialog_title)) },
+            title = { ProvideAppLocale { Text(stringResource(R.string.prefs_reset_series_dialog_title)) } },
             text = {
-                Text(
-                    text = stringResource(R.string.prefs_reset_series_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                ProvideAppLocale {
+                    Text(
+                        text = stringResource(R.string.prefs_reset_series_dialog_body),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        showResetSeriesConfirm = false
-                        onResetSeriesGrouping()
-                    },
-                    modifier = Modifier.testTag("confirm_reset_series_button")
-                ) {
-                    Text(stringResource(R.string.action_reset))
+                ProvideAppLocale {
+                    Button(
+                        onClick = {
+                            showResetSeriesConfirm = false
+                            onResetSeriesGrouping()
+                        },
+                        modifier = Modifier.testTag("confirm_reset_series_button")
+                    ) {
+                        Text(stringResource(R.string.action_reset))
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showResetSeriesConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
+                ProvideAppLocale {
+                    TextButton(onClick = { showResetSeriesConfirm = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                 }
             }
         )
@@ -1549,6 +1562,7 @@ fun PanelSwipeActionDropdownBlock(
                 expanded = expanded,
                 onDismissRequest = { expanded = false }
             ) {
+                ProvideAppLocale {
                 PanelSwipeAction.entries.forEach { option ->
                     val optionTag = when (option) {
                         PanelSwipeAction.CHANGE_PAGE -> "panel_swipe_option_change_page"
@@ -1582,6 +1596,7 @@ fun PanelSwipeActionDropdownBlock(
                         },
                         modifier = Modifier.testTag(optionTag)
                     )
+                }
                 }
             }
         }

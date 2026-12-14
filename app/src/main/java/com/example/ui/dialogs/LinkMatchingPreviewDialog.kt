@@ -20,7 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +49,7 @@ import com.example.R
 import com.example.data.archive.ComicLinkProposal
 import com.example.data.archive.MatchStatus
 import com.example.data.local.ComicBookEntity
+import com.example.ui.i18n.ProvideAppLocale
 
 @Composable
 fun LinkMatchingPreviewDialog(
@@ -397,33 +398,35 @@ private fun PreviewProposalRow(
                     onDismissRequest = { dropdownOpen = false },
                     modifier = Modifier.heightIn(max = 280.dp)
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.link_none_option), style = MaterialTheme.typography.bodySmall) },
-                        onClick = {
-                            onSelectBook(null)
-                            dropdownOpen = false
-                        }
-                    )
-                    sortedCandidates.forEach { candidateBook ->
-                        val isSelected = isChecked && candidateBook.documentUri == assignedBook?.documentUri
+                    ProvideAppLocale {
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = candidateBook.fileName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                { Icon(Icons.Outlined.Check, null, tint = colorScheme.primary) }
-                            } else null,
+                            text = { Text(stringResource(R.string.link_none_option), style = MaterialTheme.typography.bodySmall) },
                             onClick = {
-                                onSelectBook(candidateBook.documentUri)
+                                onSelectBook(null)
                                 dropdownOpen = false
                             }
                         )
+                        sortedCandidates.forEach { candidateBook ->
+                            val isSelected = isChecked && candidateBook.documentUri == assignedBook?.documentUri
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = candidateBook.fileName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Outlined.Check, null, tint = colorScheme.primary) }
+                                } else null,
+                                onClick = {
+                                    onSelectBook(candidateBook.documentUri)
+                                    dropdownOpen = false
+                                }
+                            )
+                        }
                     }
                 }
             }

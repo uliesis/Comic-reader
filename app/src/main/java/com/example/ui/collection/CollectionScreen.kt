@@ -51,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +74,7 @@ import com.example.model.CollectionFormat
 import com.example.model.CollectionReadFilter
 import com.example.model.CollectionReadingFilter
 import com.example.model.CollectionStatus
+import com.example.ui.i18n.ProvideAppLocale
 
 @Composable
 fun CollectionScreen(
@@ -324,67 +326,49 @@ fun CollectionScreen(
                         expanded = filterMenuExpanded,
                         onDismissRequest = { filterMenuExpanded = false }
                     ) {
-                        CollectionReadFilter.entries.forEach { filter ->
-                            val isSelected = activeFilter == filter
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(filter.labelRes),
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+                        ProvideAppLocale {
+                            CollectionReadFilter.entries.forEach { filter ->
+                                val isSelected = activeFilter == filter
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(filter.labelRes),
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                         )
-                                    }
-                                } else null,
-                                onClick = {
-                                    filterMenuExpanded = false
-                                    onReadFilterChange(filter)
-                                },
-                                modifier = Modifier.testTag("collection_filter_${filter.name.lowercase()}")
-                            )
+                                    },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        filterMenuExpanded = false
+                                        onReadFilterChange(filter)
+                                    },
+                                    modifier = Modifier.testTag("collection_filter_${filter.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
 
-                FilledTonalButton(
+                TextButton(
                     onClick = onExpandAll,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("collection_expand_all_button")
+                    modifier = Modifier.testTag("collection_expand_all_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_expand), maxLines = 1)
+                    Text(stringResource(R.string.action_expand))
                 }
 
-                OutlinedButton(
+                TextButton(
                     onClick = onCollapseAll,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("collection_collapse_all_button")
+                    modifier = Modifier.testTag("collection_collapse_all_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ExpandLess,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.action_collapse), maxLines = 1)
+                    Text(stringResource(R.string.action_collapse))
                 }
             }
 

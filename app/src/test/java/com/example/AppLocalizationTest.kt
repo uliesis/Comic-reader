@@ -1,17 +1,41 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.library.ReadingStatsCalculator
+import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.model.AppLanguage
+import com.example.ui.collection.CollectionScreen
+import com.example.ui.collection.CollectionUiState
+import com.example.ui.guides.ReadingGuidesScreen
+import com.example.ui.guides.ReadingGuidesUiState
 import com.example.ui.i18n.AppLocaleManager
+import com.example.ui.i18n.ProvideAppLocale
+import com.example.ui.library.DeleteBookDialog
+import com.example.ui.library.DeleteSelectedSeriesDialog
+import com.example.ui.library.FoldersManagerBottomSheet
+import com.example.ui.library.LibraryTab
+import com.example.ui.library.PreferencesBottomSheet
+import com.example.ui.library.ResetReadingBooksDialog
+import com.example.ui.theme.PanelFlowTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,9 +47,13 @@ import javax.xml.parsers.DocumentBuilderFactory
 @Config(sdk = [36], qualifiers = "es")
 class AppLocalizationTest {
 
+    @get:Rule
+    val composeRule = createComposeRule()
+
     @After
     fun tearDown() {
-        AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        AppLocaleManager.persistLanguageSync(context, AppLanguage.ENGLISH)
     }
 
     @Test
@@ -34,6 +62,16 @@ class AppLocalizationTest {
         assertEquals(AppLanguage.ENGLISH, defaults.appLanguage)
         assertEquals("en", AppLanguage.ENGLISH.tag)
         assertEquals("es", AppLanguage.SPANISH.tag)
+    }
+
+    @Test
+    fun bottomNavDoesNotContainFoldersTabAndUsesTrackingLabel() {
+        assertEquals(
+            listOf(LibraryTab.READING, LibraryTab.LIBRARY, LibraryTab.COLLECTION, LibraryTab.STATS),
+            LibraryTab.entries
+        )
+        assertFalse(LibraryTab.entries.any { it.testTag == "nav_tab_folders" })
+        assertEquals("Tracking", LibraryTab.COLLECTION.label)
     }
 
     @Test
@@ -49,7 +87,7 @@ class AppLocalizationTest {
         assertEquals("Language", englishContext.getString(R.string.prefs_section_language))
         assertEquals("Preferences", englishContext.getString(R.string.prefs_title))
         assertEquals("Library", englishContext.getString(R.string.tab_library))
-        assertEquals("Collection", englishContext.getString(R.string.tab_collection))
+        assertEquals("Tracking", englishContext.getString(R.string.tab_collection))
         assertEquals("Reading Guides", englishContext.getString(R.string.guides_title))
     }
 
@@ -64,13 +102,277 @@ class AppLocalizationTest {
         assertEquals("Idioma", AppLocaleManager.getString(baseContext, R.string.prefs_section_language))
         assertEquals("Preferencias", AppLocaleManager.getString(baseContext, R.string.prefs_title))
         assertEquals("Biblioteca", AppLocaleManager.getString(baseContext, R.string.tab_library))
-        assertEquals("Colección", AppLocaleManager.getString(baseContext, R.string.tab_collection))
+        assertEquals("Seguimiento", AppLocaleManager.getString(baseContext, R.string.tab_collection))
         assertEquals("Guías de lectura", AppLocaleManager.getString(baseContext, R.string.guides_title))
 
         AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
         assertEquals("Backup", AppLocaleManager.getString(baseContext, R.string.prefs_section_backup))
         assertEquals("Send to another device", AppLocaleManager.getString(baseContext, R.string.prefs_backup_send))
         assertEquals("Preferences", AppLocaleManager.getString(baseContext, R.string.prefs_title))
+        assertEquals("Tracking", AppLocaleManager.getString(baseContext, R.string.tab_collection))
+    }
+
+    @Test
+    fun preferencesSheetAndDropdownRenderEnglishOnSpanishDeviceAndSwitchLive() {
+        var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
+
+        composeRule.setContent {
+            ProvideAppLocale(language = currentLanguage) {
+                PanelFlowTheme {
+                    PreferencesBottomSheet(
+                        preferences = ReaderPreferences(appLanguage = currentLanguage),
+                        onDismiss = {},
+                        onDefaultModeChange = {},
+                        onDefaultTypeChange = {},
+                        onShowGuidesChange = {},
+                        onDimOutsideChange = {},
+                        onAutoRotateWidePanelsChange = {},
+                        onPanelSwipeActionChange = {},
+                        onThemeModeChange = {},
+                        onDoubleTapZoomChange = {},
+                        onPageTurnAnimationChange = {},
+                        onPanelTransitionAnimatedChange = {},
+                        onAppLanguageChange = { currentLanguage = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Even on a Spanish device (qualifiers="es"), Settings ModalBottomSheet must be 100% English
+        composeRule.onNodeWithText("Preferences").assertIsDisplayed()
+        composeRule.onNodeWithText("Language").assertIsDisplayed()
+        composeRule.onNodeWithText("Preferencias").assertDoesNotExist()
+        composeRule.onNodeWithText("Idioma").assertDoesNotExist()
+
+        // Scroll to Backup section inside Settings and verify English
+        composeRule.onNodeWithTag("settings_send_backup_button").performScrollTo()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Send to another device").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_receive_backup_button").performScrollTo()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Receive from another device").assertIsDisplayed()
+        composeRule.onNodeWithText("Enviar a otro dispositivo").assertDoesNotExist()
+        composeRule.onNodeWithText("Recibir de otro dispositivo").assertDoesNotExist()
+
+        // Open Panel Swipe Action dropdown inside Settings and verify English options
+        composeRule.onNodeWithTag("panel_swipe_action_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Change page").assertIsDisplayed()
+        composeRule.onNodeWithText("Drag to pan in panel mode").assertIsDisplayed()
+        composeRule.onNodeWithText("Cambiar página").assertDoesNotExist()
+        composeRule.onNodeWithTag("panel_swipe_option_change_panel").performClick()
+        composeRule.waitForIdle()
+
+        // Switch live to Spanish without closing Settings
+        composeRule.onNodeWithTag("language_spanish_option").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Preferencias").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Idioma").assertIsDisplayed()
+        composeRule.onNodeWithText("Preferences").assertDoesNotExist()
+
+        // Switch live back to English
+        composeRule.onNodeWithTag("language_english_option").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Preferences").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Language").assertIsDisplayed()
+        composeRule.onNodeWithText("Preferencias").assertDoesNotExist()
+    }
+
+    @Test
+    fun foldersBottomSheetRendersEnglishOnSpanishDevice() {
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.ENGLISH) {
+                PanelFlowTheme {
+                    FoldersManagerBottomSheet(
+                        folders = emptyList(),
+                        isScanning = false,
+                        onDismiss = {},
+                        onAddFolder = {},
+                        onOpenSingleFile = {},
+                        onRescanAll = {},
+                        onUnlinkFolder = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Linked Folders").assertIsDisplayed()
+        composeRule.onNodeWithText("Link Folder").assertIsDisplayed()
+        composeRule.onNodeWithText("Open File").assertIsDisplayed()
+        composeRule.onNodeWithText("Carpetas vinculadas").assertDoesNotExist()
+        composeRule.onNodeWithText("Vincular carpeta").assertDoesNotExist()
+        composeRule.onNodeWithText("Abrir archivo").assertDoesNotExist()
+    }
+
+    @Test
+    fun createNewGuideDialogRendersEnglishOnSpanishDevice() {
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.ENGLISH) {
+                PanelFlowTheme {
+                    ReadingGuidesScreen(
+                        state = ReadingGuidesUiState(showCreateGuideDialog = true),
+                        onBack = {},
+                        onOpenCollection = {},
+                        onStepsFilterChange = {},
+                        onTogglePublisherExpanded = {},
+                        onToggleGuideExpanded = {},
+                        onExpandAll = {},
+                        onCollapseAll = {},
+                        onToggleShowReadStepsForGuide = {},
+                        onToggleStepRead = {},
+                        onToggleStepReading = {},
+                        onMoveStepUp = { _, _ -> },
+                        onMoveStepDown = { _, _ -> },
+                        onOpenStepDetail = {},
+                        onOpenStepEditor = {},
+                        onCloseComicEditor = {},
+                        onSaveEditedComic = { _, _, _, _, _, _, _, _ -> },
+                        onDeleteEditedComic = {},
+                        onOpenCreateGuideDialog = {},
+                        onCloseCreateGuideDialog = {},
+                        onCreateManualGuide = { _, _, _ -> },
+                        onOpenAddStepDialog = {},
+                        onCloseAddStepDialog = {},
+                        onAddStepToGuide = { _, _, _, _ -> },
+                        onOpenRelinkStepDialog = {},
+                        onCloseRelinkStepDialog = {},
+                        onConfirmRelinkStep = { _, _ -> },
+                        onDeleteGuide = {},
+                        onDeleteStep = {},
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("New Reading Guide").assertIsDisplayed()
+        composeRule.onNodeWithText("Guide name").assertIsDisplayed()
+        composeRule.onNodeWithText("Publisher (optional)").assertIsDisplayed()
+        composeRule.onNodeWithText("Series (optional)").assertIsDisplayed()
+        composeRule.onNodeWithText("Create").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+        composeRule.onNodeWithText("Nueva guía de lectura").assertDoesNotExist()
+        composeRule.onNodeWithText("Editorial (opcional)").assertDoesNotExist()
+        composeRule.onNodeWithText("Crear").assertDoesNotExist()
+    }
+
+    @Test
+    fun collectionFilterDropdownRendersEnglishOptionsOnSpanishDevice() {
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.ENGLISH) {
+                PanelFlowTheme {
+                    CollectionScreen(
+                        state = CollectionUiState(),
+                        onBack = null,
+                        onOpenExplore = {},
+                        onOpenGuides = {},
+                        onOpenSettings = {},
+                        onSearchQueryChange = {},
+                        onReadFilterChange = {},
+                        onReadingFilterChange = {},
+                        onTogglePublisherExpanded = {},
+                        onToggleGroupExpanded = {},
+                        onExpandAll = {},
+                        onCollapseAll = {},
+                        onOpenComicDetail = {},
+                        onOpenComicEditor = {},
+                        onCloseComicEditor = {},
+                        onOpenAddDialog = {},
+                        onCloseAddDialog = {},
+                        onAddManualComic = { _, _, _, _, _, _, _ -> },
+                        onUpdateComic = { _, _, _, _, _, _, _, _ -> },
+                        onDeleteComic = {},
+                        onShowSnackbarMessage = null,
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("collection_filter_dropdown").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Show read").assertIsDisplayed()
+        composeRule.onNodeWithText("Show all").assertIsDisplayed()
+        composeRule.onNodeWithText("Reading only").assertIsDisplayed()
+        composeRule.onNodeWithText("Mostrar leídos").assertDoesNotExist()
+        composeRule.onNodeWithText("Mostrar todos").assertDoesNotExist()
+        composeRule.onNodeWithText("Solo leyendo").assertDoesNotExist()
+
+        // Verify Expand / Collapse text controls are also rendered in English
+        composeRule.onNodeWithTag("collection_expand_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_collapse_all_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Expand").assertIsDisplayed()
+        composeRule.onNodeWithText("Collapse").assertIsDisplayed()
+    }
+
+    @Test
+    fun confirmationDialogsRenderEnglishOnSpanishDeviceAndSwitchLive() {
+        var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
+        val sampleBook = ComicBookEntity(
+            documentUri = "content://test/batman_01.cbz",
+            folderUri = "content://test/tree",
+            title = "Batman #1",
+            fileName = "Batman #1.cbz",
+            format = "CBZ",
+            fileSizeBytes = 1024L,
+            pageCount = 24
+        )
+
+        composeRule.setContent {
+            ProvideAppLocale(language = currentLanguage) {
+                PanelFlowTheme {
+                    DeleteBookDialog(
+                        book = sampleBook,
+                        onDismiss = {},
+                        onRemoveFromLibrary = {},
+                        onDeleteFromDevice = {}
+                    )
+                    ResetReadingBooksDialog(
+                        count = 2,
+                        onDismiss = {},
+                        onConfirm = {}
+                    )
+                    DeleteSelectedSeriesDialog(
+                        seriesCount = 1,
+                        totalBooksCount = 3,
+                        onDismiss = {},
+                        onDissolveSeriesOnly = {},
+                        onDeleteSeriesAndComics = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // DeleteBookDialog in English
+        composeRule.onNodeWithText("Delete \"Batman #1\"?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete File from Device").assertIsDisplayed()
+        composeRule.onNodeWithText("Remove from Library Only").assertIsDisplayed()
+        composeRule.onNodeWithText("Borrar archivo del dispositivo").assertDoesNotExist()
+
+        // ResetReadingBooksDialog in English
+        composeRule.onNodeWithText("Reset 2 comics?").assertIsDisplayed()
+        composeRule.onNodeWithText("Also reset their statistics").assertIsDisplayed()
+        composeRule.onNodeWithText("¿Reiniciar 2 cómics?").assertDoesNotExist()
+
+        // DeleteSelectedSeriesDialog in English
+        composeRule.onNodeWithText("Delete 1 series?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete series only").assertIsDisplayed()
+        composeRule.onNodeWithText("¿Eliminar 1 serie?").assertDoesNotExist()
+
+        // Live switch to Spanish
+        currentLanguage = AppLanguage.SPANISH
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("¿Borrar \"Batman #1\"?").assertIsDisplayed()
+        composeRule.onNodeWithText("¿Reiniciar 2 cómics?").assertIsDisplayed()
+        composeRule.onNodeWithText("¿Eliminar 1 serie?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete \"Batman #1\"?").assertDoesNotExist()
     }
 
     @Test
@@ -79,13 +381,16 @@ class AppLocalizationTest {
         val store = ReaderPreferencesStore(context)
 
         assertEquals(AppLanguage.ENGLISH, store.preferences.first().appLanguage)
+        assertEquals(AppLanguage.ENGLISH, AppLocaleManager.readSavedLanguage(context))
 
         store.setAppLanguage(AppLanguage.SPANISH)
         val reloadedStore = ReaderPreferencesStore(context)
         assertEquals(AppLanguage.SPANISH, reloadedStore.preferences.first().appLanguage)
+        assertEquals(AppLanguage.SPANISH, AppLocaleManager.readSavedLanguage(context))
 
         reloadedStore.setAppLanguage(AppLanguage.ENGLISH)
         assertEquals(AppLanguage.ENGLISH, store.preferences.first().appLanguage)
+        assertEquals(AppLanguage.ENGLISH, AppLocaleManager.readSavedLanguage(context))
     }
 
     @Test

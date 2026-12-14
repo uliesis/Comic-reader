@@ -1,5 +1,8 @@
 package com.example
 
+import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -9,16 +12,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.ui.i18n.AppLocaleManager
-import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.navigation.PanelFlowNavHost
 import com.example.ui.reader.LocalVolumeKeyController
@@ -29,6 +30,44 @@ class MainActivity : ComponentActivity() {
 
     private val volumeKeyController = VolumeKeyController()
 
+    @Volatile
+    private var currentAppLanguage: AppLanguage = AppLanguage.ENGLISH
+    private var cachedResourcesLanguage: AppLanguage? = null
+    private var cachedBaseConfig: Configuration? = null
+    private var cachedLocalizedResources: Resources? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val savedLanguage = AppLocaleManager.readSavedLanguage(newBase)
+        currentAppLanguage = savedLanguage
+        AppLocaleManager.setLanguage(savedLanguage)
+        val localizedConfig = AppLocaleManager.buildLocalizedConfiguration(
+            newBase.resources.configuration,
+            savedLanguage
+        )
+        super.attachBaseContext(newBase.createConfigurationContext(localizedConfig))
+    }
+
+    override fun getResources(): Resources {
+        val superRes = super.getResources()
+        val base = baseContext ?: return superRes
+        val lang = currentAppLanguage
+        val superConfig = superRes.configuration
+        val cached = cachedLocalizedResources
+        if (cached != null &&
+            cachedResourcesLanguage == lang &&
+            cachedBaseConfig != null &&
+            cachedBaseConfig == superConfig
+        ) {
+            return cached
+        }
+        val localizedConfig = AppLocaleManager.buildLocalizedConfiguration(superConfig, lang)
+        val localizedRes = base.createConfigurationContext(localizedConfig).resources
+        cachedResourcesLanguage = lang
+        cachedBaseConfig = Configuration(superConfig)
+        cachedLocalizedResources = localizedRes
+        return localizedRes
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,15 +75,13 @@ class MainActivity : ComponentActivity() {
             val libraryViewModel: LibraryViewModel = viewModel()
             val state by libraryViewModel.uiState.collectAsStateWithLifecycle()
             val appLanguage = state.preferences.appLanguage
-            AppLocaleManager.setLanguage(appLanguage)
 
-            val baseContext = LocalContext.current
-            val baseConfig = LocalConfiguration.current
-            val localizedConfig = remember(baseConfig, appLanguage) {
-                AppLocaleManager.buildLocalizedConfiguration(baseConfig, appLanguage)
-            }
-            val localizedContext = remember(baseContext, appLanguage, localizedConfig) {
-                AppLocaleManager.wrapContext(baseContext, appLanguage)
+            // Synchronously update Activity resources and AppLocaleManager so any newly opened
+            // Dialog, AlertDialog, ModalBottomSheet, or DropdownMenu resolves in the active language.
+            currentAppLanguage = appLanguage
+            AppLocaleManager.setLanguage(appLanguage)
+            LaunchedEffect(appLanguage) {
+                AppLocaleManager.persistLanguageSync(applicationContext, appLanguage)
             }
 
             val darkTheme = when (state.preferences.themeMode) {
@@ -61,17 +98,16 @@ class MainActivity : ComponentActivity() {
 
             val isEInk = state.preferences.eInkMode
             CompositionLocalProvider(
-                LocalVolumeKeyController provides volumeKeyController,
-                LocalAppLanguage provides appLanguage,
-                LocalConfiguration provides localizedConfig,
-                LocalContext provides localizedContext
+                LocalVolumeKeyController provides volumeKeyController
             ) {
-                PanelFlowTheme(
-                    darkTheme = darkTheme,
-                    dynamicColor = !isEInk,
-                    eInkMode = isEInk
-                ) {
-                    PanelFlowNavHost(libraryViewModel = libraryViewModel)
+                ProvideAppLocale(language = appLanguage) {
+                    PanelFlowTheme(
+                        darkTheme = darkTheme,
+                        dynamicColor = !isEInk,
+                        eInkMode = isEInk
+                    ) {
+                        PanelFlowNavHost(libraryViewModel = libraryViewModel)
+                    }
                 }
             }
         }

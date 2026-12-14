@@ -90,7 +90,7 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
-import androidx.compose.material3.AlertDialog
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -164,6 +164,7 @@ import com.example.ui.collection.CollectionCoverThumbnail
 import com.example.ui.collection.CollectionStatusBadge
 import com.example.ui.dialogs.LinkMatchingPreviewDialog
 import com.example.ui.dialogs.SingleComicLinkDialog
+import com.example.ui.i18n.ProvideAppLocale
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -177,9 +178,8 @@ enum class LibraryTab(
 ) {
     READING("Reading", R.string.tab_reading, Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
     LIBRARY("Library", R.string.tab_library, Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
-    COLLECTION("Collection", R.string.tab_collection, Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
-    STATS("Stats", R.string.tab_stats, Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats"),
-    FOLDERS("Folders", R.string.tab_folders, Icons.Filled.Folder, Icons.Outlined.FolderOpen, "nav_tab_folders")
+    COLLECTION("Tracking", R.string.tab_collection, Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
+    STATS("Stats", R.string.tab_stats, Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats")
 }
 
 @Composable
@@ -558,19 +558,6 @@ fun LibraryScreen(
 
                     LibraryTab.STATS -> {
                         statsContent()
-                    }
-
-                    LibraryTab.FOLDERS -> {
-                        FoldersTabContent(
-                            state = state,
-                            onLinkFolder = { folderPickerLauncher.launch(null) },
-                            onOpenSingleFile = { singleFileLauncher.launch(arrayOf("*/*")) },
-                            onRescanFolders = onRescanFolders,
-                            onUnlinkFolder = onUnlinkFolder,
-                            onDefaultModeChange = onDefaultModeChange,
-                            onDefaultTypeChange = onDefaultTypeChange,
-                            onOpenPrefsSheet = { showPrefsSheet = true }
-                        )
                     }
                 }
             }
@@ -2466,22 +2453,24 @@ private fun FilterAndSortRow(
                 expanded = typeMenuExpanded,
                 onDismissRequest = { typeMenuExpanded = false }
             ) {
-                typeOptions.forEach { option ->
-                    val isSelected = option == activeFilter
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(option.labelRes),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onFilterChange(option)
-                            typeMenuExpanded = false
-                        },
-                        modifier = Modifier.testTag("filter_${option.name.lowercase()}")
-                    )
+                ProvideAppLocale {
+                    typeOptions.forEach { option ->
+                        val isSelected = option == activeFilter
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(option.labelRes),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                onFilterChange(option)
+                                typeMenuExpanded = false
+                            },
+                            modifier = Modifier.testTag("filter_${option.name.lowercase()}")
+                        )
+                    }
                 }
             }
         }
@@ -2524,20 +2513,22 @@ private fun FilterAndSortRow(
                 expanded = sortMenuExpanded,
                 onDismissRequest = { sortMenuExpanded = false }
             ) {
-                LibrarySortOrder.entries.forEach { order ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(order.labelRes),
-                                fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                color = if (order == sortOrder) colorScheme.primary else colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onSortOrderChange(order)
-                            sortMenuExpanded = false
-                        }
-                    )
+                ProvideAppLocale {
+                    LibrarySortOrder.entries.forEach { order ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(order.labelRes),
+                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (order == sortOrder) colorScheme.primary else colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                onSortOrderChange(order)
+                                sortMenuExpanded = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -2852,166 +2843,6 @@ private fun ReadingTabContent(
                             onStartSelection = { onStartReadingSelection(book) },
                             onToggleSelection = { onToggleReadingSelection(book) }
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FoldersTabContent(
-    state: LibraryUiState,
-    onLinkFolder: () -> Unit,
-    onOpenSingleFile: () -> Unit,
-    onRescanFolders: () -> Unit,
-    onUnlinkFolder: (String) -> Unit,
-    onDefaultModeChange: (ReadingMode) -> Unit,
-    onDefaultTypeChange: (ComicType) -> Unit,
-    onOpenPrefsSheet: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        LibraryScreenHeader(
-            title = stringResource(R.string.tab_folders),
-            showRescan = state.folders.isNotEmpty(),
-            isScanning = state.isScanning,
-            onRescanFolders = onRescanFolders,
-            onOpenFoldersSheet = null,
-            onOpenPrefsSheet = onOpenPrefsSheet
-        )
-
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 6.dp,
-                bottom = 116.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = onLinkFolder,
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(50.dp)
-                            .testTag("link_folder_fab")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CreateNewFolder,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_link_folder))
-                    }
-                    OutlinedButton(
-                        onClick = onOpenSingleFile,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("open_single_file_button")
-                    ) {
-                        Text(stringResource(R.string.action_open_file))
-                    }
-                }
-            }
-
-            item {
-                QuickDefaultsStrip(
-                    defaultMode = state.preferences.defaultReadingMode,
-                    defaultType = state.preferences.defaultComicType,
-                    onModeChange = onDefaultModeChange,
-                    onTypeChange = onDefaultTypeChange
-                )
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.folders_linked_count_header, state.folders.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (state.folders.isNotEmpty()) {
-                        OutlinedButton(
-                            onClick = onRescanFolders,
-                            enabled = !state.isScanning
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_rescan))
-                        }
-                    }
-                }
-            }
-
-            if (state.folders.isEmpty()) {
-                item {
-                    EmptyFilterNotice(
-                        text = stringResource(R.string.folders_empty_hint_tab)
-                    )
-                }
-            } else {
-                items(state.folders, key = { it.treeUri }) { folder ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = folder.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (folder.fileCount == 1) {
-                                        stringResource(R.string.folders_archive_single)
-                                    } else {
-                                        stringResource(R.string.folders_archive_plural, folder.fileCount)
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(
-                                onClick = { onUnlinkFolder(folder.treeUri) },
-                                modifier = Modifier.testTag("unlink_folder_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(R.string.cd_unlink_folder, folder.displayName),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
                     }
                 }
             }

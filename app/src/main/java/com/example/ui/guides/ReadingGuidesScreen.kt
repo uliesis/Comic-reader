@@ -34,7 +34,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -76,6 +76,7 @@ import com.example.ui.collection.CollectionComicEditorSheet
 import com.example.ui.collection.CollectionCoverThumbnail
 import com.example.ui.dialogs.RelinkMissingFileDialog
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.ProvideAppLocale
 import java.text.DateFormat
 import java.util.Date
 
@@ -822,46 +823,52 @@ private fun CreateManualGuideDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.guides_create_dialog_title)) },
+        title = { ProvideAppLocale { Text(stringResource(R.string.guides_create_dialog_title)) } },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.guides_create_name_plain)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("new_guide_name_input")
-                )
-                OutlinedTextField(
-                    value = publisher,
-                    onValueChange = { publisher = it },
-                    label = { Text(stringResource(R.string.guides_create_publisher_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = seriesName,
-                    onValueChange = { seriesName = it },
-                    label = { Text(stringResource(R.string.guides_create_series_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            ProvideAppLocale {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(stringResource(R.string.guides_create_name_plain)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_guide_name_input")
+                    )
+                    OutlinedTextField(
+                        value = publisher,
+                        onValueChange = { publisher = it },
+                        label = { Text(stringResource(R.string.guides_create_publisher_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = seriesName,
+                        onValueChange = { seriesName = it },
+                        label = { Text(stringResource(R.string.guides_create_series_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirm(name.trim(), publisher.trim(), seriesName.trim()) },
-                enabled = name.trim().isNotEmpty(),
-                modifier = Modifier.testTag("confirm_new_guide_button")
-            ) {
-                Text(stringResource(R.string.action_create))
+            ProvideAppLocale {
+                Button(
+                    onClick = { onConfirm(name.trim(), publisher.trim(), seriesName.trim()) },
+                    enabled = name.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_new_guide_button")
+                ) {
+                    Text(stringResource(R.string.action_create))
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+            ProvideAppLocale {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         }
     )
@@ -879,55 +886,57 @@ private fun AddGuideStepDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.guides_add_step_dialog_title, guide.name)) },
+        title = { ProvideAppLocale { Text(stringResource(R.string.guides_add_step_dialog_title, guide.name)) } },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.guides_add_step_title_plain)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = issueNumber,
-                    onValueChange = { issueNumber = it },
-                    label = { Text(stringResource(R.string.guides_add_step_issue_label)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (availableComics.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text(
-                        text = stringResource(R.string.guides_add_step_pick_collection),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            ProvideAppLocale {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text(stringResource(R.string.guides_add_step_title_plain)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        itemsIndexed(availableComics.take(30), key = { _, c -> c.id }) { _, comic ->
-                            Surface(
-                                onClick = { onAdd(comic.title, comic.issueNumber, comic) },
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = if (comic.issueNumber.isNotBlank()) {
-                                        "${comic.seriesName} #${comic.issueNumber} — ${comic.title}"
-                                    } else {
-                                        comic.title
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
+                    OutlinedTextField(
+                        value = issueNumber,
+                        onValueChange = { issueNumber = it },
+                        label = { Text(stringResource(R.string.guides_add_step_issue_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (availableComics.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text(
+                            text = stringResource(R.string.guides_add_step_pick_collection),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            itemsIndexed(availableComics.take(30), key = { _, c -> c.id }) { _, comic ->
+                                Surface(
+                                    onClick = { onAdd(comic.title, comic.issueNumber, comic) },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (comic.issueNumber.isNotBlank()) {
+                                            "${comic.seriesName} #${comic.issueNumber} — ${comic.title}"
+                                        } else {
+                                            comic.title
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -935,16 +944,20 @@ private fun AddGuideStepDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onAdd(title.trim(), issueNumber.trim(), null) },
-                enabled = title.trim().isNotEmpty()
-            ) {
-                Text(stringResource(R.string.action_add))
+            ProvideAppLocale {
+                Button(
+                    onClick = { onAdd(title.trim(), issueNumber.trim(), null) },
+                    enabled = title.trim().isNotEmpty()
+                ) {
+                    Text(stringResource(R.string.action_add))
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+            ProvideAppLocale {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         }
     )
