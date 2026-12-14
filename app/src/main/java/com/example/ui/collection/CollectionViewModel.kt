@@ -156,9 +156,7 @@ class CollectionViewModel(
 
     fun setReadFilter(filter: CollectionReadFilter) {
         readFilter.value = filter
-        if (filter == CollectionReadFilter.ONLY_READ && readingFilter.value == CollectionReadingFilter.ONLY_READING) {
-            readingFilter.value = CollectionReadingFilter.ALL
-        }
+        readingFilter.value = CollectionReadingFilter.ALL
     }
 
     fun setReadingFilter(filter: CollectionReadingFilter) {
@@ -290,6 +288,7 @@ class CollectionViewModel(
                 CollectionReadFilter.HIDE_READ -> status != CollectionStatus.LEIDO
                 CollectionReadFilter.ONLY_READ -> status == CollectionStatus.LEIDO
                 CollectionReadFilter.ALL -> true
+                CollectionReadFilter.ONLY_READING -> status == CollectionStatus.LEYENDO
             }
             val matchesReading = when (readingFilter) {
                 CollectionReadingFilter.ALL -> true

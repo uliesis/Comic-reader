@@ -180,42 +180,22 @@ fun ExploreTabContent(
                         )
                     }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = onOpenCollection,
-                    modifier = Modifier.testTag("explore_open_collection_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CollectionsBookmark,
-                        contentDescription = "Colección",
-                        tint = colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("explore_open_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "Ajustes",
+                                tint = colorScheme.primary
+                            )
+                        }
+                    }
                 }
-                IconButton(
-                    onClick = onOpenGuides,
-                    modifier = Modifier.testTag("explore_open_guides_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                        contentDescription = "Guías de lectura",
-                        tint = colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("explore_open_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "Ajustes",
-                        tint = colorScheme.primary
-                    )
-                }
-            }
-        }
 
         Column(
             modifier = Modifier

@@ -603,6 +603,80 @@ interface CollectionDao {
     }
 
     @Transaction
+    suspend fun resetReadingStateForDocumentUri(
+        documentUri: String,
+        nowMs: Long
+    ) {
+        val link = getComicLinkByDocumentUri(documentUri)
+        val step = link?.guideStepId?.let { getStepById(it) } ?: getStepByDocumentUri(documentUri)
+        val comicId = link?.collectionComicId ?: step?.linkedComicId ?: getComicByDocumentUri(documentUri)?.id
+
+        if (step != null) {
+            updateStepReadState(
+                stepId = step.id,
+                isRead = step.isRead,
+                isReading = false,
+                updatedAt = nowMs
+            )
+            updateStepPageProgress(
+                documentUri = documentUri,
+                currentPage = 0,
+                pageCount = step.pageCount,
+                nowMs = nowMs
+            )
+        }
+
+        if (comicId != null) {
+            val comic = getComicById(comicId)
+            if (comic != null && comic.statusEnum() == CollectionStatus.LEYENDO) {
+                val fallbackStatus = if (step?.isRead == true) CollectionStatus.LEIDO else CollectionStatus.LO_QUIERO
+                updateComicStatus(comicId, fallbackStatus.name, nowMs)
+                syncStepsReadingOnlyForComic(comicId, isReading = false, updatedAt = nowMs)
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun markFinishedForDocumentUri(
+        documentUri: String,
+        pageCount: Int,
+        nowMs: Long
+    ) {
+        val link = getComicLinkByDocumentUri(documentUri)
+        val step = link?.guideStepId?.let { getStepById(it) } ?: getStepByDocumentUri(documentUri)
+        val comicId = link?.collectionComicId ?: step?.linkedComicId ?: getComicByDocumentUri(documentUri)?.id
+        val resolvedPageCount = maxOf(pageCount, step?.pageCount ?: 0)
+        val lastPage = (resolvedPageCount - 1).coerceAtLeast(0)
+
+        if (step != null) {
+            val finishedAt = step.finishedAt ?: nowMs
+            updateStepReadStateWithFinished(
+                stepId = step.id,
+                isRead = true,
+                isReading = false,
+                finishedAt = finishedAt,
+                updatedAt = nowMs
+            )
+            updateStepPageProgress(
+                documentUri = documentUri,
+                currentPage = lastPage,
+                pageCount = resolvedPageCount,
+                nowMs = nowMs
+            )
+        }
+
+        if (comicId != null) {
+            updateComicStatus(comicId, CollectionStatus.LEIDO.name, nowMs)
+            syncStepsReadStateForComic(
+                comicId = comicId,
+                isRead = true,
+                isReading = false,
+                updatedAt = nowMs
+            )
+        }
+    }
+
+    @Transaction
     suspend fun updateComicAndSyncSteps(
         comicId: Long,
         title: String,

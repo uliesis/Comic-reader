@@ -55,6 +55,21 @@ interface ReadingStatsDao {
     @Query("DELETE FROM reading_daily_stats")
     suspend fun clearAllDailyStats()
 
+    @Query("DELETE FROM reading_history WHERE documentUri IN (:uris)")
+    suspend fun deleteHistoryByUris(uris: List<String>)
+
+    @Query("DELETE FROM reading_counted_pages WHERE documentUri IN (:uris)")
+    suspend fun deleteCountedPagesByUris(uris: List<String>)
+
+    @Transaction
+    suspend fun deleteStatsForBooksBatch(uris: List<String>) {
+        if (uris.isEmpty()) return
+        uris.chunked(400).forEach { chunk ->
+            deleteHistoryByUris(chunk)
+            deleteCountedPagesByUris(chunk)
+        }
+    }
+
     @Transaction
     suspend fun clearAllStats() {
         clearAllHistory()

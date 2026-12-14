@@ -12,44 +12,55 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,11 +140,11 @@ fun CollectionScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Colección",
+                        text = "Seguimiento de lectura",
                         style = if (onBack != null) {
-                            MaterialTheme.typography.headlineSmall
+                            MaterialTheme.typography.titleLarge
                         } else {
-                            MaterialTheme.typography.headlineMedium
+                            MaterialTheme.typography.headlineSmall
                         },
                         fontWeight = FontWeight.Bold,
                         color = colorScheme.onBackground,
@@ -191,117 +202,187 @@ fun CollectionScreen(
                 }
             }
 
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Buscar por título, guía, serie o editorial...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Limpiar búsqueda")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .testTag("collection_search_input")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 24.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
             ) {
-                CollectionReadFilter.entries.forEach { filter ->
-                    val selected = state.readFilter == filter
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) colorScheme.primary else colorScheme.outlineVariant
-                        ),
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .height(48.dp)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(CircleShape)
-                            .clickable { onReadFilterChange(filter) }
-                            .testTag("collection_filter_${filter.name.lowercase()}")
+                            .fillMaxSize()
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                            if (state.searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Buscar título, guía o editorial...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = state.searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("collection_search_input")
                             )
                         }
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Limpiar búsqueda",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
+            }
 
-                TextButton(
-                    onClick = onExpandAll,
-                    modifier = Modifier.testTag("collection_expand_all_button")
-                ) {
-                    Text("Expandir")
-                }
-                TextButton(
-                    onClick = onCollapseAll,
-                    modifier = Modifier.testTag("collection_collapse_all_button")
-                ) {
-                    Text("Colapsar")
-                }
+            var filterMenuExpanded by remember { mutableStateOf(false) }
+            val activeFilter = if (state.readingFilter == CollectionReadingFilter.ONLY_READING) {
+                CollectionReadFilter.ONLY_READING
+            } else {
+                state.readFilter
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Mostrar:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant
-                )
-                CollectionReadingFilter.entries.forEach { filter ->
-                    val selected = state.readingFilter == filter
+                Box {
                     Surface(
-                        shape = CircleShape,
-                        color = if (selected) colorScheme.secondaryContainer else colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) colorScheme.secondary else colorScheme.outlineVariant
-                        ),
+                        onClick = { filterMenuExpanded = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, colorScheme.primary),
                         modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .clip(CircleShape)
-                            .clickable { onReadingFilterChange(filter) }
-                            .testTag("collection_reading_filter_${filter.name.lowercase()}")
+                            .heightIn(min = 48.dp)
+                            .testTag("collection_filter_dropdown")
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+                                text = activeFilter.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Cambiar filtro",
+                                tint = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    DropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false }
+                    ) {
+                        CollectionReadFilter.entries.forEach { filter ->
+                            val isSelected = activeFilter == filter
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = filter.label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    filterMenuExpanded = false
+                                    onReadFilterChange(filter)
+                                },
+                                modifier = Modifier.testTag("collection_filter_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = onExpandAll,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("collection_expand_all_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Expandir", maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = onCollapseAll,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("collection_collapse_all_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ExpandLess,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Colapsar", maxLines = 1)
                 }
             }
 
@@ -315,10 +396,10 @@ fun CollectionScreen(
                     Text(
                         text = when {
                             state.totalComicsCount == 0 ->
-                                "Tu colección está vacía. Importa series desde Explorar o añade cómics manualmente con +."
-                            state.readingFilter == CollectionReadingFilter.ONLY_READING && state.searchQuery.isBlank() ->
-                                "No tienes guías ni cómics en estado \"Leyendo\". Marca algún número como \"Leyendo\" o cambia a \"Todas\"."
-                            state.readFilter == CollectionReadFilter.HIDE_READ && state.readComicsCount == state.totalComicsCount ->
+                                "Tu seguimiento de lectura está vacío. Importa series desde Explorar o añade cómics manualmente con +."
+                            activeFilter == CollectionReadFilter.ONLY_READING && state.searchQuery.isBlank() ->
+                                "No tienes guías ni cómics en estado \"Leyendo\". Marca algún número como \"Leyendo\" o cambia el filtro."
+                            activeFilter == CollectionReadFilter.HIDE_READ && state.readComicsCount == state.totalComicsCount ->
                                 "Todos tus cómics están marcados como leídos. Cambia el filtro a \"Ver los leídos\" o \"Ver todos\" para verlos."
                             else -> "No hay cómics que coincidan con los filtros."
                         },

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -410,20 +411,20 @@ fun ReadingModeSelectorBlock(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.FULL_PAGE,
                 title = "Full Page",
-                subtitle = "Normal page + double-tap zoom",
+                subtitle = "Page + zoom",
                 icon = Icons.Outlined.FitScreen,
                 onClick = { onSelectMode(ReadingMode.FULL_PAGE) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("mode_full_page_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.PANEL_BY_PANEL,
                 title = "Panel by Panel",
-                subtitle = "Guided View per panel",
+                subtitle = "Guided View",
                 icon = Icons.Outlined.ViewCarousel,
                 onClick = { onSelectMode(ReadingMode.PANEL_BY_PANEL) },
                 modifier = Modifier
@@ -448,22 +449,22 @@ fun ComicTypeSelectorBlock(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedType == ComicType.COMIC,
                 title = "Comic",
-                subtitle = "Panels ordered Left → Right",
+                subtitle = "Left → Right",
                 icon = Icons.Outlined.MenuBook,
                 onClick = { onSelectType(ComicType.COMIC) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("type_comic_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedType == ComicType.MANGA,
                 title = "Manga",
-                subtitle = "Panels ordered Right → Left",
+                subtitle = "Right → Left",
                 icon = Icons.Outlined.AutoStories,
                 onClick = { onSelectType(ComicType.MANGA) },
                 modifier = Modifier
@@ -475,11 +476,11 @@ fun ComicTypeSelectorBlock(
 }
 
 @Composable
-private fun ModeChoiceCard(
+private fun CompactSegmentedChoice(
     selected: Boolean,
     title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    subtitle: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -501,34 +502,68 @@ private fun ModeChoiceCard(
 
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(10.dp),
         color = containerColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = contentColor
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (selected) contentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Column(
+                horizontalAlignment = if (icon != null) Alignment.Start else Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) {
+                            contentColor.copy(alpha = 0.82f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun PreferenceSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(top = 4.dp)
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -725,99 +760,120 @@ fun PreferencesBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Text(
-                text = "Default Reader Preferences",
-                style = MaterialTheme.typography.titleLarge
+                text = "Preferencias",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
             )
 
-            ReadingModeSelectorBlock(
-                selectedMode = preferences.defaultReadingMode,
-                onSelectMode = onDefaultModeChange
-            )
-
-            ComicTypeSelectorBlock(
-                selectedType = preferences.defaultComicType,
-                onSelectType = onDefaultTypeChange
-            )
-
-            DoubleTapZoomSelectorBlock(
-                selectedZoom = preferences.doubleTapZoomScale,
-                onSelectZoom = onDoubleTapZoomChange
-            )
-
-            PageTurnAnimationSelectorBlock(
-                selectedAnimation = preferences.pageTurnAnimation,
-                onSelectAnimation = onPageTurnAnimationChange
-            )
-
-            PanelTransitionSelectorBlock(
-                animated = preferences.panelTransitionAnimated,
-                onSelectAnimated = onPanelTransitionAnimatedChange
-            )
-
-            ThemeModeSelectorBlock(
-                selectedTheme = preferences.themeMode,
-                onSelectTheme = onThemeModeChange
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            PreferenceSwitchRow(
-                title = "Show Panel Numbers",
-                subtitle = "Overlay detected panel boxes and R→L / L→R sequence numbers",
-                checked = preferences.showPanelGuides,
-                onCheckedChange = onShowGuidesChange
-            )
-
-            PreferenceSwitchRow(
-                title = "Theater Scrim Outside Focus",
-                subtitle = "Dim surrounding panels during Guided View",
-                checked = preferences.dimOutsidePanel,
-                onCheckedChange = onDimOutsideChange
-            )
-
-            PreferenceSwitchRow(
-                title = "Auto-Rotate Wide Panels",
-                subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
-                checked = preferences.autoRotateWidePanels,
-                onCheckedChange = onAutoRotateWidePanelsChange
-            )
-
-            PanelSwipeActionDropdownBlock(
-                selectedAction = preferences.panelSwipeAction,
-                onSelectAction = onPanelSwipeActionChange
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            PreferenceSwitchRow(
-                title = "E-Ink Mode",
-                subtitle = "High-contrast monochrome interface, instant transitions, and anti-ghosting refresh flash",
-                checked = preferences.eInkMode,
-                onCheckedChange = onEInkModeChange
-            )
-
-            PreferenceSwitchRow(
-                title = "Keep Screen On While Reading",
-                subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
-                checked = preferences.keepScreenOn,
-                onCheckedChange = onKeepScreenOnChange
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
+            // Section 1: Lectura
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "Library & Series",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                PreferenceSectionHeader("Lectura")
+
+                ReadingModeSelectorBlock(
+                    selectedMode = preferences.defaultReadingMode,
+                    onSelectMode = onDefaultModeChange
                 )
+
+                ComicTypeSelectorBlock(
+                    selectedType = preferences.defaultComicType,
+                    onSelectType = onDefaultTypeChange
+                )
+
+                DoubleTapZoomSelectorBlock(
+                    selectedZoom = preferences.doubleTapZoomScale,
+                    onSelectZoom = onDoubleTapZoomChange
+                )
+
+                PageTurnAnimationSelectorBlock(
+                    selectedAnimation = preferences.pageTurnAnimation,
+                    onSelectAnimation = onPageTurnAnimationChange
+                )
+
+                PanelTransitionSelectorBlock(
+                    animated = preferences.panelTransitionAnimated,
+                    onSelectAnimated = onPanelTransitionAnimatedChange
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Section 2: Apariencia y pantalla
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                PreferenceSectionHeader("Apariencia y visor")
+
+                ThemeModeSelectorBlock(
+                    selectedTheme = preferences.themeMode,
+                    onSelectTheme = onThemeModeChange
+                )
+
+                PreferenceSwitchRow(
+                    title = "Show Panel Numbers",
+                    subtitle = "Overlay detected panel boxes and R→L / L→R sequence numbers",
+                    checked = preferences.showPanelGuides,
+                    onCheckedChange = onShowGuidesChange
+                )
+
+                PreferenceSwitchRow(
+                    title = "Theater Scrim Outside Focus",
+                    subtitle = "Dim surrounding panels during Guided View",
+                    checked = preferences.dimOutsidePanel,
+                    onCheckedChange = onDimOutsideChange
+                )
+
+                PreferenceSwitchRow(
+                    title = "Auto-Rotate Wide Panels",
+                    subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
+                    checked = preferences.autoRotateWidePanels,
+                    onCheckedChange = onAutoRotateWidePanelsChange
+                )
+
+                PreferenceSwitchRow(
+                    title = "E-Ink Mode",
+                    subtitle = "High-contrast monochrome interface, instant transitions, and anti-ghosting refresh flash",
+                    checked = preferences.eInkMode,
+                    onCheckedChange = onEInkModeChange
+                )
+
+                PreferenceSwitchRow(
+                    title = "Keep Screen On While Reading",
+                    subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
+                    checked = preferences.keepScreenOn,
+                    onCheckedChange = onKeepScreenOnChange
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Section 3: Swipe Gesture in Panel Mode
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PreferenceSectionHeader("Gestos en modo panel")
+                PanelSwipeActionDropdownBlock(
+                    selectedAction = preferences.panelSwipeAction,
+                    onSelectAction = onPanelSwipeActionChange
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Section 4: Library & Series
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PreferenceSectionHeader("Library & Series")
                 Text(
                     text = "Clear manual series assignments, renames, and exclusions to return to automatic detection.",
                     style = MaterialTheme.typography.bodySmall,
@@ -842,17 +898,14 @@ fun PreferencesBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            // Section 5: Respaldo
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_backup_section"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Respaldo",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                PreferenceSectionHeader("Respaldo")
                 Text(
                     text = "Sincroniza progreso, ajustes, paneles editados, guías y estadísticas con otro dispositivo cercano sin cuenta de Google ni internet. No envía archivos CBZ/CBR/PDF ni tu clave de Comic Vine.",
                     style = MaterialTheme.typography.bodySmall,
@@ -902,13 +955,9 @@ fun PreferencesBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("comic_vine_api_key_section"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Comic Vine API key",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                PreferenceSectionHeader("Comic Vine API key")
                 Text(
                     text = if (hasComicVineApiKey) {
                         maskedComicVineApiKeyHint ?: "Guardada de forma cifrada en este dispositivo."
@@ -982,11 +1031,7 @@ fun PreferencesBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Actualizaciones",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                PreferenceSectionHeader("Actualizaciones")
                 Text(
                     text = if (updateState.isReleaseBuild) {
                         "Versión actual: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
@@ -1081,13 +1126,9 @@ fun PreferencesBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_about_section"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "Acerca de",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                PreferenceSectionHeader("Acerca de")
                 Text(
                     text = "PanelFlow v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1242,22 +1283,22 @@ fun PageTurnAnimationSelectorBlock(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedAnimation == PageTurnAnimation.BOOK_FLIP,
                 title = "Book Page",
-                subtitle = "Turns like a real book leaf",
+                subtitle = "Leaf turn",
                 icon = Icons.Outlined.AutoStories,
                 onClick = { onSelectAnimation(PageTurnAnimation.BOOK_FLIP) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("page_turn_book_flip_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedAnimation == PageTurnAnimation.NONE,
                 title = "None",
-                subtitle = "Instant page change",
+                subtitle = "Instant",
                 icon = Icons.Outlined.FlashOn,
                 onClick = { onSelectAnimation(PageTurnAnimation.NONE) },
                 modifier = Modifier
@@ -1282,22 +1323,22 @@ fun PanelTransitionSelectorBlock(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = animated,
                 title = "Animated",
-                subtitle = "Smooth camera glide",
+                subtitle = "Smooth glide",
                 icon = Icons.Outlined.SlowMotionVideo,
                 onClick = { onSelectAnimated(true) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("panel_transition_animated_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = !animated,
                 title = "Instant",
-                subtitle = "Jump immediately to panel",
+                subtitle = "Immediate",
                 icon = Icons.Outlined.FlashOn,
                 onClick = { onSelectAnimated(false) },
                 modifier = Modifier
@@ -1323,30 +1364,27 @@ private fun ThemeModeSelectorBlock(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.SYSTEM,
                 title = "System",
-                subtitle = "Follow device",
                 icon = Icons.Outlined.BrightnessAuto,
                 onClick = { onSelectTheme(AppThemeMode.SYSTEM) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("theme_system_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.LIGHT,
                 title = "Light",
-                subtitle = "Bright paper",
                 icon = Icons.Outlined.LightMode,
                 onClick = { onSelectTheme(AppThemeMode.LIGHT) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("theme_light_option")
             )
-            ModeChoiceCard(
+            CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.DARK,
                 title = "Dark",
-                subtitle = "Low light",
                 icon = Icons.Outlined.DarkMode,
                 onClick = { onSelectTheme(AppThemeMode.DARK) },
                 modifier = Modifier
@@ -2111,6 +2149,172 @@ fun InstallPermissionDialog(
         }
     )
 }
+
+@Composable
+fun ResetReadingBooksDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (alsoResetStats: Boolean) -> Unit
+) {
+    var alsoResetStats by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.RestartAlt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = if (count == 1) "¿Reiniciar 1 cómic?" else "¿Reiniciar $count cómics?"
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (count == 1) {
+                        "Se quitará 1 cómic de Reading, se quitará su estado de leyendo y su progreso volverá a 0."
+                    } else {
+                        "Se quitarán $count cómics de Reading, se quitará su estado de leyendo y sus progresos volverán a 0."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { alsoResetStats = !alsoResetStats }
+                        .padding(vertical = 4.dp)
+                        .testTag("reset_reading_stats_checkbox_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Checkbox(
+                        checked = alsoResetStats,
+                        onCheckedChange = { alsoResetStats = it },
+                        modifier = Modifier.testTag("reset_reading_stats_checkbox")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Reiniciar también sus estadísticas",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Si se deja desmarcado, el historial de estadísticas se conserva.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(alsoResetStats) },
+                modifier = Modifier.testTag("confirm_reset_reading_books_button")
+            ) {
+                Text("Reiniciar")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_reset_reading_books_button")
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun DeleteSelectedSeriesDialog(
+    seriesCount: Int,
+    totalBooksCount: Int,
+    onDismiss: () -> Unit,
+    onDissolveSeriesOnly: () -> Unit,
+    onDeleteSeriesAndComics: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = if (seriesCount == 1) "¿Eliminar 1 serie?" else "¿Eliminar $seriesCount series?"
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (seriesCount == 1) {
+                        "Seleccionaste 1 serie con $totalBooksCount ${if (totalBooksCount == 1) "cómic" else "cómics"}. Elige qué deseas eliminar:"
+                    } else {
+                        "Seleccionaste $seriesCount series con $totalBooksCount ${if (totalBooksCount == 1) "cómic" else "cómics"} en total. Elige qué deseas eliminar:"
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(
+                    onClick = onDissolveSeriesOnly,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_series_only_button")
+                ) {
+                    Text("Eliminar solo la serie")
+                }
+                Text(
+                    text = "Quita la agrupación de serie; los cómics permanecen sueltos en tu biblioteca.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = onDeleteSeriesAndComics,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_series_and_comics_button")
+                ) {
+                    Text(
+                        text = if (totalBooksCount == 1) {
+                            "Eliminar serie y 1 cómic"
+                        } else {
+                            "Eliminar series y $totalBooksCount cómics"
+                        }
+                    )
+                }
+                Text(
+                    text = "Borra permanentemente los archivos del dispositivo y de la biblioteca. Esta acción no se puede deshacer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_delete_series_dialog_button")
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
 
 
 

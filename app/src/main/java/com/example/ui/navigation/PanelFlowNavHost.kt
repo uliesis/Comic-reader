@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -194,6 +195,18 @@ fun PanelFlowNavHost(
                 onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
                 onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive,
                 onSendComicToOtherDevice = nearbySyncViewModel::startSendSingleComic,
+                onStartSeriesSelection = libraryViewModel::startSeriesSelection,
+                onToggleSeriesSelection = libraryViewModel::toggleSeriesSelection,
+                onClearSeriesSelection = libraryViewModel::clearSeriesSelection,
+                onMarkSelectedSeriesType = libraryViewModel::markSelectedSeriesType,
+                onDissolveSelectedSeriesOnly = libraryViewModel::dissolveSelectedSeriesOnly,
+                onDeleteSelectedSeriesAndComics = libraryViewModel::deleteSelectedSeriesAndComics,
+                onStartReadingSelection = libraryViewModel::startReadingSelection,
+                onToggleReadingSelection = libraryViewModel::toggleReadingSelection,
+                onClearReadingSelection = libraryViewModel::clearReadingSelection,
+                onResetSelectedReadingBooks = libraryViewModel::resetSelectedReadingBooks,
+                onMarkSelectedReadingBooksAsRead = libraryViewModel::markSelectedReadingBooksAsRead,
+                onToggleLibrarySection = libraryViewModel::toggleLibrarySectionExpanded,
                 collectionContent = { openSettings, showMessage ->
                     CollectionScreen(
                         state = collectionState,
@@ -225,6 +238,16 @@ fun PanelFlowNavHost(
                         onDeleteComic = collectionViewModel::deleteComic,
                         onShowSnackbarMessage = showMessage,
                         onClearStatus = collectionViewModel::clearStatusMessage
+                    )
+                },
+                statsContent = {
+                    val statsViewModel: ReadingStatsViewModel = viewModel()
+                    val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+                    ReadingStatsScreen(
+                        state = statsState,
+                        onBack = null,
+                        bottomContentPadding = 112.dp,
+                        onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
                 onClearStatus = libraryViewModel::clearStatusMessage

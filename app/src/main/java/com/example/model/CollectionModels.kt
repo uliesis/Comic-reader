@@ -36,7 +36,8 @@ enum class CollectionStatus(val label: String) {
 enum class CollectionReadFilter(val label: String) {
     HIDE_READ("Ocultar leídos"),
     ONLY_READ("Ver los leídos"),
-    ALL("Ver todos")
+    ALL("Ver todos"),
+    ONLY_READING("Solo leyendo")
 }
 
 enum class CollectionReadingFilter(val label: String) {

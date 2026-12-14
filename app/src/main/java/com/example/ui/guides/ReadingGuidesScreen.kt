@@ -167,20 +167,6 @@ fun ReadingGuidesScreen(
                         color = colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(
-                    onClick = onOpenCollection,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("guides_open_collection_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CollectionsBookmark,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Colección")
-                }
                 IconButton(
                     onClick = onOpenCreateGuideDialog,
                     modifier = Modifier.testTag("guides_new_guide_button")

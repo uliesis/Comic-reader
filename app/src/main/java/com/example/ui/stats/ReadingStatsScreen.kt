@@ -68,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.library.MonthlyReadingPoint
@@ -83,7 +84,8 @@ import java.util.Locale
 @Composable
 fun ReadingStatsScreen(
     state: ReadingStatsUiState,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    bottomContentPadding: Dp = 12.dp,
     onClearStats: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -98,28 +100,30 @@ fun ReadingStatsScreen(
     val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.forLanguageTag("es")) }
 
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = if (onBack != null) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
         containerColor = if (eInk) eInkPaper else colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
                     Text(
                         text = stringResource(R.string.stats_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("stats_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
-                        )
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("stats_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -140,7 +144,12 @@ fun ReadingStatsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = bottomContentPadding
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (!summary.hasAnyData) {

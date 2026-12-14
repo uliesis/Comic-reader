@@ -11,8 +11,11 @@ import com.example.data.library.ParsedSeriesInfo
 import com.example.data.library.SeriesNameParser
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
+import com.example.data.local.ComicLinkEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
+import com.example.data.local.ReadingGuideEntity
+import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.repository.CollectionRepository
 import com.example.data.repository.ImportProgressState
 import com.example.data.repository.LibraryRepository
@@ -356,11 +359,138 @@ fun buildLibrarySeriesResult(
 }
 
 @Immutable
+data class LibraryGuideSection(
+    val sectionKey: String,
+    val title: String,
+    val items: List<LibraryDisplayItem>,
+    val isUnlinkedSection: Boolean,
+    val isExpanded: Boolean
+)
+
+fun groupLibraryItemsByReadingGuides(
+    items: List<LibraryDisplayItem>,
+    guides: List<ReadingGuideEntity>,
+    steps: List<ReadingGuideStepEntity>,
+    links: List<ComicLinkEntity>,
+    collapsedSectionKeys: Set<String> = emptySet()
+): List<LibraryGuideSection> {
+    if (items.isEmpty()) return emptyList()
+
+    val guidesById = guides.associateBy { it.id }
+    val stepsById = steps.associateBy { it.id }
+    val linksByUri = links.associateBy { it.documentUri }
+    val stepByUri = HashMap<String, ReadingGuideStepEntity>()
+    for (step in steps) {
+        val uri = step.linkedDocumentUri
+        if (!uri.isNullOrBlank() && uri !in stepByUri) {
+            stepByUri[uri] = step
+        }
+    }
+
+    fun resolveBookGuideAndOrder(documentUri: String): Pair<ReadingGuideEntity, Int>? {
+        val link = linksByUri[documentUri]
+        val step = link?.guideStepId?.let { stepsById[it] } ?: stepByUri[documentUri]
+        val guideId = link?.guideId ?: step?.guideId ?: return null
+        val guide = guidesById[guideId] ?: return null
+        val order = step?.sortOrder ?: Int.MAX_VALUE
+        return guide to order
+    }
+
+    val buckets = LinkedHashMap<Long, MutableList<Pair<Int, LibraryDisplayItem>>>()
+    val unlinkedItems = mutableListOf<LibraryDisplayItem>()
+
+    for (item in items) {
+        when (item) {
+            is LibraryDisplayItem.BookItem -> {
+                val resolved = resolveBookGuideAndOrder(item.book.documentUri)
+                if (resolved != null) {
+                    buckets.getOrPut(resolved.first.id) { mutableListOf() }
+                        .add(resolved.second to item)
+                } else {
+                    unlinkedItems.add(item)
+                }
+            }
+            is LibraryDisplayItem.SeriesFolderItem -> {
+                // Find linked books inside the virtual series and group under their reading guide
+                val perGuideOrders = LinkedHashMap<Long, MutableList<Int>>()
+                for (book in item.books) {
+                    val resolved = resolveBookGuideAndOrder(book.documentUri)
+                    if (resolved != null) {
+                        perGuideOrders.getOrPut(resolved.first.id) { mutableListOf() }
+                            .add(resolved.second)
+                    }
+                }
+                if (perGuideOrders.isEmpty()) {
+                    unlinkedItems.add(item)
+                } else {
+                    val bestEntry = perGuideOrders.entries
+                        .sortedWith(
+                            compareByDescending<Map.Entry<Long, MutableList<Int>>> { it.value.size }
+                                .thenBy { it.value.minOrNull() ?: Int.MAX_VALUE }
+                                .thenComparator { a, b ->
+                                    val gA = guidesById[a.key]?.name.orEmpty()
+                                    val gB = guidesById[b.key]?.name.orEmpty()
+                                    NaturalOrderComparator.compare(gA, gB)
+                                }
+                        )
+                        .first()
+                    val minOrder = bestEntry.value.minOrNull() ?: Int.MAX_VALUE
+                    buckets.getOrPut(bestEntry.key) { mutableListOf() }
+                        .add(minOrder to item)
+                }
+            }
+        }
+    }
+
+    val guideSections = buckets.entries
+        .mapNotNull { (guideId, entries) ->
+            val guide = guidesById[guideId] ?: return@mapNotNull null
+            val publisher = guide.publisher.trim()
+            val guideName = guide.name.trim().ifBlank { "Guía de lectura" }
+            val sectionTitle = if (publisher.isNotEmpty()) "$publisher - $guideName" else guideName
+            val sectionKey = "guide:$guideId"
+            val orderedItems = entries
+                .sortedWith(
+                    compareBy<Pair<Int, LibraryDisplayItem>> { it.first }
+                        .thenComparator { a, b ->
+                            NaturalOrderComparator.compare(a.second.sortTitle, b.second.sortTitle)
+                        }
+                )
+                .map { it.second }
+            LibraryGuideSection(
+                sectionKey = sectionKey,
+                title = sectionTitle,
+                items = orderedItems,
+                isUnlinkedSection = false,
+                isExpanded = sectionKey !in collapsedSectionKeys
+            )
+        }
+        .sortedWith { a, b -> NaturalOrderComparator.compare(a.title, b.title) }
+
+    val result = ArrayList<LibraryGuideSection>(guideSections.size + 1)
+    result.addAll(guideSections)
+    if (unlinkedItems.isNotEmpty()) {
+        val unlinkedKey = "unlinked"
+        result.add(
+            LibraryGuideSection(
+                sectionKey = unlinkedKey,
+                title = "Sin guía de lectura",
+                items = unlinkedItems,
+                isUnlinkedSection = true,
+                isExpanded = unlinkedKey !in collapsedSectionKeys
+            )
+        )
+    }
+    return result
+}
+
+@Immutable
 data class LibraryUiState(
     val folders: List<LinkedFolderEntity> = emptyList(),
     val books: List<ComicBookEntity> = emptyList(),
     val filteredBooks: List<ComicBookEntity> = emptyList(),
     val seriesGridItems: List<LibraryDisplayItem> = emptyList(),
+    val libraryGuideSections: List<LibraryGuideSection> = emptyList(),
     val totalSeriesMatchedVolumes: Int = 0,
     val selectedSeries: LibraryDisplayItem.SeriesFolderItem? = null,
     val availableSeries: List<SeriesSummary> = emptyList(),
@@ -377,6 +507,8 @@ data class LibraryUiState(
     val statusMessage: String? = null,
     val bookForSetup: ComicBookEntity? = null,
     val selectedBookUris: Set<String> = emptySet(),
+    val selectedSeriesKeys: Set<String> = emptySet(),
+    val selectedReadingBookUris: Set<String> = emptySet(),
     val collectionReadingNow: List<CollectionComicEntity> = emptyList(),
     val hasComicVineApiKey: Boolean = false,
     val maskedComicVineApiKeyHint: String? = null
@@ -432,6 +564,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
     private val selectedBookUris = MutableStateFlow<Set<String>>(emptySet())
+    private val selectedSeriesKeys = MutableStateFlow<Set<String>>(emptySet())
+    private val selectedReadingBookUris = MutableStateFlow<Set<String>>(emptySet())
+    private val collapsedLibrarySectionKeys = MutableStateFlow<Set<String>>(emptySet())
     private val _updateState = MutableStateFlow(AppUpdateUiState(isReleaseBuild = appUpdater.isReleaseBuild()))
     val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
@@ -511,6 +646,34 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val action: ActionState
     )
 
+    private data class GuideLinkData(
+        val guides: List<ReadingGuideEntity>,
+        val steps: List<ReadingGuideStepEntity>,
+        val links: List<ComicLinkEntity>
+    )
+
+    private data class ExtraSelectionData(
+        val selectedSeriesKeys: Set<String>,
+        val selectedReadingBookUris: Set<String>,
+        val collapsedLibrarySectionKeys: Set<String>
+    )
+
+    private val guideLinkFlow = combine(
+        collectionDao.observeAllGuides(),
+        collectionDao.observeAllGuideSteps(),
+        collectionDao.observeAllComicLinks()
+    ) { guides, steps, links ->
+        GuideLinkData(guides, steps, links)
+    }
+
+    private val extraSelectionFlow = combine(
+        selectedSeriesKeys,
+        selectedReadingBookUris,
+        collapsedLibrarySectionKeys
+    ) { seriesSel, readingSel, collapsedSections ->
+        ExtraSelectionData(seriesSel, readingSel, collapsedSections)
+    }
+
     private val coreLibraryFlow = combine(
         repository.folders,
         repository.books,
@@ -523,8 +686,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     val uiState: StateFlow<LibraryUiState> = combine(
         coreLibraryFlow,
-        collectionUiInfoFlow
-    ) { core, colInfo ->
+        collectionUiInfoFlow,
+        guideLinkFlow,
+        extraSelectionFlow
+    ) { core, colInfo, guideData, extraSel ->
         val folders = core.folders
         val books = core.books
         val prefs = core.prefs
@@ -534,16 +699,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             books = books,
             query = qs.query,
             typeFilter = qs.filter,
-            statusFilter = qs.statusFilter,
+            statusFilter = LibraryStatusFilter.ALL,
             sortOrder = qs.sort
         )
         val seriesGrouping = buildLibrarySeriesResult(
             books = books,
             query = qs.query,
             typeFilter = qs.filter,
-            statusFilter = qs.statusFilter,
+            statusFilter = LibraryStatusFilter.ALL,
             sortOrder = qs.sort,
             selectedSeriesKey = qs.selectedSeriesKey
+        )
+        val guideSections = groupLibraryItemsByReadingGuides(
+            items = seriesGrouping.gridItems,
+            guides = guideData.guides,
+            steps = guideData.steps,
+            links = guideData.links,
+            collapsedSectionKeys = extraSel.collapsedLibrarySectionKeys
         )
         val inProgress = books
             .filter { it.lastReadAt > 0L || it.currentPage > 0 }
@@ -558,12 +730,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         val validBookUris = books.asSequence().map { it.documentUri }.toHashSet()
         val activeSelection = action.selectedBookUris.filterTo(LinkedHashSet()) { it in validBookUris }
+        val validSeriesKeys = seriesGrouping.gridItems
+            .filterIsInstance<LibraryDisplayItem.SeriesFolderItem>()
+            .mapTo(HashSet()) { it.seriesKey }
+        val activeSeriesSelection = extraSel.selectedSeriesKeys.filterTo(LinkedHashSet()) { it in validSeriesKeys }
+        val validReadingUris = inProgress.mapTo(HashSet()) { it.documentUri }
+        val activeReadingSelection = extraSel.selectedReadingBookUris.filterTo(LinkedHashSet()) { it in validReadingUris }
 
         LibraryUiState(
             folders = folders,
             books = books,
             filteredBooks = filtered,
             seriesGridItems = seriesGrouping.gridItems,
+            libraryGuideSections = guideSections,
             totalSeriesMatchedVolumes = seriesGrouping.totalMatchedVolumes,
             selectedSeries = seriesGrouping.selectedSeries,
             availableSeries = seriesGrouping.availableSeries,
@@ -580,6 +759,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             statusMessage = action.status,
             bookForSetup = refreshedSetupBook,
             selectedBookUris = activeSelection,
+            selectedSeriesKeys = activeSeriesSelection,
+            selectedReadingBookUris = activeReadingSelection,
             collectionReadingNow = colInfo.readingNow,
             hasComicVineApiKey = colInfo.hasApiKey,
             maskedComicVineApiKeyHint = colInfo.maskedHint
@@ -618,6 +799,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun openSeries(seriesKey: String) {
         selectedBookUris.value = emptySet()
+        selectedSeriesKeys.value = emptySet()
         selectedSeriesKey.value = seriesKey
     }
 
@@ -627,6 +809,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startSelection(book: ComicBookEntity) {
+        selectedSeriesKeys.value = emptySet()
         selectedBookUris.update { it + book.documentUri }
     }
 
@@ -643,6 +826,127 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSelection() {
         selectedBookUris.value = emptySet()
+    }
+
+    fun startSeriesSelection(seriesKey: String) {
+        selectedBookUris.value = emptySet()
+        selectedSeriesKeys.update { it + seriesKey }
+    }
+
+    fun toggleSeriesSelection(seriesKey: String) {
+        selectedSeriesKeys.update { current ->
+            if (seriesKey in current) current - seriesKey else current + seriesKey
+        }
+    }
+
+    fun clearSeriesSelection() {
+        selectedSeriesKeys.value = emptySet()
+    }
+
+    fun markSelectedSeriesType(
+        selectedSeriesList: List<LibraryDisplayItem.SeriesFolderItem>,
+        comicType: ComicType
+    ) {
+        val uris = selectedSeriesList.flatMap { it.books }.map { it.documentUri }.distinct()
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            repository.updateBooksComicType(uris, comicType)
+            selectedSeriesKeys.value = emptySet()
+            val label = if (comicType == ComicType.MANGA) "Manga" else "Cómic"
+            val count = selectedSeriesList.size
+            statusMessage.value = if (count == 1) {
+                "1 serie marcada como $label (${uris.size} cómics)."
+            } else {
+                "$count series marcadas como $label (${uris.size} cómics)."
+            }
+        }
+    }
+
+    fun dissolveSelectedSeriesOnly(selectedSeriesList: List<LibraryDisplayItem.SeriesFolderItem>) {
+        val uris = selectedSeriesList.flatMap { it.books }.map { it.documentUri }.distinct()
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            repository.removeBooksFromSeries(uris)
+            selectedSeriesKeys.value = emptySet()
+            val count = selectedSeriesList.size
+            statusMessage.value = if (count == 1) {
+                "1 serie eliminada. Los cómics quedaron sueltos en la biblioteca."
+            } else {
+                "$count series eliminadas. Los cómics quedaron sueltos en la biblioteca."
+            }
+        }
+    }
+
+    fun deleteSelectedSeriesAndComics(selectedSeriesList: List<LibraryDisplayItem.SeriesFolderItem>) {
+        val booksToDelete = selectedSeriesList.flatMap { it.books }.distinctBy { it.documentUri }
+        if (booksToDelete.isEmpty()) return
+        viewModelScope.launch {
+            val result = repository.deleteBooks(booksToDelete, deleteFromDevice = true)
+            selectedSeriesKeys.value = emptySet()
+            if (bookForSetup.value?.documentUri in result.deletedUris) {
+                bookForSetup.value = null
+            }
+            statusMessage.value = when {
+                result.failedCount == 0 && result.deletedCount > 0 ->
+                    if (result.deletedCount == 1) {
+                        "1 cómic borrado del dispositivo y de la biblioteca."
+                    } else {
+                        "${result.deletedCount} cómics borrados del dispositivo y de la biblioteca."
+                    }
+                result.deletedCount > 0 && result.failedCount > 0 ->
+                    "${result.deletedCount} borrados; no se pudieron borrar ${result.failedCount} archivos (permiso de solo lectura)."
+                else ->
+                    "No se pudieron borrar los archivos del dispositivo (permiso de solo lectura)."
+            }
+        }
+    }
+
+    fun startReadingSelection(book: ComicBookEntity) {
+        selectedReadingBookUris.update { it + book.documentUri }
+    }
+
+    fun toggleReadingSelection(book: ComicBookEntity) {
+        selectedReadingBookUris.update { current ->
+            if (book.documentUri in current) current - book.documentUri else current + book.documentUri
+        }
+    }
+
+    fun clearReadingSelection() {
+        selectedReadingBookUris.value = emptySet()
+    }
+
+    fun resetSelectedReadingBooks(books: List<ComicBookEntity>, alsoResetStats: Boolean) {
+        if (books.isEmpty()) return
+        viewModelScope.launch {
+            repository.resetReadingBooks(books, alsoResetStats = alsoResetStats)
+            selectedReadingBookUris.value = emptySet()
+            statusMessage.value = if (books.size == 1) {
+                if (alsoResetStats) "1 cómic reiniciado junto con sus estadísticas."
+                else "1 cómic reiniciado."
+            } else {
+                if (alsoResetStats) "${books.size} cómics reiniciados junto con sus estadísticas."
+                else "${books.size} cómics reiniciados."
+            }
+        }
+    }
+
+    fun markSelectedReadingBooksAsRead(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        viewModelScope.launch {
+            repository.markBooksAsRead(books)
+            selectedReadingBookUris.value = emptySet()
+            statusMessage.value = if (books.size == 1) {
+                "1 cómic marcado como leído."
+            } else {
+                "${books.size} cómics marcados como leídos."
+            }
+        }
+    }
+
+    fun toggleLibrarySectionExpanded(sectionKey: String) {
+        collapsedLibrarySectionKeys.update { current ->
+            if (sectionKey in current) current - sectionKey else current + sectionKey
+        }
     }
 
     fun moveBookToSeries(book: ComicBookEntity, targetSeriesName: String) {

@@ -1003,6 +1003,54 @@ class LibraryRepository(context: Context) {
         }
     }
 
+    suspend fun updateBooksComicType(documentUris: List<String>, comicType: ComicType) {
+        if (documentUris.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            dao.updateBooksComicTypeBatch(documentUris, comicType.name)
+        }
+    }
+
+    suspend fun resetReadingBooks(
+        books: List<ComicBookEntity>,
+        alsoResetStats: Boolean
+    ) {
+        if (books.isEmpty()) return
+        val uris = books.map { it.documentUri }
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            dao.resetBooksProgressBatch(uris)
+            for (uri in uris) {
+                collectionDao.resetReadingStateForDocumentUri(uri, now)
+            }
+            if (alsoResetStats) {
+                statsDao.deleteStatsForBooksBatch(uris)
+            }
+        }
+    }
+
+    suspend fun markBooksAsRead(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        val now = System.currentTimeMillis()
+        withContext(Dispatchers.IO) {
+            for (book in books) {
+                val resolvedPageCount = book.pageCount.coerceAtLeast(1)
+                val targetPage = if (book.pageCount > 1) book.pageCount - 1 else 1
+                dao.updateReadingProgress(
+                    documentUri = book.documentUri,
+                    page = targetPage,
+                    panelIndex = 0,
+                    pageCount = resolvedPageCount,
+                    lastReadAt = now
+                )
+                collectionDao.markFinishedForDocumentUri(
+                    documentUri = book.documentUri,
+                    pageCount = resolvedPageCount,
+                    nowMs = now
+                )
+            }
+        }
+    }
+
     suspend fun ensureCleanStatsResetOnce() {
         statsResetMutex.withLock {
             val prefs = prefsStore.preferences.first()
