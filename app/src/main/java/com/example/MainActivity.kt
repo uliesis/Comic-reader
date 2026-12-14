@@ -9,11 +9,16 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppThemeMode
+import com.example.ui.i18n.AppLocaleManager
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.navigation.PanelFlowNavHost
 import com.example.ui.reader.LocalVolumeKeyController
@@ -30,6 +35,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             val libraryViewModel: LibraryViewModel = viewModel()
             val state by libraryViewModel.uiState.collectAsStateWithLifecycle()
+            val appLanguage = state.preferences.appLanguage
+            AppLocaleManager.setLanguage(appLanguage)
+
+            val baseContext = LocalContext.current
+            val baseConfig = LocalConfiguration.current
+            val localizedConfig = remember(baseConfig, appLanguage) {
+                AppLocaleManager.buildLocalizedConfiguration(baseConfig, appLanguage)
+            }
+            val localizedContext = remember(baseContext, appLanguage, localizedConfig) {
+                AppLocaleManager.wrapContext(baseContext, appLanguage)
+            }
+
             val darkTheme = when (state.preferences.themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
@@ -43,7 +60,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val isEInk = state.preferences.eInkMode
-            CompositionLocalProvider(LocalVolumeKeyController provides volumeKeyController) {
+            CompositionLocalProvider(
+                LocalVolumeKeyController provides volumeKeyController,
+                LocalAppLanguage provides appLanguage,
+                LocalConfiguration provides localizedConfig,
+                LocalContext provides localizedContext
+            ) {
                 PanelFlowTheme(
                     darkTheme = darkTheme,
                     dynamicColor = !isEInk,

@@ -62,10 +62,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.model.CollectionFormat
 import com.example.model.CollectionReadFilter
@@ -134,13 +136,13 @@ fun CollectionScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Volver"
+                            contentDescription = stringResource(R.string.cd_back)
                         )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Seguimiento de lectura",
+                        text = stringResource(R.string.collection_tracking_title),
                         style = if (onBack != null) {
                             MaterialTheme.typography.titleLarge
                         } else {
@@ -152,7 +154,7 @@ fun CollectionScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${state.totalComicsCount} cómics • ${state.readComicsCount} leídos",
+                        text = stringResource(R.string.collection_stats_summary, state.totalComicsCount, state.readComicsCount),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -164,7 +166,7 @@ fun CollectionScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Explore,
-                        contentDescription = "Explorar",
+                        contentDescription = stringResource(R.string.tab_explore),
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
@@ -174,7 +176,7 @@ fun CollectionScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.MenuBook,
-                        contentDescription = "Guías de lectura",
+                        contentDescription = stringResource(R.string.cd_collection_open_guides),
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
@@ -184,7 +186,7 @@ fun CollectionScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "Añadir cómic",
+                        contentDescription = stringResource(R.string.cd_collection_add_comic),
                         tint = colorScheme.primary
                     )
                 }
@@ -195,7 +197,7 @@ fun CollectionScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Ajustes",
+                            contentDescription = stringResource(R.string.cd_settings),
                             tint = colorScheme.primary
                         )
                     }
@@ -236,7 +238,7 @@ fun CollectionScreen(
                         ) {
                             if (state.searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Buscar título, guía o editorial...",
+                                    text = stringResource(R.string.collection_search_placeholder_full),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -263,7 +265,7 @@ fun CollectionScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Limpiar búsqueda",
+                                    contentDescription = stringResource(R.string.cd_clear_search),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -303,7 +305,7 @@ fun CollectionScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = activeFilter.label,
+                                text = stringResource(activeFilter.labelRes),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colorScheme.onPrimaryContainer,
@@ -312,7 +314,7 @@ fun CollectionScreen(
                             )
                             Icon(
                                 imageVector = Icons.Outlined.KeyboardArrowDown,
-                                contentDescription = "Cambiar filtro",
+                                contentDescription = stringResource(R.string.cd_collection_change_filter),
                                 tint = colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -327,7 +329,7 @@ fun CollectionScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = filter.label,
+                                        text = stringResource(filter.labelRes),
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
                                 },
@@ -365,7 +367,7 @@ fun CollectionScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Expandir", maxLines = 1)
+                    Text(stringResource(R.string.action_expand), maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -382,7 +384,7 @@ fun CollectionScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Colapsar", maxLines = 1)
+                    Text(stringResource(R.string.action_collapse), maxLines = 1)
                 }
             }
 
@@ -396,12 +398,12 @@ fun CollectionScreen(
                     Text(
                         text = when {
                             state.totalComicsCount == 0 ->
-                                "Tu seguimiento de lectura está vacío. Importa series desde Explorar o añade cómics manualmente con +."
+                                stringResource(R.string.collection_empty_tracker)
                             activeFilter == CollectionReadFilter.ONLY_READING && state.searchQuery.isBlank() ->
-                                "No tienes guías ni cómics en estado \"Leyendo\". Marca algún número como \"Leyendo\" o cambia el filtro."
+                                stringResource(R.string.collection_empty_only_reading)
                             activeFilter == CollectionReadFilter.HIDE_READ && state.readComicsCount == state.totalComicsCount ->
-                                "Todos tus cómics están marcados como leídos. Cambia el filtro a \"Ver los leídos\" o \"Ver todos\" para verlos."
-                            else -> "No hay cómics que coincidan con los filtros."
+                                stringResource(R.string.collection_empty_all_read)
+                            else -> stringResource(R.string.collection_empty_no_match)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant
@@ -515,12 +517,17 @@ private fun CollectionPublisherHeaderCard(
                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val displayPublisher = if (publisherNode.isNoPublisher) {
+                stringResource(R.string.collection_no_publisher)
+            } else {
+                publisherNode.publisherName
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = publisherNode.publisherName,
+                    text = displayPublisher,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,
@@ -528,8 +535,18 @@ private fun CollectionPublisherHeaderCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val guideCount = publisherNode.guideNodes.size
+                val guidesLabel = if (guideCount == 1) {
+                    stringResource(R.string.collection_guide_one)
+                } else {
+                    stringResource(R.string.collection_guide_many, guideCount)
+                }
+                val issuesLabel = if (publisherNode.totalComicsCount == 1) {
+                    stringResource(R.string.collection_issue_one)
+                } else {
+                    stringResource(R.string.collection_issue_many, publisherNode.totalComicsCount)
+                }
                 Text(
-                    text = "$guideCount ${if (guideCount == 1) "guía" else "guías"} • ${publisherNode.totalComicsCount} ${if (publisherNode.totalComicsCount == 1) "número" else "números"}",
+                    text = stringResource(R.string.collection_publisher_summary, guidesLabel, issuesLabel),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -541,9 +558,9 @@ private fun CollectionPublisherHeaderCard(
                 Icon(
                     imageVector = if (publisherNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (publisherNode.isExpanded) {
-                        "Colapsar editorial ${publisherNode.publisherName}"
+                        stringResource(R.string.cd_collapse_publisher, displayPublisher)
                     } else {
-                        "Expandir editorial ${publisherNode.publisherName}"
+                        stringResource(R.string.cd_expand_publisher, displayPublisher)
                     },
                     tint = colorScheme.primary
                 )
@@ -586,9 +603,18 @@ private fun CollectionGuideHeaderCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val prefix = if (guideNode.isReadingGuide) "Guía de lectura" else "Sin guía"
+                val prefix = if (guideNode.isReadingGuide) {
+                    stringResource(R.string.collection_reading_guide_label)
+                } else {
+                    stringResource(R.string.collection_no_guide_label)
+                }
+                val issuesLabel = if (guideNode.totalCount == 1) {
+                    stringResource(R.string.collection_issue_one)
+                } else {
+                    stringResource(R.string.collection_issue_many, guideNode.totalCount)
+                }
                 Text(
-                    text = "$prefix • ${guideNode.totalCount} ${if (guideNode.totalCount == 1) "número" else "números"}",
+                    text = stringResource(R.string.collection_publisher_summary, prefix, issuesLabel),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -600,9 +626,9 @@ private fun CollectionGuideHeaderCard(
                 Icon(
                     imageVector = if (guideNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (guideNode.isExpanded) {
-                        "Colapsar guía ${guideNode.groupName}"
+                        stringResource(R.string.cd_collapse_guide_named, guideNode.groupName)
                     } else {
-                        "Expandir guía ${guideNode.groupName}"
+                        stringResource(R.string.cd_expand_guide_named, guideNode.groupName)
                     },
                     tint = colorScheme.onSurfaceVariant
                 )
@@ -657,7 +683,7 @@ private fun CollectionComicRow(
                         )
                     }
                     Text(
-                        text = comic.formatEnum().label,
+                        text = stringResource(comic.formatEnum().labelRes),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -677,7 +703,7 @@ private fun CollectionComicRow(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Edit,
-                    contentDescription = "Editar ${comic.title}",
+                    contentDescription = stringResource(R.string.cd_edit_item, comic.title),
                     tint = colorScheme.onSurfaceVariant
                 )
             }

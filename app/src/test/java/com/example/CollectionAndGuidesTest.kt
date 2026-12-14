@@ -68,7 +68,7 @@ class CollectionAndGuidesTest {
         val secret = "cv_super_secret_key_9876"
         assertTrue(keyStore.saveComicVineApiKey(secret))
         assertTrue(keyStore.hasComicVineApiKey())
-        assertEquals("Guardada (••••9876)", keyStore.getMaskedComicVineApiKeyHint())
+        assertEquals("Saved (••••9876)", keyStore.getMaskedComicVineApiKeyHint())
         assertEquals(secret, keyStore.readComicVineApiKeyForRequest())
 
         val prefs = context.getSharedPreferences(EncryptedApiKeyStore.PREFS_NAME, Context.MODE_PRIVATE)
@@ -92,7 +92,7 @@ class CollectionAndGuidesTest {
         } catch (e: MissingComicVineApiKeyException) {
             missingKeyMessage = e.message
         }
-        assertEquals("Pon tu API key en Ajustes para buscar en Comic Vine", missingKeyMessage)
+        assertEquals("Add your API key in Settings to search Comic Vine", missingKeyMessage)
 
         val results = client.searchSeries("Saga", ExploreSource.COMIC_VINE, "secret-key-123")
         assertEquals(1, results.size)

@@ -192,7 +192,7 @@ class ComicLinkingAndDetailTest {
         assertEquals(MatchStatus.MATCHED, proposals[0].status)
         assertEquals(multiFile.documentUri, proposals[0].matchedBookUri)
         assertNotNull(proposals[0].multiNumberWarning)
-        assertTrue(proposals[0].multiNumberWarning!!.contains("varios números"))
+        assertTrue(proposals[0].multiNumberWarning!!.contains("multiple issues"))
 
         // Remaining steps left unmatched for manual marking
         assertEquals(MatchStatus.UNMATCHED, proposals[1].status)

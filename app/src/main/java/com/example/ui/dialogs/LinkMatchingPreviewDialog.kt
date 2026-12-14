@@ -41,9 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.archive.ComicLinkProposal
 import com.example.data.archive.MatchStatus
 import com.example.data.local.ComicBookEntity
@@ -83,8 +85,14 @@ fun LinkMatchingPreviewDialog(
         p.status == MatchStatus.AMBIGUOUS && (enabledByIssueId[id] != true || assignedMatches[id].isNullOrBlank())
     }
     val unmatchedCount = proposals.size - activeMatchesCount - ambiguousCount
-    val multiWarnings = remember(proposals) {
-        proposals.mapNotNull { it.multiNumberWarning }.distinct()
+    val multiWarningEntries = remember(proposals) {
+        proposals.mapNotNull { p ->
+            when {
+                !p.multiNumberFileName.isNullOrBlank() -> p.multiNumberFileName to p.remoteIssue.issueNumber
+                !p.multiNumberWarning.isNullOrBlank() -> p.multiNumberWarning to null
+                else -> null
+            }
+        }.distinct()
     }
 
     AlertDialog(
@@ -92,12 +100,17 @@ fun LinkMatchingPreviewDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Vista previa de linkeo",
+                    text = stringResource(R.string.link_preview_header),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "$activeMatchesCount matcheados • $ambiguousCount ambiguos • $unmatchedCount sin match",
+                    text = stringResource(
+                        R.string.link_preview_counts,
+                        activeMatchesCount,
+                        ambiguousCount,
+                        unmatchedCount
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("link_preview_summary_text")
@@ -111,7 +124,7 @@ fun LinkMatchingPreviewDialog(
                     .heightIn(max = 440.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (multiWarnings.isNotEmpty()) {
+                if (multiWarningEntries.isNotEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(8.dp),
@@ -132,14 +145,18 @@ fun LinkMatchingPreviewDialog(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Archivos con varios números:",
+                                    text = stringResource(R.string.link_preview_multi_header),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
-                                multiWarnings.forEach { warn ->
+                                multiWarningEntries.forEach { (primary, issueNum) ->
                                     Text(
-                                        text = warn,
+                                        text = if (issueNum != null) {
+                                            stringResource(R.string.link_preview_multi_warning_fmt, primary, issueNum)
+                                        } else {
+                                            primary
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -165,7 +182,7 @@ fun LinkMatchingPreviewDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Crear guía de lectura con estos números",
+                            text = stringResource(R.string.link_preview_create_guide_checkbox),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -234,7 +251,7 @@ fun LinkMatchingPreviewDialog(
                 },
                 modifier = Modifier.testTag("link_preview_confirm_button")
             ) {
-                Text("Confirmar y linkear")
+                Text(stringResource(R.string.link_preview_confirm_action))
             }
         },
         dismissButton = {
@@ -242,7 +259,7 @@ fun LinkMatchingPreviewDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("link_preview_cancel_button")
             ) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -271,9 +288,9 @@ private fun PreviewProposalRow(
         else -> colorScheme.onSurfaceVariant
     }
     val statusLabel = when {
-        isChecked && assignedBook != null -> "Matcheado"
-        proposal.status == MatchStatus.AMBIGUOUS -> "Ambiguo"
-        else -> "Sin match"
+        isChecked && assignedBook != null -> stringResource(R.string.link_status_matched)
+        proposal.status == MatchStatus.AMBIGUOUS -> stringResource(R.string.link_status_ambiguous)
+        else -> stringResource(R.string.link_status_unmatched)
     }
 
     val sortedCandidates = remember(availableBooks, proposal.candidateBookUris) {
@@ -357,9 +374,9 @@ private fun PreviewProposalRow(
                             text = if (isChecked && assignedBook != null) {
                                 assignedBook.fileName
                             } else if (proposal.status == MatchStatus.AMBIGUOUS && assignedBook == null) {
-                                "Elegir entre ${proposal.candidateBookUris.size} archivos candidatos"
+                                stringResource(R.string.link_choose_candidates, proposal.candidateBookUris.size)
                             } else {
-                                "Sin archivo asignado"
+                                stringResource(R.string.link_no_file_assigned)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isChecked && assignedBook != null) colorScheme.onSurface else colorScheme.onSurfaceVariant,
@@ -369,7 +386,7 @@ private fun PreviewProposalRow(
                         )
                         Icon(
                             imageVector = Icons.Outlined.ArrowDropDown,
-                            contentDescription = "Elegir archivo",
+                            contentDescription = stringResource(R.string.cd_choose_file),
                             tint = colorScheme.onSurfaceVariant
                         )
                     }
@@ -381,7 +398,7 @@ private fun PreviewProposalRow(
                     modifier = Modifier.heightIn(max = 280.dp)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Ninguno (no linkear)", style = MaterialTheme.typography.bodySmall) },
+                        text = { Text(stringResource(R.string.link_none_option), style = MaterialTheme.typography.bodySmall) },
                         onClick = {
                             onSelectBook(null)
                             dropdownOpen = false

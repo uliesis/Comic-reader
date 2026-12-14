@@ -56,12 +56,14 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.ui.dialogs.RelinkMissingFileDialog
 import com.example.ui.dialogs.SingleComicLinkDialog
 import java.io.File
@@ -128,13 +130,13 @@ fun ComicDetailScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Volver",
+                        contentDescription = stringResource(R.string.cd_back),
                         tint = if (eInk) eInkInk else colorScheme.onBackground
                     )
                 }
 
                 Text(
-                    text = "Detalle del cómic",
+                    text = stringResource(R.string.detail_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (eInk) eInkInk else colorScheme.onBackground,
@@ -148,7 +150,7 @@ fun ComicDetailScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.LinkOff,
-                            contentDescription = "Desvincular guía",
+                            contentDescription = stringResource(R.string.detail_action_unlink_guide),
                             tint = if (eInk) eInkInk else colorScheme.onSurfaceVariant
                         )
                     }
@@ -159,7 +161,7 @@ fun ComicDetailScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Link,
-                            contentDescription = "Linkear a guía",
+                            contentDescription = stringResource(R.string.detail_action_link_guide),
                             tint = if (eInk) eInkInk else colorScheme.primary
                         )
                     }
@@ -203,13 +205,12 @@ fun ComicDetailScreen(
                                     .data(imageModel)
                                     .crossfade(true)
                                     .build(),
-                                contentDescription = state.title ?: state.fileName ?: "Portada",
+                                contentDescription = state.title ?: state.fileName ?: stringResource(R.string.detail_cover_fallback_cd),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     } else {
-                        // "Si no tiene portada, muestra un espacio con el nombre del archivo"
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (eInk) eInkPaper else colorScheme.surfaceVariant,
@@ -233,7 +234,7 @@ fun ComicDetailScreen(
                                         modifier = Modifier.size(36.dp)
                                     )
                                     Text(
-                                        text = state.fileName ?: "Archivo sin portada",
+                                        text = state.fileName ?: stringResource(R.string.detail_file_no_cover),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
                                         color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
@@ -265,7 +266,7 @@ fun ComicDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Leer",
+                            text = stringResource(R.string.action_read),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -285,7 +286,7 @@ fun ComicDetailScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Enviar a otro dispositivo")
+                            Text(stringResource(R.string.detail_action_send_nearby))
                         }
                     }
 
@@ -312,7 +313,7 @@ fun ComicDetailScreen(
                                         tint = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                     Text(
-                                        text = "Archivo no encontrado",
+                                        text = stringResource(R.string.guides_step_file_missing),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onErrorContainer
@@ -322,7 +323,7 @@ fun ComicDetailScreen(
                                     onClick = onOpenRelinkDialog,
                                     modifier = Modifier.testTag("comic_detail_relink_button")
                                 ) {
-                                    Text("Volver a linkear")
+                                    Text(stringResource(R.string.guides_step_relink))
                                 }
                             }
                         }
@@ -343,7 +344,7 @@ fun ComicDetailScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Linkear con archivo de biblioteca")
+                            Text(stringResource(R.string.detail_link_local_file))
                         }
                     }
 
@@ -399,10 +400,13 @@ fun ComicDetailScreen(
                                 }
                             }
 
+                            val publisherLabel = stringResource(R.string.detail_label_publisher)
+                            val yearLabel = stringResource(R.string.detail_label_year)
+                            val releaseDateLabel = stringResource(R.string.detail_label_release_date)
                             val metaItems = buildList {
-                                if (!state.publisher.isNullOrBlank()) add("Editorial" to state.publisher)
-                                if (!state.year.isNullOrBlank()) add("Año" to state.year)
-                                if (!state.releaseDate.isNullOrBlank()) add("Fecha" to state.releaseDate)
+                                if (!state.publisher.isNullOrBlank()) add(publisherLabel to state.publisher)
+                                if (!state.year.isNullOrBlank()) add(yearLabel to state.year)
+                                if (!state.releaseDate.isNullOrBlank()) add(releaseDateLabel to state.releaseDate)
                             }
                             if (metaItems.isNotEmpty()) {
                                 Surface(
@@ -459,7 +463,7 @@ fun ComicDetailScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "Sinopsis",
+                                            text = stringResource(R.string.detail_section_synopsis),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = if (eInk) eInkInk else colorScheme.primary
@@ -485,7 +489,7 @@ fun ComicDetailScreen(
                                         strokeWidth = 2.dp
                                     )
                                     Text(
-                                        text = "Cargando sinopsis de Comic Vine…",
+                                        text = stringResource(R.string.detail_loading_synopsis),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
                                     )
@@ -494,14 +498,13 @@ fun ComicDetailScreen(
 
                             if (!state.fileName.isNullOrBlank()) {
                                 Text(
-                                    text = "Archivo: ${state.fileName}",
+                                    text = stringResource(R.string.detail_file_prefix, state.fileName),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (eInk) eInkInk.copy(alpha = 0.7f) else colorScheme.outline
                                 )
                             }
                         }
                     } else {
-                        // "Si no está linkeado, muestra solo la portada y el nombre del archivo, sin inventar información."
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -509,7 +512,7 @@ fun ComicDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = state.fileName ?: "Archivo local",
+                                text = state.fileName ?: stringResource(R.string.detail_local_file_fallback),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (eInk) eInkInk else colorScheme.onBackground
@@ -529,7 +532,7 @@ fun ComicDetailScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Linkear a guía de lectura")
+                                    Text(stringResource(R.string.detail_link_to_reading_guide))
                                 }
                             }
                         }
@@ -543,7 +546,7 @@ fun ComicDetailScreen(
 
     if (state.showLinkDialog) {
         SingleComicLinkDialog(
-            comicTitle = state.title ?: state.fileName ?: "Cómic",
+            comicTitle = state.title ?: state.fileName ?: stringResource(R.string.collection_comic_fallback),
             guides = state.availableGuides,
             stepsForSelectedGuide = state.stepsForSelectedGuide,
             selectedGuideId = state.selectedGuideIdForLink,
@@ -555,7 +558,7 @@ fun ComicDetailScreen(
 
     if (state.showRelinkDialog) {
         RelinkMissingFileDialog(
-            stepTitle = state.title ?: state.fileName ?: "Paso",
+            stepTitle = state.title ?: state.fileName ?: stringResource(R.string.detail_step_fallback),
             availableBooks = state.availableLibraryBooks,
             onDismiss = onCloseRelinkDialog,
             onConfirmRelink = onConfirmRelink

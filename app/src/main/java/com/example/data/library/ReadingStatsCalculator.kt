@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReadingDailyStatsEntity
 import com.example.data.local.ReadingHistoryEntity
+import com.example.model.AppLanguage
 import java.text.DateFormatSymbols
 import java.util.Calendar
 import java.util.Locale
@@ -48,10 +49,27 @@ data class ReadingStatsSummary(
 
 object ReadingStatsCalculator {
 
+    private val englishShortMonths = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
+
     private val spanishShortMonths = arrayOf(
         "Ene", "Feb", "Mar", "Abr", "May", "Jun",
         "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"
     )
+
+    fun formatMonthLabel(yearMonth: String, language: AppLanguage = AppLanguage.ENGLISH): String {
+        val monthPart = yearMonth.substringAfter('-', "").toIntOrNull() ?: return yearMonth
+        val idx = (monthPart - 1).coerceIn(0, 11)
+        val table = when (language) {
+            AppLanguage.SPANISH -> spanishShortMonths
+            AppLanguage.ENGLISH -> englishShortMonths
+        }
+        return table.getOrElse(idx) {
+            DateFormatSymbols(language.locale).shortMonths.getOrNull(idx).orEmpty()
+        }
+    }
 
     fun resolveSeriesName(book: ComicBookEntity): String? {
         if (book.seriesExcluded) return null
@@ -280,8 +298,8 @@ object ReadingStatsCalculator {
             val year = cal.get(Calendar.YEAR)
             val monthIdx = cal.get(Calendar.MONTH).coerceIn(0, 11)
             val ym = String.format(Locale.US, "%04d-%02d", year, monthIdx + 1)
-            val label = spanishShortMonths.getOrElse(monthIdx) {
-                DateFormatSymbols(Locale.forLanguageTag("es")).shortMonths.getOrNull(monthIdx).orEmpty()
+            val label = englishShortMonths.getOrElse(monthIdx) {
+                DateFormatSymbols(Locale.US).shortMonths.getOrNull(monthIdx).orEmpty()
             }
             result.add(
                 MonthlyReadingPoint(

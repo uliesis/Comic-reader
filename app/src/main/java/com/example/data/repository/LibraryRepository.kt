@@ -24,6 +24,8 @@ import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.data.local.ReadingDailyStatsEntity
 import com.example.data.local.ReadingHistoryEntity
+import com.example.R
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
@@ -33,6 +35,7 @@ import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanPreset
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -179,7 +182,7 @@ class LibraryRepository(context: Context) {
             if (singleBooksMissingCover.isNotEmpty()) {
                 backfillMissingCovers(
                     books = singleBooksMissingCover,
-                    folderLabel = "Imported files",
+                    folderLabel = AppLocaleManager.getString(appContext, R.string.folders_import_imported_files),
                     totalBooksInScope = singleBooksMissingCover.size,
                     emitProgress = { state, force ->
                         if (force || state.processedCount == state.totalCount) {
@@ -215,8 +218,8 @@ class LibraryRepository(context: Context) {
             emitThrottled(
                 ImportProgressState(
                     isImporting = true,
-                    folderName = "${folderStepPrefix}Scanning folder...",
-                    phaseLabel = "Listing files"
+                    folderName = "$folderStepPrefix${AppLocaleManager.getString(appContext, R.string.folders_import_scanning)}",
+                    phaseLabel = AppLocaleManager.getString(appContext, R.string.folders_import_listing)
                 ),
                 force = true
             )
@@ -227,9 +230,9 @@ class LibraryRepository(context: Context) {
                 emitThrottled(
                     ImportProgressState(
                         isImporting = true,
-                        folderName = "$folderStepPrefix${treeUri.lastPathSegment ?: "Folder"}",
+                        folderName = "$folderStepPrefix${treeUri.lastPathSegment ?: AppLocaleManager.getString(appContext, R.string.folders_import_folder_fallback)}",
                         discoveredCount = discoveredCount,
-                        phaseLabel = "Found $discoveredCount comics"
+                        phaseLabel = AppLocaleManager.getString(appContext, R.string.folders_import_found, discoveredCount)
                     )
                 )
             }
@@ -243,7 +246,7 @@ class LibraryRepository(context: Context) {
                     discoveredCount = scanResult.files.size,
                     processedCount = 0,
                     totalCount = scanResult.files.size,
-                    phaseLabel = "Saving library metadata"
+                    phaseLabel = AppLocaleManager.getString(appContext, R.string.folders_import_saving)
                 ),
                 force = true
             )
@@ -281,7 +284,12 @@ class LibraryRepository(context: Context) {
                                 discoveredCount = scanResult.files.size,
                                 processedCount = idx + 1,
                                 totalCount = scanResult.files.size,
-                                phaseLabel = "Preparing batch (${idx + 1}/${scanResult.files.size})"
+                                phaseLabel = AppLocaleManager.getString(
+                                    appContext,
+                                    R.string.folders_import_preparing_batch,
+                                    idx + 1,
+                                    scanResult.files.size
+                                )
                             )
                         )
                     }
@@ -405,7 +413,7 @@ class LibraryRepository(context: Context) {
                     discoveredCount = totalBooksInScope,
                     processedCount = index,
                     totalCount = total,
-                    phaseLabel = "Generating covers"
+                    phaseLabel = AppLocaleManager.getString(appContext, R.string.folders_import_generating_covers)
                 ),
                 index == 0
             )
@@ -424,7 +432,7 @@ class LibraryRepository(context: Context) {
                 discoveredCount = totalBooksInScope,
                 processedCount = total,
                 totalCount = total,
-                phaseLabel = "Generating covers"
+                phaseLabel = AppLocaleManager.getString(appContext, R.string.folders_import_generating_covers)
             ),
             true
         )
@@ -945,6 +953,7 @@ class LibraryRepository(context: Context) {
     suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) = prefsStore.setAutoUpdateWifiOnly(wifiOnly)
     suspend fun setLastUpdateCheckAtMs(timestampMs: Long) = prefsStore.setLastUpdateCheckAtMs(timestampMs)
     suspend fun setSkippedUpdateTag(tag: String) = prefsStore.setSkippedUpdateTag(tag)
+    suspend fun setAppLanguage(language: AppLanguage) = prefsStore.setAppLanguage(language)
 
     suspend fun moveBookToSeries(documentUri: String, targetSeriesName: String) {
         val trimmed = targetSeriesName.trim()

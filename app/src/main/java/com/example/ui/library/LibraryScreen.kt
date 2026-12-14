@@ -145,9 +145,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import androidx.annotation.StringRes
 import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
@@ -168,15 +170,16 @@ import kotlin.math.roundToInt
 
 enum class LibraryTab(
     val label: String,
+    @StringRes val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    READING("Reading", Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
-    LIBRARY("Library", Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
-    COLLECTION("Seguimiento", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
-    STATS("Estadísticas", Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats"),
-    FOLDERS("Folders", Icons.Filled.Folder, Icons.Outlined.FolderOpen, "nav_tab_folders")
+    READING("Reading", R.string.tab_reading, Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
+    LIBRARY("Library", R.string.tab_library, Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
+    COLLECTION("Collection", R.string.tab_collection, Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
+    STATS("Stats", R.string.tab_stats, Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats"),
+    FOLDERS("Folders", R.string.tab_folders, Icons.Filled.Folder, Icons.Outlined.FolderOpen, "nav_tab_folders")
 }
 
 @Composable
@@ -217,6 +220,7 @@ fun LibraryScreen(
     onAutoRotateWidePanelsChange: (Boolean) -> Unit,
     onPanelSwipeActionChange: (PanelSwipeAction) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit = {},
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
@@ -761,6 +765,7 @@ fun LibraryScreen(
             onAutoRotateWidePanelsChange = onAutoRotateWidePanelsChange,
             onPanelSwipeActionChange = onPanelSwipeActionChange,
             onThemeModeChange = onThemeModeChange,
+            onAppLanguageChange = onAppLanguageChange,
             onDoubleTapZoomChange = onDoubleTapZoomChange,
             onPageTurnAnimationChange = onPageTurnAnimationChange,
             onPanelTransitionAnimatedChange = onPanelTransitionAnimatedChange,
@@ -834,7 +839,7 @@ fun LibraryScreen(
     if (linkUiState.showPickGuideForSeries && linkUiState.linkingSeries != null) {
         AlertDialog(
             onDismissRequest = onDismissSeriesLinkDialogs,
-            title = { Text("Elegir guía para linkear") },
+            title = { Text(stringResource(R.string.dialog_pick_guide_title)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -843,7 +848,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Serie: ${linkUiState.linkingSeries.displayName}",
+                        text = stringResource(R.string.dialog_pick_guide_series_label, linkUiState.linkingSeries.displayName),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -892,7 +897,7 @@ fun LibraryScreen(
                     onClick = onDismissSeriesLinkDialogs,
                     modifier = Modifier.testTag("pick_guide_cancel_button")
                 ) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -944,7 +949,7 @@ private fun UpdateBackgroundBanner(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Descargando actualización $versionTag...",
+                    text = stringResource(R.string.update_banner_downloading, versionTag),
                     style = MaterialTheme.typography.labelMedium,
                     color = colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -952,7 +957,7 @@ private fun UpdateBackgroundBanner(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onCancel) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
             if (progress != null) {
@@ -978,6 +983,12 @@ private fun ImportProgressBanner(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val defaultPhase = stringResource(R.string.library_import_default_phase)
+    val foundSuffix = if (progress.totalCount <= 0 && progress.discoveredCount > 0) {
+        stringResource(R.string.library_import_found_suffix, progress.discoveredCount)
+    } else {
+        ""
+    }
     Surface(
         color = colorScheme.surfaceVariant,
         tonalElevation = 2.dp,
@@ -995,7 +1006,7 @@ private fun ImportProgressBanner(
                     if (progress.phaseLabel.isNotBlank()) {
                         append(progress.phaseLabel)
                     } else {
-                        append("Importing comics")
+                        append(defaultPhase)
                     }
                     if (progress.folderName.isNotBlank()) {
                         append(" • ")
@@ -1003,8 +1014,8 @@ private fun ImportProgressBanner(
                     }
                     if (progress.totalCount > 0) {
                         append(" (${progress.processedCount}/${progress.totalCount})")
-                    } else if (progress.discoveredCount > 0) {
-                        append(" (${progress.discoveredCount} found)")
+                    } else if (foundSuffix.isNotEmpty()) {
+                        append(foundSuffix)
                     }
                 }
                 Text(
@@ -1019,7 +1030,7 @@ private fun ImportProgressBanner(
                     onClick = onCancel,
                     modifier = Modifier.testTag("cancel_import_button")
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
             val fraction = progress.fraction
@@ -1224,13 +1235,13 @@ private fun SelectionActionTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "Cancel selection",
+                        contentDescription = stringResource(R.string.cd_cancel_selection),
                         tint = colorScheme.onSurface
                     )
                 }
 
                 Text(
-                    text = "$selectedCount selected",
+                    text = stringResource(R.string.library_selected_count, selectedCount),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,
@@ -1256,7 +1267,7 @@ private fun SelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Select all",
+                        text = stringResource(R.string.action_select_all),
                         maxLines = 1
                     )
                 }
@@ -1269,7 +1280,7 @@ private fun SelectionActionTopBar(
                         .testTag("selection_cancel_text_button")
                 ) {
                     Text(
-                        text = "Cancel",
+                        text = stringResource(R.string.action_cancel),
                         maxLines = 1
                     )
                 }
@@ -1301,7 +1312,7 @@ private fun SelectionActionTopBar(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Assign to series",
+                                text = stringResource(R.string.library_selection_assign_series),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1326,7 +1337,7 @@ private fun SelectionActionTopBar(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Borrar ($selectedCount)",
+                                text = stringResource(R.string.library_selection_delete_count, selectedCount),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1347,7 +1358,7 @@ private fun SelectionActionTopBar(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Remove series",
+                                text = stringResource(R.string.library_selection_remove_series),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1377,7 +1388,7 @@ private fun SelectionActionTopBar(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Assign to series",
+                                    text = stringResource(R.string.library_selection_assign_series),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1402,7 +1413,7 @@ private fun SelectionActionTopBar(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Borrar ($selectedCount)",
+                                    text = stringResource(R.string.library_selection_delete_count, selectedCount),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1424,7 +1435,7 @@ private fun SelectionActionTopBar(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Remove series",
+                                text = stringResource(R.string.library_selection_remove_series),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1471,13 +1482,17 @@ private fun SeriesSelectionActionTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
-                        contentDescription = "Cancelar selección de series",
+                        contentDescription = stringResource(R.string.cd_cancel_series_selection),
                         tint = colorScheme.onSurface
                     )
                 }
 
                 Text(
-                    text = if (selectedCount == 1) "1 serie seleccionada" else "$selectedCount series seleccionadas",
+                    text = if (selectedCount == 1) {
+                        stringResource(R.string.library_series_selected_one)
+                    } else {
+                        stringResource(R.string.library_series_selected_many, selectedCount)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,
@@ -1496,7 +1511,7 @@ private fun SeriesSelectionActionTopBar(
                         .testTag("series_selection_cancel_button")
                 ) {
                     Text(
-                        text = "Cancelar",
+                        text = stringResource(R.string.action_cancel),
                         maxLines = 1
                     )
                 }
@@ -1523,7 +1538,7 @@ private fun SeriesSelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Manga",
+                        text = stringResource(R.string.type_manga_short),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1544,7 +1559,7 @@ private fun SeriesSelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Cómic",
+                        text = stringResource(R.string.type_comic_short),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1569,7 +1584,7 @@ private fun SeriesSelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Eliminar",
+                        text = stringResource(R.string.action_delete),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1608,7 +1623,11 @@ private fun ReadingSelectionActionTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (selectedCount == 1) "1 cómic seleccionado" else "$selectedCount cómics seleccionados",
+                    text = if (selectedCount == 1) {
+                        stringResource(R.string.reading_selected_one)
+                    } else {
+                        stringResource(R.string.reading_selected_many, selectedCount)
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,
@@ -1627,7 +1646,7 @@ private fun ReadingSelectionActionTopBar(
                         .testTag("reading_selection_cancel_button")
                 ) {
                     Text(
-                        text = "Cancelar",
+                        text = stringResource(R.string.action_cancel),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -1655,7 +1674,7 @@ private fun ReadingSelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Reiniciar",
+                        text = stringResource(R.string.library_action_reset_progress),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1676,7 +1695,7 @@ private fun ReadingSelectionActionTopBar(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Marcar como leído",
+                        text = stringResource(R.string.library_action_mark_read),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1784,7 +1803,7 @@ private fun LibraryHomeContent(
             }
             else -> {
                 CompactLibraryHeader(
-                    title = "Library",
+                    title = stringResource(R.string.tab_library),
                     summaryText = null,
                     onOpenFoldersSheet = onOpenFoldersSheet,
                     onOpenPrefsSheet = onOpenPrefsSheet
@@ -1844,7 +1863,7 @@ private fun LibraryHomeContent(
                         onValueChange = onSearchQueryChange,
                         placeholder = {
                             Text(
-                                text = "Buscar en biblioteca...",
+                                text = stringResource(R.string.library_search_placeholder),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1864,7 +1883,7 @@ private fun LibraryHomeContent(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Limpiar búsqueda",
+                                        contentDescription = stringResource(R.string.cd_clear_search),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1923,9 +1942,9 @@ private fun LibraryHomeContent(
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyFilterNotice(
                                     text = if (state.searchQuery.isBlank()) {
-                                        "No matching series or volumes for the current filter."
+                                        stringResource(R.string.library_empty_filter_notice)
                                     } else {
-                                        "No hay resultados para \"${state.searchQuery}\"."
+                                        stringResource(R.string.library_empty_search_notice, state.searchQuery)
                                     }
                                 )
                             }
@@ -1991,6 +2010,11 @@ private fun LibraryGuideSectionHeader(
     onToggle: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val sectionTitle = if (section.isUnlinkedSection) {
+        stringResource(R.string.library_unlinked_section_title)
+    } else {
+        section.title
+    }
     Surface(
         onClick = onToggle,
         shape = RoundedCornerShape(12.dp),
@@ -2013,7 +2037,7 @@ private fun LibraryGuideSectionHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = section.title,
+                text = sectionTitle,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = colorScheme.onSurface,
@@ -2035,7 +2059,11 @@ private fun LibraryGuideSectionHeader(
             }
             Icon(
                 imageVector = if (section.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (section.isExpanded) "Colapsar ${section.title}" else "Expandir ${section.title}",
+                contentDescription = if (section.isExpanded) {
+                    stringResource(R.string.cd_collapse_section, sectionTitle)
+                } else {
+                    stringResource(R.string.cd_expand_section, sectionTitle)
+                },
                 tint = colorScheme.primary,
                 modifier = Modifier.size(22.dp)
             )
@@ -2172,7 +2200,7 @@ private fun SeriesFolderCoverTile(
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Outlined.Check,
-                                    contentDescription = "Selected ${series.displayName}",
+                                    contentDescription = stringResource(R.string.cd_selected_item, series.displayName),
                                     tint = colorScheme.onPrimary,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -2208,9 +2236,9 @@ private fun SeriesFolderCoverTile(
 
         Text(
             text = when {
-                series.finishedCount >= series.totalCount -> "${series.totalCount} issues • Completed"
-                pct > 0 -> "${series.totalCount} issues • $pct%"
-                else -> "${series.totalCount} issues"
+                series.finishedCount >= series.totalCount -> stringResource(R.string.library_series_issues_completed, series.totalCount)
+                pct > 0 -> stringResource(R.string.library_series_issues_percent, series.totalCount, pct)
+                else -> stringResource(R.string.library_series_issues_only, series.totalCount)
             },
             style = MaterialTheme.typography.labelSmall,
             color = colorScheme.onSurfaceVariant,
@@ -2289,7 +2317,13 @@ private fun SeriesDetailContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${series.totalCount} issues • $pct% read (${series.finishedCount}/${series.totalCount} finished)",
+                        text = stringResource(
+                            R.string.library_series_detail_summary,
+                            series.totalCount,
+                            pct,
+                            series.finishedCount,
+                            series.totalCount
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -2303,7 +2337,7 @@ private fun SeriesDetailContent(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Link,
-                        contentDescription = "Linkear serie con guía",
+                        contentDescription = stringResource(R.string.cd_link_series_guide),
                         tint = colorScheme.primary
                     )
                 }
@@ -2314,7 +2348,7 @@ private fun SeriesDetailContent(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Rename series",
+                        contentDescription = stringResource(R.string.cd_rename_series),
                         tint = colorScheme.primary
                     )
                 }
@@ -2380,11 +2414,7 @@ private fun FilterAndSortRow(
     var typeMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val typeOptions = remember { listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS) }
-    val activeTypeLabel = when (activeFilter) {
-        LibraryFilter.ALL -> "All"
-        LibraryFilter.MANGA -> "Manga"
-        LibraryFilter.COMICS -> "Comics"
-    }
+    val activeTypeLabel = stringResource(activeFilter.labelRes)
     val typeFilterActive = activeFilter != LibraryFilter.ALL
 
     Row(
@@ -2425,7 +2455,7 @@ private fun FilterAndSortRow(
                     )
                     Icon(
                         imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = "Filtrar por tipo de cómic",
+                        contentDescription = stringResource(R.string.cd_filter_comic_type),
                         tint = if (typeFilterActive) colorScheme.onPrimaryContainer else colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2437,16 +2467,11 @@ private fun FilterAndSortRow(
                 onDismissRequest = { typeMenuExpanded = false }
             ) {
                 typeOptions.forEach { option ->
-                    val optionLabel = when (option) {
-                        LibraryFilter.ALL -> "All"
-                        LibraryFilter.MANGA -> "Manga"
-                        LibraryFilter.COMICS -> "Comics"
-                    }
                     val isSelected = option == activeFilter
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = optionLabel,
+                                text = stringResource(option.labelRes),
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) colorScheme.primary else colorScheme.onSurface
                             )
@@ -2479,7 +2504,7 @@ private fun FilterAndSortRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = sortOrder.label,
+                        text = stringResource(sortOrder.labelRes),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.primary,
@@ -2488,7 +2513,7 @@ private fun FilterAndSortRow(
                     )
                     Icon(
                         imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = "Sort order",
+                        contentDescription = stringResource(R.string.cd_sort_order),
                         tint = colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -2503,7 +2528,7 @@ private fun FilterAndSortRow(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = order.label,
+                                text = stringResource(order.labelRes),
                                 fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
                                 color = if (order == sortOrder) colorScheme.primary else colorScheme.onSurface
                             )
@@ -2610,7 +2635,7 @@ private fun ComicBookCoverTile(
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Outlined.Check,
-                            contentDescription = "Selected ${book.title}",
+                            contentDescription = stringResource(R.string.cd_selected_item, book.title),
                             tint = colorScheme.onPrimary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -2634,7 +2659,7 @@ private fun ComicBookCoverTile(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreHoriz,
-                            contentDescription = "Options for ${book.title}",
+                            contentDescription = stringResource(R.string.cd_options_for, book.title),
                             tint = Color.White,
                             modifier = Modifier.size(16.dp)
                         )
@@ -2667,11 +2692,12 @@ private fun ComicBookCoverTile(
         )
 
         if (book.pageCount > 0 || book.currentPage > 0) {
+            val typeLabel = stringResource(type.labelRes)
             Text(
                 text = if (book.pageCount > 0) {
-                    "${type.label} • ${book.currentPage + 1}/${book.pageCount}"
+                    "$typeLabel • ${book.currentPage + 1}/${book.pageCount}"
                 } else {
-                    type.label
+                    typeLabel
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.onSurfaceVariant,
@@ -2709,7 +2735,7 @@ private fun ReadingTabContent(
             )
         } else {
             LibraryScreenHeader(
-                title = "Reading",
+                title = stringResource(R.string.tab_reading),
                 showRescan = false,
                 isScanning = state.isScanning,
                 onRescanFolders = {},
@@ -2755,12 +2781,12 @@ private fun ReadingTabContent(
                                     modifier = Modifier.size(48.dp)
                                 )
                                 Text(
-                                    text = "No Volumes in Progress",
+                                    text = stringResource(R.string.reading_empty_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "Open any comic or manga from your Library to track your reading progress here.",
+                                    text = stringResource(R.string.reading_empty_body),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -2770,7 +2796,7 @@ private fun ReadingTabContent(
                                     enabled = !isReadingSelectionMode,
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Browse Library")
+                                    Text(stringResource(R.string.action_browse_library))
                                 }
                             }
                         }
@@ -2778,7 +2804,7 @@ private fun ReadingTabContent(
                 } else {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            text = "Estás leyendo",
+                            text = stringResource(R.string.reading_now_section),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
@@ -2804,7 +2830,11 @@ private fun ReadingTabContent(
 
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            text = "${state.readingBooks.size} active ${if (state.readingBooks.size == 1) "volume" else "volumes"}",
+                            text = if (state.readingBooks.size == 1) {
+                                stringResource(R.string.reading_active_volume_one)
+                            } else {
+                                stringResource(R.string.reading_active_volume_many, state.readingBooks.size)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2842,7 +2872,7 @@ private fun FoldersTabContent(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         LibraryScreenHeader(
-            title = "Folders",
+            title = stringResource(R.string.tab_folders),
             showRescan = state.folders.isNotEmpty(),
             isScanning = state.isScanning,
             onRescanFolders = onRescanFolders,
@@ -2908,7 +2938,7 @@ private fun FoldersTabContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Linked Folders (${state.folders.size})",
+                        text = stringResource(R.string.folders_linked_count_header, state.folders.size),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -2932,7 +2962,7 @@ private fun FoldersTabContent(
             if (state.folders.isEmpty()) {
                 item {
                     EmptyFilterNotice(
-                        text = "No folders linked yet. Tap \"Link Folder\" to discover your local CBZ, CBR, and PDF files."
+                        text = stringResource(R.string.folders_empty_hint_tab)
                     )
                 }
             } else {
@@ -2962,7 +2992,11 @@ private fun FoldersTabContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${folder.fileCount} ${if (folder.fileCount == 1) "archive" else "archives"}",
+                                    text = if (folder.fileCount == 1) {
+                                        stringResource(R.string.folders_archive_single)
+                                    } else {
+                                        stringResource(R.string.folders_archive_plural, folder.fileCount)
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2973,7 +3007,7 @@ private fun FoldersTabContent(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Unlink ${folder.displayName}",
+                                    contentDescription = stringResource(R.string.cd_unlink_folder, folder.displayName),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -3027,6 +3061,7 @@ private fun FloatingBottomNavigationPill(
                         .heightIn(min = 52.dp)
                         .testTag(tab.testTag)
                 ) {
+                    val tabLabel = stringResource(tab.labelRes)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3036,12 +3071,12 @@ private fun FloatingBottomNavigationPill(
                     ) {
                         Icon(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
+                            contentDescription = tabLabel,
                             tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(21.dp)
                         )
                         Text(
-                            text = tab.label,
+                            text = tabLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
@@ -3090,7 +3125,7 @@ private fun QuickDefaultsStrip(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Default Reading Setup",
+                text = stringResource(R.string.folders_default_reading_setup),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -3100,7 +3135,7 @@ private fun QuickDefaultsStrip(
             ) {
                 ModePillButton(
                     selected = defaultMode == ReadingMode.FULL_PAGE,
-                    label = "Normal",
+                    label = stringResource(ReadingMode.FULL_PAGE.shortLabelRes),
                     icon = Icons.Outlined.FitScreen,
                     onClick = { onModeChange(ReadingMode.FULL_PAGE) },
                     modifier = Modifier
@@ -3109,7 +3144,7 @@ private fun QuickDefaultsStrip(
                 )
                 ModePillButton(
                     selected = defaultMode == ReadingMode.PANEL_BY_PANEL,
-                    label = "Panel",
+                    label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
                     icon = Icons.Outlined.ViewCarousel,
                     onClick = { onModeChange(ReadingMode.PANEL_BY_PANEL) },
                     modifier = Modifier
@@ -3123,7 +3158,7 @@ private fun QuickDefaultsStrip(
             ) {
                 ModePillButton(
                     selected = defaultType == ComicType.COMIC,
-                    label = "Comic (L→R)",
+                    label = stringResource(ComicType.COMIC.fullLabelRes),
                     icon = Icons.Outlined.MenuBook,
                     onClick = { onTypeChange(ComicType.COMIC) },
                     modifier = Modifier
@@ -3132,7 +3167,7 @@ private fun QuickDefaultsStrip(
                 )
                 ModePillButton(
                     selected = defaultType == ComicType.MANGA,
-                    label = "Manga (R→L)",
+                    label = stringResource(ComicType.MANGA.fullLabelRes),
                     icon = Icons.Outlined.AutoStories,
                     onClick = { onTypeChange(ComicType.MANGA) },
                     modifier = Modifier
@@ -3260,7 +3295,7 @@ private fun ContinueReadingCard(
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Outlined.Check,
-                                contentDescription = "Selected ${book.title}",
+                                contentDescription = stringResource(R.string.cd_selected_item, book.title),
                                 tint = colorScheme.onPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -3273,7 +3308,7 @@ private fun ContinueReadingCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "CONTINUE READING",
+                    text = stringResource(R.string.reading_continue_label_caps),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.primary
                 )
@@ -3284,7 +3319,7 @@ private fun ContinueReadingCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${mode.label} • ${type.label} (${type.readingDirection.arrowLabel})",
+                    text = "${stringResource(mode.labelRes)} • ${stringResource(type.labelRes)} (${type.readingDirection.arrowLabel})",
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -3303,7 +3338,11 @@ private fun ContinueReadingCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Page ${book.currentPage + 1} / ${book.pageCount.coerceAtLeast(1)}",
+                        text = stringResource(
+                            R.string.library_page_progress,
+                            book.currentPage + 1,
+                            book.pageCount.coerceAtLeast(1)
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -3315,7 +3354,7 @@ private fun ContinueReadingCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Tune,
-                                    contentDescription = "Configure ${book.title}",
+                                    contentDescription = stringResource(R.string.cd_configure_item, book.title),
                                     tint = colorScheme.primary
                                 )
                             }
@@ -3337,7 +3376,7 @@ private fun ContinueReadingCard(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Resume",
+                                        text = stringResource(R.string.reading_resume_button),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = colorScheme.onPrimary
                                     )
@@ -3476,7 +3515,7 @@ private fun EmptyLibraryState(
             )
 
             Text(
-                text = if (hasLinkedFolders) "No CBZ, CBR or PDF Files Found" else stringResource(R.string.empty_library_title),
+                text = if (hasLinkedFolders) stringResource(R.string.empty_library_linked_no_files) else stringResource(R.string.empty_library_title),
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center
             )

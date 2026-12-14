@@ -1,9 +1,11 @@
 package com.example.ui.collection
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.archive.NaturalOrderComparator
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ReadingGuideEntity
@@ -14,6 +16,7 @@ import com.example.model.CollectionReadFilter
 import com.example.model.CollectionReadingFilter
 import com.example.model.CollectionStatus
 import com.example.model.IssueNumberUtils
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +44,8 @@ data class CollectionPublisherNode(
     val publisherName: String,
     val guideNodes: List<CollectionGuideNode>,
     val totalComicsCount: Int,
-    val isExpanded: Boolean
+    val isExpanded: Boolean,
+    val isNoPublisher: Boolean = false
 )
 
 @Immutable
@@ -63,6 +67,9 @@ class CollectionViewModel(
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, CollectionRepository(application))
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(getApplication(), resId, *args)
 
     private val readFilter = MutableStateFlow(CollectionReadFilter.HIDE_READ)
     private val readingFilter = MutableStateFlow(CollectionReadingFilter.ALL)
@@ -229,7 +236,7 @@ class CollectionViewModel(
                 customCoverUrl = customCoverUrl
             )
             showAddComicDialog.value = false
-            statusMessage.value = "Cómic añadido a la colección"
+            statusMessage.value = str(R.string.msg_collection_added)
         }
     }
 
@@ -256,7 +263,7 @@ class CollectionViewModel(
                 customCoverUrl = customCoverUrl
             )
             editingComicId.value = null
-            statusMessage.value = "Cambios guardados"
+            statusMessage.value = str(R.string.msg_collection_saved)
         }
     }
 
@@ -264,7 +271,7 @@ class CollectionViewModel(
         viewModelScope.launch {
             repository.deleteComic(comicId)
             editingComicId.value = null
-            statusMessage.value = "Cómic eliminado de la colección"
+            statusMessage.value = str(R.string.msg_collection_deleted)
         }
     }
 
@@ -273,8 +280,11 @@ class CollectionViewModel(
     }
 
     companion object {
+        private const val NO_PUBLISHER_KEY = "__no_publisher__"
+
         private data class PublisherAccumulator(
             var displayName: String,
+            val isNoPublisher: Boolean = false,
             val guideNodes: MutableList<CollectionGuideNode> = mutableListOf()
         )
 
@@ -324,9 +334,13 @@ class CollectionViewModel(
             val byPublisher = LinkedHashMap<String, PublisherAccumulator>()
 
             fun getPublisherAccumulator(rawPublisher: String): Pair<String, PublisherAccumulator> {
-                val display = rawPublisher.trim().ifBlank { "Sin editorial" }
-                val key = display.lowercase()
-                val acc = byPublisher.getOrPut(key) { PublisherAccumulator(displayName = display) }
+                val trimmed = rawPublisher.trim()
+                val isMissing = trimmed.isBlank()
+                val display = if (isMissing) "No publisher" else trimmed
+                val key = if (isMissing) NO_PUBLISHER_KEY else trimmed.lowercase()
+                val acc = byPublisher.getOrPut(key) {
+                    PublisherAccumulator(displayName = display, isNoPublisher = isMissing)
+                }
                 return key to acc
             }
 
@@ -399,11 +413,12 @@ class CollectionViewModel(
                 val unlinkedBuckets = LinkedHashMap<String, MutableList<CollectionComicEntity>>()
                 val unlinkedDisplayNames = HashMap<String, Pair<String, String>>()
                 for (comic in unlinkedFiltered) {
-                    val pubDisplay = comic.publisher.trim().ifBlank { "Sin editorial" }
+                    val pubRaw = comic.publisher.trim()
+                    val pubKeyPart = if (pubRaw.isBlank()) NO_PUBLISHER_KEY else pubRaw.lowercase()
                     val seriesDisplay = comic.seriesName.trim().ifBlank { comic.title }
-                    val bucketKey = "${pubDisplay.lowercase()}|${seriesDisplay.lowercase()}"
+                    val bucketKey = "$pubKeyPart|${seriesDisplay.lowercase()}"
                     unlinkedBuckets.getOrPut(bucketKey) { mutableListOf() }.add(comic)
-                    unlinkedDisplayNames.putIfAbsent(bucketKey, pubDisplay to seriesDisplay)
+                    unlinkedDisplayNames.putIfAbsent(bucketKey, pubRaw to seriesDisplay)
                 }
 
                 for ((bucketKey, bucketComics) in unlinkedBuckets) {
@@ -449,7 +464,8 @@ class CollectionViewModel(
                         publisherName = acc.displayName,
                         guideNodes = sortedGuides,
                         totalComicsCount = sortedGuides.sumOf { it.totalCount },
-                        isExpanded = pubKey in expandedPublisherKeys
+                        isExpanded = pubKey in expandedPublisherKeys,
+                        isNoPublisher = acc.isNoPublisher
                     )
                 }
         }

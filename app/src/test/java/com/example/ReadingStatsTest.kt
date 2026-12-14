@@ -428,7 +428,7 @@ class ReadingStatsTest {
         // 6 months ending 2026-05 -> Dec, Jan, Feb, Mar, Apr, May
         assertEquals(6, summary.lastSixMonths.size)
         assertEquals("2025-12", summary.lastSixMonths[0].yearMonth)
-        assertEquals("Dic", summary.lastSixMonths[0].label)
+        assertEquals("Dec", summary.lastSixMonths[0].label)
         assertEquals(30, summary.lastSixMonths[0].pagesRead)
         assertEquals(1, summary.lastSixMonths[0].finishedComics)
 

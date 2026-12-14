@@ -1,16 +1,18 @@
 package com.example.ui.explore
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.local.CollectionComicEntity
-import com.example.data.remote.MissingComicVineApiKeyException
 import com.example.data.repository.CollectionRepository
 import com.example.model.ExploreSource
 import com.example.model.IssueNumberUtils
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
+import com.example.ui.i18n.AppLocaleManager
 import com.example.ui.library.LibraryDisplayItem
 import com.example.ui.library.LibraryFilter
 import com.example.ui.library.LibrarySortOrder
@@ -65,6 +67,9 @@ class ExploreViewModel(
 
     constructor(application: Application) : this(application, CollectionRepository(application))
 
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(getApplication(), resId, *args)
+
     private val internalState = MutableStateFlow(ExploreUiState())
     private val rawSeriesDetailIssues = MutableStateFlow<List<RemoteIssueItem>>(emptyList())
 
@@ -118,7 +123,7 @@ class ExploreViewModel(
         if (current.selectedSource == ExploreSource.COMIC_VINE && !repository.hasComicVineApiKey()) {
             internalState.update {
                 it.copy(
-                    searchError = MissingComicVineApiKeyException.MESSAGE,
+                    searchError = str(R.string.comic_vine_missing_key_message),
                     searchResults = emptyList(),
                     hasSearched = false
                 )
@@ -150,7 +155,7 @@ class ExploreViewModel(
                     it.copy(
                         isSearching = false,
                         searchResults = emptyList(),
-                        searchError = e.localizedMessage ?: "No se pudo completar la búsqueda"
+                        searchError = e.localizedMessage ?: str(R.string.msg_explore_search_failed)
                     )
                 }
             }
@@ -190,7 +195,7 @@ class ExploreViewModel(
                 internalState.update {
                     it.copy(
                         isLoadingDetail = false,
-                        detailError = e.localizedMessage ?: "No se pudieron cargar los números de la serie"
+                        detailError = e.localizedMessage ?: str(R.string.msg_explore_detail_failed)
                     )
                 }
             }
@@ -313,7 +318,7 @@ class ExploreViewModel(
                 internalState.update {
                     it.copy(
                         showAskLinkPrompt = false,
-                        statusMessage = "No tienes series en tu biblioteca local"
+                        statusMessage = str(R.string.msg_explore_no_local_series)
                     )
                 }
             } else {
@@ -389,16 +394,16 @@ class ExploreViewModel(
                 val msg = buildString {
                     append(
                         if (result.importedCount == 1) {
-                            "1 número añadido a Colección (Digital)"
+                            str(R.string.msg_explore_imported_single)
                         } else {
-                            "${result.importedCount} números añadidos a Colección (Digital)"
+                            str(R.string.msg_explore_imported_plural, result.importedCount)
                         }
                     )
                     if (result.linkedCount > 0) {
-                        append(" • ${result.linkedCount} linkeados a la biblioteca")
+                        append(str(R.string.msg_explore_imported_linked_suffix, result.linkedCount))
                     }
                     if (createGuide && result.createdGuideId != null) {
-                        append(" y guía de lectura creada")
+                        append(str(R.string.msg_explore_imported_guide_suffix))
                     }
                 }
                 internalState.update {
@@ -411,7 +416,7 @@ class ExploreViewModel(
                 internalState.update {
                     it.copy(
                         isImporting = false,
-                        statusMessage = e.localizedMessage ?: "Error al importar los números"
+                        statusMessage = e.localizedMessage ?: str(R.string.msg_explore_import_failed)
                     )
                 }
             }

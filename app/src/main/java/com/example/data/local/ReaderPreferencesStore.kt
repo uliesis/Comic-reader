@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.LibraryViewMode
@@ -50,7 +51,8 @@ data class ReaderPreferences(
     val autoUpdateWifiOnly: Boolean = false,
     val lastUpdateCheckAtMs: Long = 0L,
     val skippedUpdateTag: String = "",
-    val statsResetV2Completed: Boolean = false
+    val statsResetV2Completed: Boolean = false,
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -79,6 +81,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val LAST_UPDATE_CHECK_AT_MS = longPreferencesKey("last_update_check_at_ms")
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
         val STATS_RESET_V2_COMPLETED = booleanPreferencesKey("stats_reset_v2_completed")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -125,7 +128,10 @@ class ReaderPreferencesStore(private val context: Context) {
             autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false,
             lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
             skippedUpdateTag = prefs[Keys.SKIPPED_UPDATE_TAG] ?: "",
-            statsResetV2Completed = prefs[Keys.STATS_RESET_V2_COMPLETED] ?: false
+            statsResetV2Completed = prefs[Keys.STATS_RESET_V2_COMPLETED] ?: false,
+            appLanguage = prefs[Keys.APP_LANGUAGE]
+                ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
+                ?: AppLanguage.ENGLISH
         )
     }
 
@@ -206,5 +212,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setStatsResetV2Completed(completed: Boolean) {
         context.dataStore.edit { it[Keys.STATS_RESET_V2_COMPLETED] = completed }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
     }
 }

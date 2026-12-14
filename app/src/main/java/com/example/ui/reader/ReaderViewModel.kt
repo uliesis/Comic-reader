@@ -3,9 +3,11 @@ package com.example.ui.reader
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.archive.OpenedBookSession
 import com.example.data.library.ReadingSessionTimeTracker
 import com.example.data.library.ReadingStatsCalculator
@@ -23,6 +25,7 @@ import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +90,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = LibraryRepository(application)
     private val detector = PanelAndBubbleDetector(application)
     private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(getApplication(), resId, *args)
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
@@ -328,7 +334,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 _uiState.update {
                     it.copy(
-                        title = book?.title ?: "Comic Volume",
+                        title = book?.title ?: str(R.string.reader_default_title),
                         format = session.detectedFormat.name,
                         readingMode = initialMode,
                         comicType = initialType,
@@ -375,7 +381,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Failed to open archive."
+                        errorMessage = e.localizedMessage ?: str(R.string.reader_err_open_archive)
                     )
                 }
             }
@@ -481,7 +487,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     isLoading = false,
                     isAnalyzing = false,
-                    errorMessage = e.localizedMessage ?: "Failed to render page ${safePage + 1}."
+                    errorMessage = e.localizedMessage ?: str(R.string.reader_err_render_page, safePage + 1)
                 )
             }
         }
@@ -819,8 +825,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         setReadingMode(targetMode)
         val banner = when (targetMode) {
-            ReadingMode.FULL_PAGE -> "Full Page"
-            ReadingMode.PANEL_BY_PANEL -> "Panel by Panel"
+            ReadingMode.FULL_PAGE -> str(R.string.mode_full_page)
+            ReadingMode.PANEL_BY_PANEL -> str(R.string.mode_panel_by_panel)
         }
         _uiState.update { it.copy(directionToastMessage = banner) }
     }
@@ -829,7 +835,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.comicType == type) return
 
-        val banner = "${type.label} • Ordered ${type.readingDirection.description} (${type.readingDirection.arrowLabel})"
+        val banner = str(
+            R.string.reader_banner_direction,
+            str(type.labelRes),
+            str(type.readingDirection.descriptionRes),
+            type.readingDirection.arrowLabel
+        )
         _uiState.update {
             it.copy(
                 comicType = type,
@@ -1010,10 +1021,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 if (saved) {
                     it.copy(
                         hasCustomCover = true,
-                        directionToastMessage = "Page $pageNum set as library cover"
+                        directionToastMessage = str(R.string.reader_toast_cover_set, pageNum)
                     )
                 } else {
-                    it.copy(directionToastMessage = "Couldn't update cover")
+                    it.copy(directionToastMessage = str(R.string.reader_toast_cover_failed))
                 }
             }
         }
@@ -1029,7 +1040,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     hasCustomCover = false,
-                    directionToastMessage = "Cover restored to Page 1"
+                    directionToastMessage = str(R.string.reader_toast_cover_reset)
                 )
             }
         }
@@ -1261,7 +1272,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         if (!state.hasPendingRedetectClear && cleanedPanels.isEmpty()) {
             _uiState.update {
-                it.copy(directionToastMessage = "Add at least one panel or tap Redetect")
+                it.copy(directionToastMessage = str(R.string.reader_toast_need_panel))
             }
             return
         }
@@ -1316,9 +1327,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         hasPendingRedetectClear = false,
                         isRedetectingPanels = false,
                         directionToastMessage = if (clearCustom) {
-                            "Panels reset to auto-detect"
+                            str(R.string.reader_toast_panels_reset)
                         } else {
-                            "Panels saved (${rebuilt.panels.size})"
+                            str(R.string.reader_toast_panels_saved, rebuilt.panels.size)
                         }
                     )
                 }
@@ -1329,7 +1340,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isRedetectingPanels = false,
-                        directionToastMessage = e.localizedMessage ?: "Failed to save panels"
+                        directionToastMessage = e.localizedMessage ?: str(R.string.reader_toast_panels_save_failed)
                     )
                 }
             }

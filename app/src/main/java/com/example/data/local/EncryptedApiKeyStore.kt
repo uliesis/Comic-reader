@@ -148,9 +148,9 @@ class EncryptedApiKeyStore(
         fun buildMaskedHint(rawKey: String?): String? {
             val clean = rawKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             return if (clean.length >= 8) {
-                "Guardada (••••${clean.takeLast(4)})"
+                "Saved (••••${clean.takeLast(4)})"
             } else {
-                "Guardada (••••)"
+                "Saved (••••)"
             }
         }
 

@@ -138,7 +138,7 @@ class UiRefactorLogicTest {
         )
 
         val unlinkedSection = sections[1]
-        assertEquals("Sin guía de lectura", unlinkedSection.title)
+        assertEquals("No reading guide", unlinkedSection.title)
         assertTrue(unlinkedSection.isUnlinkedSection)
         assertFalse(unlinkedSection.isExpanded)
         assertEquals(1, unlinkedSection.items.size)

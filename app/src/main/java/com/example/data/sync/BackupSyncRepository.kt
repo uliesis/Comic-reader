@@ -272,15 +272,15 @@ class BackupSyncRepository(
         expectedSizeBytes: Long? = null
     ): FullBackupImportSummary = withContext(Dispatchers.IO) {
         if (!file.exists() || !file.isFile || file.length() <= 0L) {
-            throw IOException("El archivo de respaldo está vacío o no existe")
+            throw IOException("Backup file is empty or does not exist")
         }
         if (expectedSizeBytes != null && expectedSizeBytes > 0L && file.length() != expectedSizeBytes) {
-            throw IOException("El archivo de respaldo llegó incompleto")
+            throw IOException("Backup file arrived incomplete")
         }
         if (!expectedSha256.isNullOrBlank()) {
             val actualHash = NearbyPermissionUtils.sha256OfFile(file)
             if (!actualHash.equals(expectedSha256, ignoreCase = true)) {
-                throw IOException("El archivo de respaldo está dañado o incompleto")
+                throw IOException("Backup file is corrupted or incomplete")
             }
         }
 
@@ -841,24 +841,24 @@ class BackupSyncRepository(
         destinationFolderTreeUri: Uri?
     ): SingleComicImportResult = withContext(Dispatchers.IO) {
         if (!jsonFile.exists() || jsonFile.length() <= 0L) {
-            throw IOException("Falta el archivo de información del cómic")
+            throw IOException("Comic info file is missing")
         }
         if (!expectedJsonSha256.isNullOrBlank()) {
             val actualJsonHash = NearbyPermissionUtils.sha256OfFile(jsonFile)
             if (!actualJsonHash.equals(expectedJsonSha256, ignoreCase = true)) {
-                throw IOException("La información del cómic llegó incompleta o dañada")
+                throw IOException("Comic info arrived incomplete or corrupted")
             }
         }
         val payload = SyncBackupJsonCodec.decodeSingleComic(jsonFile.readText(Charsets.UTF_8))
 
         if (receivedComicTempFile != null) {
             if (!receivedComicTempFile.exists() || receivedComicTempFile.length() <= 0L) {
-                throw IOException("El archivo del cómic llegó vacío")
+                throw IOException("Comic file arrived empty")
             }
             if (!expectedComicSha256.isNullOrBlank()) {
                 val actualComicHash = NearbyPermissionUtils.sha256OfFile(receivedComicTempFile)
                 if (!actualComicHash.equals(expectedComicSha256, ignoreCase = true)) {
-                    throw IOException("El archivo del cómic llegó corrupto o incompleto")
+                    throw IOException("Comic file arrived corrupted or incomplete")
                 }
             }
         }
@@ -877,9 +877,9 @@ class BackupSyncRepository(
             mergeExistingBookKeepingLatestProgress(existingBook, payload.book)
         } else {
             val sourceTemp = receivedComicTempFile
-                ?: throw IOException("No se recibió el archivo del cómic y tampoco existe en este teléfono")
+                ?: throw IOException("Comic file was not received and does not exist on this device")
             val destUri = destinationFolderTreeUri
-                ?: throw IOException("No se eligió carpeta de destino para guardar el cómic")
+                ?: throw IOException("No destination folder selected to save the comic")
 
             val savedDocUri = copyTempFileIntoSafFolder(
                 tempFile = sourceTemp,
@@ -893,7 +893,7 @@ class BackupSyncRepository(
             // Ensure destination folder is registered in linked_folders
             val folderUriStr = destUri.toString()
             val existingFolder = libraryDao.getAllFoldersOnce().firstOrNull { it.treeUri == folderUriStr }
-            val folderName = DocumentFile.fromTreeUri(appContext, destUri)?.name ?: "Carpeta recibida"
+            val folderName = DocumentFile.fromTreeUri(appContext, destUri)?.name ?: "Received folder"
             val folderBooksCount = libraryDao.getBooksForFolderOnce(folderUriStr).size + 1
             libraryDao.upsertFolder(
                 LinkedFolderEntity(

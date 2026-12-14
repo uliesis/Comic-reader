@@ -76,9 +76,9 @@ import com.example.data.library.PeriodReadingTotals
 import com.example.data.library.ReadingStatsCalculator
 import com.example.data.library.TopSeriesStats
 import com.example.data.local.ReadingHistoryEntity
+import com.example.ui.i18n.LocalAppLanguage
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +97,10 @@ fun ReadingStatsScreen(
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     val summary = state.summary
-    val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.forLanguageTag("es")) }
+    val appLanguage = LocalAppLanguage.current
+    val dateFormatter = remember(appLanguage) {
+        DateFormat.getDateInstance(DateFormat.MEDIUM, appLanguage.locale)
+    }
 
     Scaffold(
         contentWindowInsets = if (onBack != null) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
@@ -196,8 +199,8 @@ fun ReadingStatsScreen(
 
                     item(key = "chart_pages") {
                         MonthlyBarChartCard(
-                            title = "Páginas leídas por mes",
-                            subtitle = "Últimos 6 meses",
+                            title = stringResource(R.string.stats_chart_pages_title),
+                            subtitle = stringResource(R.string.stats_section_last_6_months),
                             points = summary.lastSixMonths,
                             valueSelector = { it.pagesRead },
                             barColor = if (eInk) eInkInk else colorScheme.primary,
@@ -212,8 +215,8 @@ fun ReadingStatsScreen(
 
                     item(key = "chart_finished") {
                         MonthlyBarChartCard(
-                            title = "Cómics terminados por mes",
-                            subtitle = "Últimos 6 meses",
+                            title = stringResource(R.string.stats_chart_comics_title),
+                            subtitle = stringResource(R.string.stats_section_last_6_months),
                             points = summary.lastSixMonths,
                             valueSelector = { it.finishedComics },
                             barColor = if (eInk) eInkInk else colorScheme.secondary,
@@ -236,7 +239,7 @@ fun ReadingStatsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Historial de lectura",
+                                    text = stringResource(R.string.stats_section_history),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (eInk) eInkInk else colorScheme.onBackground
@@ -287,13 +290,13 @@ fun ReadingStatsScreen(
             textContentColor = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
             title = {
                 Text(
-                    text = "¿Borrar estadísticas?",
+                    text = stringResource(R.string.stats_clear_dialog_title),
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    text = "Se eliminará todo tu historial de lectura, páginas leídas, tiempo acumulado, rachas y cómics terminados (incluidos los borrados). Esta acción no se puede deshacer."
+                    text = stringResource(R.string.stats_clear_dialog_body_full)
                 )
             },
             confirmButton = {
@@ -315,7 +318,7 @@ fun ReadingStatsScreen(
                     },
                     modifier = Modifier.testTag("confirm_clear_stats_button")
                 ) {
-                    Text("Borrar")
+                    Text(stringResource(R.string.stats_clear_confirm))
                 }
             },
             dismissButton = {
@@ -324,7 +327,7 @@ fun ReadingStatsScreen(
                     modifier = Modifier.testTag("cancel_clear_stats_button")
                 ) {
                     Text(
-                        text = "Cancelar",
+                        text = stringResource(R.string.action_cancel),
                         color = if (eInk) eInkInk else colorScheme.onSurface
                     )
                 }
@@ -362,13 +365,13 @@ private fun EmptyStatsCard(
                 modifier = Modifier.size(44.dp)
             )
             Text(
-                text = "Aún no hay estadísticas",
+                text = stringResource(R.string.stats_empty_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (eInk) eInkInk else colorScheme.onSurface
             )
             Text(
-                text = "Abre un cómic y pasa páginas para registrar tu tiempo real de lectura, racha diaria y progreso mensual.",
+                text = stringResource(R.string.stats_empty_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -394,7 +397,7 @@ private fun OverviewMetricsGrid(
         ) {
             MetricTile(
                 icon = Icons.Outlined.CheckCircleOutline,
-                label = "Cómics terminados",
+                label = stringResource(R.string.stats_card_finished_comics),
                 value = finishedComics.toString(),
                 eInk = eInk,
                 eInkInk = eInkInk,
@@ -403,7 +406,7 @@ private fun OverviewMetricsGrid(
             )
             MetricTile(
                 icon = Icons.AutoMirrored.Outlined.MenuBook,
-                label = "Páginas leídas",
+                label = stringResource(R.string.stats_card_pages),
                 value = totalPages.toString(),
                 eInk = eInk,
                 eInkInk = eInkInk,
@@ -417,7 +420,7 @@ private fun OverviewMetricsGrid(
         ) {
             MetricTile(
                 icon = Icons.Outlined.Schedule,
-                label = "Tiempo leído",
+                label = stringResource(R.string.stats_card_time_read),
                 value = ReadingStatsCalculator.formatDuration(totalTimeMs),
                 eInk = eInk,
                 eInkInk = eInkInk,
@@ -426,8 +429,12 @@ private fun OverviewMetricsGrid(
             )
             MetricTile(
                 icon = Icons.Outlined.LocalFireDepartment,
-                label = "Racha leyendo",
-                value = if (streakDays == 1) "1 día" else "$streakDays días",
+                label = stringResource(R.string.stats_card_streak_reading),
+                value = if (streakDays == 1) {
+                    stringResource(R.string.stats_streak_days_one)
+                } else {
+                    stringResource(R.string.stats_streak_days_many, streakDays)
+                },
                 eInk = eInk,
                 eInkInk = eInkInk,
                 eInkPaper = eInkPaper,
@@ -498,7 +505,7 @@ private fun PeriodTotalsRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         PeriodCard(
-            title = "Este mes",
+            title = stringResource(R.string.stats_this_month),
             totals = thisMonth,
             eInk = eInk,
             eInkInk = eInkInk,
@@ -506,7 +513,7 @@ private fun PeriodTotalsRow(
             modifier = Modifier.weight(1f)
         )
         PeriodCard(
-            title = "Este año",
+            title = stringResource(R.string.stats_this_year),
             totals = thisYear,
             eInk = eInk,
             eInkInk = eInkInk,
@@ -548,19 +555,19 @@ private fun PeriodCard(
                 color = if (eInk) eInkInk else colorScheme.outlineVariant
             )
             PeriodStatLine(
-                label = "Terminados",
+                label = stringResource(R.string.stats_period_finished),
                 value = totals.finishedComics.toString(),
                 eInk = eInk,
                 eInkInk = eInkInk
             )
             PeriodStatLine(
-                label = "Páginas",
+                label = stringResource(R.string.stats_period_pages),
                 value = totals.pagesRead.toString(),
                 eInk = eInk,
                 eInkInk = eInkInk
             )
             PeriodStatLine(
-                label = "Tiempo",
+                label = stringResource(R.string.stats_period_time),
                 value = ReadingStatsCalculator.formatDuration(totals.readingTimeMs),
                 eInk = eInk,
                 eInkInk = eInkInk
@@ -638,7 +645,7 @@ private fun TopSeriesCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Serie con más lectura",
+                    text = stringResource(R.string.stats_top_series_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (eInk) eInkInk else colorScheme.primary
                 )
@@ -650,12 +657,18 @@ private fun TopSeriesCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val pagesPart = stringResource(R.string.stats_top_series_pages_only, topSeries.totalPagesRead)
+                val finishedPart = stringResource(
+                    R.string.stats_top_series_finished_pair,
+                    topSeries.finishedCount,
+                    topSeries.comicsCount
+                )
                 val details = buildString {
-                    append("${topSeries.totalPagesRead} págs")
+                    append(pagesPart)
                     if (topSeries.totalReadingTimeMs > 0L) {
                         append(" • ${ReadingStatsCalculator.formatDuration(topSeries.totalReadingTimeMs)}")
                     }
-                    append(" • ${topSeries.finishedCount}/${topSeries.comicsCount} terminados")
+                    append(" • $finishedPart")
                 }
                 Text(
                     text = details,
@@ -800,13 +813,14 @@ private fun MonthlyBarChartCard(
             }
 
             // Month labels row below baseline
+            val currentLanguage = LocalAppLanguage.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 for (pt in points) {
                     Text(
-                        text = pt.label,
+                        text = ReadingStatsCalculator.formatMonthLabel(pt.yearMonth, currentLanguage),
                         style = MaterialTheme.typography.labelSmall,
                         color = mutedTextColor,
                         textAlign = TextAlign.Center,
@@ -875,7 +889,7 @@ private fun HistoryEntryCard(
                         border = BorderStroke(1.dp, if (eInk) eInkInk else colorScheme.outlineVariant)
                     ) {
                         Text(
-                            text = "Borrado",
+                            text = stringResource(R.string.stats_history_deleted_badge),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -886,7 +900,7 @@ private fun HistoryEntryCard(
 
             if (!entry.seriesName.isNullOrBlank()) {
                 Text(
-                    text = "Serie: ${entry.seriesName}",
+                    text = stringResource(R.string.stats_history_series_label, entry.seriesName),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -894,12 +908,13 @@ private fun HistoryEntryCard(
                 )
             }
 
+            val pagesText = if (entry.totalPages > 0) {
+                stringResource(R.string.stats_history_pages_total, entry.pagesRead, entry.totalPages)
+            } else {
+                stringResource(R.string.stats_history_pages_only, entry.pagesRead)
+            }
             val metricsLine = buildString {
-                if (entry.totalPages > 0) {
-                    append("${entry.pagesRead} págs leídas (${entry.totalPages} totales)")
-                } else {
-                    append("${entry.pagesRead} págs leídas")
-                }
+                append(pagesText)
                 if (entry.readingTimeMs > 0L) {
                     append(" • ${ReadingStatsCalculator.formatDuration(entry.readingTimeMs)}")
                 }
@@ -913,7 +928,7 @@ private fun HistoryEntryCard(
             val finishedTs = entry.finishedAt
             if (entry.isFinished && finishedTs != null && finishedTs > 0L) {
                 Text(
-                    text = "Terminado el ${dateFormatter.format(Date(finishedTs))}",
+                    text = stringResource(R.string.stats_history_finished_on, dateFormatter.format(Date(finishedTs))),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (eInk) eInkInk else colorScheme.primary
                 )
@@ -949,7 +964,7 @@ private fun ClearStatsButtonSection(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = "Borrar estadísticas",
+            text = stringResource(R.string.stats_clear_button),
             fontWeight = FontWeight.SemiBold
         )
     }

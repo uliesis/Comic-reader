@@ -18,7 +18,7 @@ import kotlin.math.min
 
 class MissingComicVineApiKeyException : IllegalStateException(MESSAGE) {
     companion object {
-        const val MESSAGE = "Pon tu API key en Ajustes para buscar en Comic Vine"
+        const val MESSAGE = "Add your API key in Settings to search Comic Vine"
     }
 }
 
@@ -92,7 +92,7 @@ class UrlConnectionCatalogHttpExecutor : CatalogHttpExecutor {
                 conn.disconnect()
             }
         }
-        throw IOException("Demasiadas redirecciones al consultar el catálogo")
+        throw IOException("Too many redirects while querying the catalog")
     }
 
     companion object {
@@ -371,10 +371,10 @@ class CatalogMetadataClient(
             http.postJson("$MANGA_UPDATES_BASE/series/search", payload)
         }
         if (response.code !in 200..299) {
-            throw IOException("MangaUpdates respondió con error HTTP ${response.code}")
+            throw IOException("MangaUpdates returned HTTP error ${response.code}")
         }
         val root = runCatching { JSONObject(response.body) }
-            .getOrElse { throw IOException("Respuesta inválida de MangaUpdates") }
+            .getOrElse { throw IOException("Invalid response from MangaUpdates") }
         val results = root.optJSONArray("results") ?: return emptyList()
 
         return buildList(results.length()) {
@@ -412,10 +412,10 @@ class CatalogMetadataClient(
             http.get("$MANGA_UPDATES_BASE/series/$encodedId")
         }
         if (response.code !in 200..299) {
-            throw IOException("MangaUpdates respondió con error HTTP ${response.code}")
+            throw IOException("MangaUpdates returned HTTP error ${response.code}")
         }
         val detailJson = runCatching { JSONObject(response.body) }
-            .getOrElse { throw IOException("Respuesta inválida de MangaUpdates") }
+            .getOrElse { throw IOException("Invalid response from MangaUpdates") }
 
         val resolvedTitle = decodeHtmlEntities(detailJson.optString("title", series.title))
             .trim()
@@ -502,23 +502,23 @@ class CatalogMetadataClient(
 
     private fun parseComicVineJson(response: HttpResponsePayload): JSONObject {
         if (response.code == 401 || response.code == 403) {
-            throw IOException("API key de Comic Vine inválida o sin permisos (HTTP ${response.code})")
+            throw IOException("Invalid or unauthorized Comic Vine API key (HTTP ${response.code})")
         }
         if (response.code == 429) {
-            throw IOException("Límite de peticiones de Comic Vine alcanzado. Inténtalo en unos minutos.")
+            throw IOException("Comic Vine rate limit reached. Try again in a few minutes.")
         }
         if (response.code !in 200..299) {
-            throw IOException("Comic Vine respondió con error HTTP ${response.code}")
+            throw IOException("Comic Vine returned HTTP error ${response.code}")
         }
         val json = runCatching { JSONObject(response.body) }
-            .getOrElse { throw IOException("Respuesta inválida de Comic Vine") }
+            .getOrElse { throw IOException("Invalid response from Comic Vine") }
         val statusCode = json.optInt("status_code", 1)
         if (statusCode != 1) {
             val errMsg = when (statusCode) {
-                100 -> "API key de Comic Vine inválida"
-                107 -> "Límite de peticiones de Comic Vine alcanzado"
-                else -> json.optString("error", "Error en Comic Vine ($statusCode)").ifBlank {
-                    "Error en Comic Vine ($statusCode)"
+                100 -> "Invalid Comic Vine API key"
+                107 -> "Comic Vine rate limit reached"
+                else -> json.optString("error", "Comic Vine error ($statusCode)").ifBlank {
+                    "Comic Vine error ($statusCode)"
                 }
             }
             throw IOException(errMsg)
@@ -533,7 +533,7 @@ class CatalogMetadataClient(
             // Never propagate raw URL / query string in case an underlying exception includes it
             val safeMessage = e.message
                 ?.takeIf { !it.contains("api_key", ignoreCase = true) }
-                ?: "Error de red al conectar con $provider"
+                ?: "Network error connecting to $provider"
             throw IOException(safeMessage)
         }
     }

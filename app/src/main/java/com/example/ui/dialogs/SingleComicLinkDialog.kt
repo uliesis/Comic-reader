@@ -35,9 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
 
@@ -59,7 +61,7 @@ fun SingleComicLinkDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Linkear a guía de lectura",
+                    text = stringResource(R.string.single_link_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -81,13 +83,13 @@ fun SingleComicLinkDialog(
             ) {
                 if (selectedGuideId == null) {
                     Text(
-                        text = "1. Selecciona la guía:",
+                        text = stringResource(R.string.single_link_step_1),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
                     if (guides.isEmpty()) {
                         Text(
-                            text = "No tienes guías de lectura creadas. Importa una serie desde Explorar o crea una guía en la sección de Guías.",
+                            text = stringResource(R.string.single_link_no_guides),
                             style = MaterialTheme.typography.bodySmall,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -142,7 +144,7 @@ fun SingleComicLinkDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "2. Selecciona el número/paso:",
+                            text = stringResource(R.string.single_link_step_2),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -150,13 +152,13 @@ fun SingleComicLinkDialog(
                             onClick = { onSelectGuide(-1L) },
                             modifier = Modifier.testTag("change_guide_button")
                         ) {
-                            Text("Cambiar guía")
+                            Text(stringResource(R.string.single_link_change_guide))
                         }
                     }
 
                     if (stepsForSelectedGuide.isEmpty()) {
                         Text(
-                            text = "Esta guía no tiene pasos disponibles.",
+                            text = stringResource(R.string.single_link_no_steps),
                             style = MaterialTheme.typography.bodySmall,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -201,7 +203,7 @@ fun SingleComicLinkDialog(
                                         if (isSelected) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Check,
-                                                contentDescription = "Seleccionado",
+                                                contentDescription = stringResource(R.string.cd_selected),
                                                 tint = colorScheme.primary
                                             )
                                         }
@@ -221,7 +223,7 @@ fun SingleComicLinkDialog(
                     },
                     modifier = Modifier.testTag("confirm_single_link_button")
                 ) {
-                    Text("Linkear")
+                    Text(stringResource(R.string.action_link))
                 }
             }
         },
@@ -230,7 +232,7 @@ fun SingleComicLinkDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_single_link_button")
             ) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

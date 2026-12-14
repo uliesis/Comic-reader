@@ -533,7 +533,7 @@ class NearbySyncBackupTest {
     @Test
     fun permissionUtilsReturnsExactDeniedMessageAndAdvertisingNameWithPanelFlow() {
         assertEquals(
-            "Activa Bluetooth y WiFi y da el permiso de dispositivos cercanos para enviar el respaldo",
+            "Turn on Bluetooth and Wi-Fi and grant Nearby Devices permission to send or receive.",
             NearbyPermissionUtils.PERMISSION_DENIED_MESSAGE
         )
         val name = NearbyPermissionUtils.buildAdvertisingDeviceName()

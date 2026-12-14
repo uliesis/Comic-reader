@@ -15,10 +15,10 @@ import java.security.MessageDigest
 object NearbyPermissionUtils {
 
     const val PERMISSION_DENIED_MESSAGE =
-        "Activa Bluetooth y WiFi y da el permiso de dispositivos cercanos para enviar el respaldo"
+        "Turn on Bluetooth and Wi-Fi and grant Nearby Devices permission to send or receive."
 
     const val PERMISSION_RATIONALE_MESSAGE =
-        "PanelFlow necesita acceso a dispositivos cercanos, Bluetooth y WiFi para encontrar el otro teléfono y transferir tu respaldo o cómic sin internet ni cuenta de Google."
+        "PanelFlow needs Nearby Devices, Bluetooth, and Wi-Fi access to find the other phone and transfer your backup or comic without internet or a Google account."
 
     private const val STORAGE_SAFETY_MARGIN_BYTES = 50L * 1024L * 1024L
 
@@ -69,7 +69,7 @@ object NearbyPermissionUtils {
         val model = Build.MODEL?.trim().orEmpty()
         val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
         val cleanName = when {
-            model.isBlank() -> "Dispositivo Android"
+            model.isBlank() -> "Android Device"
             manufacturer.isNotBlank() && !model.startsWith(manufacturer, ignoreCase = true) ->
                 "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
             else -> model

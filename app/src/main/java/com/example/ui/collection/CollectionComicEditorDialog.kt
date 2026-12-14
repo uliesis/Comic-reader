@@ -49,12 +49,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
@@ -87,7 +89,7 @@ fun CollectionCoverThumbnail(
             }
             AsyncImage(
                 model = request,
-                contentDescription = "Portada de $title",
+                contentDescription = stringResource(R.string.cd_cover_of, title),
                 contentScale = ContentScale.Crop,
                 onError = { loadFailed = true },
                 modifier = Modifier.fillMaxSize()
@@ -95,7 +97,7 @@ fun CollectionCoverThumbnail(
         } else {
             // Never invent/generate a fake cover when none exists
             Text(
-                text = "Sin\nportada",
+                text = stringResource(R.string.collection_no_cover_multiline),
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -124,7 +126,7 @@ fun CollectionStatusBadge(
         modifier = modifier
     ) {
         Text(
-            text = status.label,
+            text = stringResource(status.labelRes),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = fg,
@@ -187,7 +189,7 @@ fun CollectionComicEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isNew) "Añadir cómic a colección" else "Editar cómic",
+                    text = stringResource(if (isNew) R.string.collection_editor_add_header else R.string.collection_editor_edit_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -199,7 +201,7 @@ fun CollectionComicEditorSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Eliminar de colección",
+                                contentDescription = stringResource(R.string.cd_delete_from_collection),
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
@@ -207,7 +209,7 @@ fun CollectionComicEditorSheet(
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
-                            contentDescription = "Cerrar editor"
+                            contentDescription = stringResource(R.string.cd_close_editor)
                         )
                     }
                 }
@@ -220,7 +222,7 @@ fun CollectionComicEditorSheet(
             ) {
                 CollectionCoverThumbnail(
                     coverUrl = previewUrl,
-                    title = title.ifBlank { "Cómic" },
+                    title = title.ifBlank { stringResource(R.string.collection_comic_fallback) },
                     modifier = Modifier.size(width = 64.dp, height = 92.dp)
                 )
                 Column(
@@ -230,7 +232,7 @@ fun CollectionComicEditorSheet(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Título") },
+                        label = { Text(stringResource(R.string.detail_label_title)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -239,7 +241,7 @@ fun CollectionComicEditorSheet(
                     OutlinedTextField(
                         value = issueNumber,
                         onValueChange = { issueNumber = it },
-                        label = { Text("Número") },
+                        label = { Text(stringResource(R.string.collection_editor_issue_label)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -251,7 +253,7 @@ fun CollectionComicEditorSheet(
             OutlinedTextField(
                 value = seriesName,
                 onValueChange = { seriesName = it },
-                label = { Text("Serie") },
+                label = { Text(stringResource(R.string.collection_editor_series_label)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -261,7 +263,7 @@ fun CollectionComicEditorSheet(
             OutlinedTextField(
                 value = publisher,
                 onValueChange = { publisher = it },
-                label = { Text("Editorial") },
+                label = { Text(stringResource(R.string.collection_editor_publisher_label)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -271,7 +273,7 @@ fun CollectionComicEditorSheet(
             OutlinedTextField(
                 value = customCoverUrl,
                 onValueChange = { customCoverUrl = it },
-                label = { Text("URL de portada personalizada (opcional)") },
+                label = { Text(stringResource(R.string.collection_editor_cover_label)) },
                 placeholder = { Text("https://...") },
                 singleLine = true,
                 modifier = Modifier
@@ -282,7 +284,7 @@ fun CollectionComicEditorSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Text(
-                text = "Estado",
+                text = stringResource(R.string.collection_editor_status_label),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -294,14 +296,14 @@ fun CollectionComicEditorSheet(
                     FilterChip(
                         selected = status == st,
                         onClick = { status = st },
-                        label = { Text(st.label) },
+                        label = { Text(stringResource(st.labelRes)) },
                         modifier = Modifier.testTag("collection_editor_status_${st.name.lowercase()}")
                     )
                 }
             }
 
             Text(
-                text = "Formato",
+                text = stringResource(R.string.collection_editor_format_label),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -313,7 +315,7 @@ fun CollectionComicEditorSheet(
                     FilterChip(
                         selected = format == fmt,
                         onClick = { format = fmt },
-                        label = { Text(fmt.label) },
+                        label = { Text(stringResource(fmt.labelRes)) },
                         modifier = Modifier.testTag("collection_editor_format_${fmt.name.lowercase()}")
                     )
                 }
@@ -331,7 +333,7 @@ fun CollectionComicEditorSheet(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                 ) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
                 Button(
                     onClick = {
@@ -351,7 +353,7 @@ fun CollectionComicEditorSheet(
                         .heightIn(min = 48.dp)
                         .testTag("collection_editor_save_button")
                 ) {
-                    Text(if (isNew) "Añadir" else "Guardar")
+                    Text(stringResource(if (isNew) R.string.action_add else R.string.action_save))
                 }
             }
         }
@@ -360,10 +362,10 @@ fun CollectionComicEditorSheet(
     if (showDeleteConfirm && existingComic != null && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Eliminar de la colección") },
+            title = { Text(stringResource(R.string.collection_editor_delete_title_plain)) },
             text = {
                 Text(
-                    text = "¿Eliminar \"${existingComic.title}\" de tu colección? Si estaba en alguna guía de lectura, el paso se mantendrá desvinculado.",
+                    text = stringResource(R.string.collection_editor_delete_body_full, existingComic.title),
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -376,12 +378,12 @@ fun CollectionComicEditorSheet(
                     },
                     modifier = Modifier.testTag("confirm_delete_collection_comic_button")
                 ) {
-                    Text("Eliminar")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )

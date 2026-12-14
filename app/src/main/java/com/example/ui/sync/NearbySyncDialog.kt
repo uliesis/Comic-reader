@@ -48,12 +48,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.sync.NearbyPermissionUtils
 import com.example.data.sync.NearbySyncPhase
@@ -141,22 +143,22 @@ fun NearbySyncDialog(
         },
         title = {
             val titleText = when (phase) {
-                is NearbySyncPhase.RequestingPermissions -> "Permisos necesarios"
-                is NearbySyncPhase.PermissionDenied -> "Permiso requerido"
+                is NearbySyncPhase.RequestingPermissions -> stringResource(R.string.nearby_permissions_title)
+                is NearbySyncPhase.PermissionDenied -> stringResource(R.string.nearby_title_permission_required)
                 is NearbySyncPhase.Advertising -> when (phase.role) {
-                    NearbySyncRole.SEND_SINGLE_COMIC -> "Enviar cómic"
-                    else -> "Enviar respaldo"
+                    NearbySyncRole.SEND_SINGLE_COMIC -> stringResource(R.string.nearby_title_send_comic)
+                    else -> stringResource(R.string.nearby_title_send_backup)
                 }
-                is NearbySyncPhase.Discovering -> "Recibir de otro dispositivo"
-                is NearbySyncPhase.Connecting -> "Conectando…"
-                is NearbySyncPhase.ConfirmingCode -> "Confirma el código"
-                is NearbySyncPhase.PreparingTransfer -> "Preparando envío"
-                is NearbySyncPhase.ChoosingDestinationFolder -> "Elige carpeta de destino"
+                is NearbySyncPhase.Discovering -> stringResource(R.string.nearby_title_receive)
+                is NearbySyncPhase.Connecting -> stringResource(R.string.nearby_title_connecting)
+                is NearbySyncPhase.ConfirmingCode -> stringResource(R.string.nearby_title_confirm_code)
+                is NearbySyncPhase.PreparingTransfer -> stringResource(R.string.nearby_title_preparing)
+                is NearbySyncPhase.ChoosingDestinationFolder -> stringResource(R.string.nearby_choose_folder_title)
                 is NearbySyncPhase.Transferring -> phase.title
-                is NearbySyncPhase.Importing -> "Importando datos…"
+                is NearbySyncPhase.Importing -> stringResource(R.string.nearby_title_importing)
                 is NearbySyncPhase.Completed -> phase.title
-                is NearbySyncPhase.Error -> "Transferencia interrumpida"
-                NearbySyncPhase.Idle -> "Sincronización cercana"
+                is NearbySyncPhase.Error -> stringResource(R.string.nearby_title_interrupted)
+                NearbySyncPhase.Idle -> stringResource(R.string.nearby_title_idle)
             }
             Text(
                 text = titleText,
@@ -173,7 +175,7 @@ fun NearbySyncDialog(
                 when (phase) {
                     is NearbySyncPhase.RequestingPermissions -> {
                         Text(
-                            text = NearbyPermissionUtils.PERMISSION_RATIONALE_MESSAGE,
+                            text = stringResource(R.string.nearby_permissions_rationale),
                             style = MaterialTheme.typography.bodyMedium,
                             color = bodyColor
                         )
@@ -207,7 +209,7 @@ fun NearbySyncDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "Visible como:",
+                                    text = stringResource(R.string.nearby_visible_as_label),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = bodyColor
                                 )
@@ -220,7 +222,7 @@ fun NearbySyncDialog(
                                 )
                                 if (!phase.comicTitle.isNullOrBlank()) {
                                     Text(
-                                        text = "Cómic: ${phase.comicTitle}",
+                                        text = stringResource(R.string.nearby_comic_label, phase.comicTitle),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = bodyColor,
                                         maxLines = 2,
@@ -241,7 +243,7 @@ fun NearbySyncDialog(
                                 )
                             }
                             Text(
-                                text = "En el otro teléfono abre PanelFlow → Ajustes → Respaldo → Recibir de otro dispositivo y elige este teléfono.",
+                                text = stringResource(R.string.nearby_advertising_instructions),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = bodyColor
                             )
@@ -269,9 +271,9 @@ fun NearbySyncDialog(
                             }
                             Text(
                                 text = if (phase.devices.isEmpty()) {
-                                    "Buscando teléfonos cercanos con PanelFlow…"
+                                    stringResource(R.string.nearby_discovering_title)
                                 } else {
-                                    "Toca un dispositivo para conectarte:"
+                                    stringResource(R.string.nearby_discovering_tap_to_connect)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = bodyColor
@@ -345,7 +347,7 @@ fun NearbySyncDialog(
                                 )
                             }
                             Text(
-                                text = "Solicitando conexión con ${phase.targetDeviceName}…",
+                                text = stringResource(R.string.nearby_connecting_title, phase.targetDeviceName),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = bodyColor
                             )
@@ -354,7 +356,7 @@ fun NearbySyncDialog(
 
                     is NearbySyncPhase.ConfirmingCode -> {
                         Text(
-                            text = "Comprueba que este código de 4 dígitos sea idéntico en ${phase.remoteDeviceName}:",
+                            text = stringResource(R.string.nearby_confirm_code_subtitle, phase.remoteDeviceName),
                             style = MaterialTheme.typography.bodyMedium,
                             color = bodyColor
                         )
@@ -395,7 +397,7 @@ fun NearbySyncDialog(
                                     )
                                 }
                                 Text(
-                                    text = "Confirmado aquí. Esperando confirmación en el otro teléfono…",
+                                    text = stringResource(R.string.nearby_confirm_code_waiting),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = bodyColor
                                 )
@@ -424,7 +426,11 @@ fun NearbySyncDialog(
 
                     is NearbySyncPhase.ChoosingDestinationFolder -> {
                         Text(
-                            text = "Vas a recibir \"${phase.comicTitle}\" (${NearbyPermissionUtils.formatBytes(phase.fileSizeBytes)}). Elige en qué carpeta guardarlo:",
+                            text = stringResource(
+                                R.string.nearby_choose_folder_prompt,
+                                phase.comicTitle,
+                                NearbyPermissionUtils.formatBytes(phase.fileSizeBytes)
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = bodyColor
                         )
@@ -487,7 +493,7 @@ fun NearbySyncDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Elegir otra carpeta")
+                            Text(stringResource(R.string.nearby_pick_other_folder))
                         }
                     }
 
@@ -522,7 +528,7 @@ fun NearbySyncDialog(
                             )
                         }
                         Text(
-                            text = "Mantén ambos teléfonos cerca y con PanelFlow abierto hasta terminar.",
+                            text = stringResource(R.string.nearby_keep_phones_close),
                             style = MaterialTheme.typography.bodySmall,
                             color = bodyColor
                         )
@@ -606,7 +612,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_grant_permissions_button")
                     ) {
-                        Text("Permitir y continuar")
+                        Text(stringResource(R.string.nearby_allow_and_continue))
                     }
                 }
 
@@ -619,7 +625,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_retry_permissions_button")
                     ) {
-                        Text("Dar permisos")
+                        Text(stringResource(R.string.nearby_permissions_grant))
                     }
                 }
 
@@ -631,7 +637,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_confirm_code_button")
                     ) {
-                        Text("Confirmar")
+                        Text(stringResource(R.string.nearby_confirm_action))
                     }
                 }
 
@@ -643,7 +649,7 @@ fun NearbySyncDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("nearby_open_received_comic_button")
                         ) {
-                            Text("Abrir cómic")
+                            Text(stringResource(R.string.nearby_completed_open_comic))
                         }
                     } else {
                         Button(
@@ -652,7 +658,7 @@ fun NearbySyncDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("nearby_done_button")
                         ) {
-                            Text("Listo")
+                            Text(stringResource(R.string.nearby_done_action))
                         }
                     }
                 }
@@ -665,7 +671,7 @@ fun NearbySyncDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("nearby_retry_button")
                         ) {
-                            Text("Reintentar")
+                            Text(stringResource(R.string.nearby_retry_action))
                         }
                     } else {
                         Button(
@@ -674,7 +680,7 @@ fun NearbySyncDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("nearby_error_close_button")
                         ) {
-                            Text("Cerrar")
+                            Text(stringResource(R.string.action_close))
                         }
                     }
                 }
@@ -691,7 +697,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_reject_code_button")
                     ) {
-                        Text("Cancelar")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
 
@@ -702,7 +708,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_cancel_folder_button")
                     ) {
-                        Text("Cancelar")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
 
@@ -714,7 +720,7 @@ fun NearbySyncDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("nearby_cancel_transfer_button")
                         ) {
-                            Text("Cancelar")
+                            Text(stringResource(R.string.action_cancel))
                         }
                     }
                 }
@@ -725,7 +731,7 @@ fun NearbySyncDialog(
                             onClick = onDismiss,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Cerrar")
+                            Text(stringResource(R.string.action_close))
                         }
                     }
                 }
@@ -739,7 +745,7 @@ fun NearbySyncDialog(
                             .heightIn(min = 48.dp)
                             .testTag("nearby_dismiss_button")
                     ) {
-                        Text("Cancelar")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             }
@@ -777,7 +783,11 @@ private fun ProximityRequirementsCard(
                     tint = if (eInkMode) eInkInk else if (bluetoothEnabled) colorScheme.primary else colorScheme.error
                 )
                 Text(
-                    text = if (bluetoothEnabled) "Bluetooth activo" else "Activa Bluetooth para conectar",
+                    text = if (bluetoothEnabled) {
+                        stringResource(R.string.nearby_bt_on)
+                    } else {
+                        stringResource(R.string.nearby_bt_off)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (eInkMode) eInkInk else if (bluetoothEnabled) colorScheme.onSurfaceVariant else colorScheme.error
                 )
@@ -793,14 +803,18 @@ private fun ProximityRequirementsCard(
                     tint = if (eInkMode) eInkInk else if (wifiEnabled) colorScheme.primary else colorScheme.error
                 )
                 Text(
-                    text = if (wifiEnabled) "WiFi activo (sin necesidad de internet)" else "Activa WiFi para transferencia rápida",
+                    text = if (wifiEnabled) {
+                        stringResource(R.string.nearby_wifi_on)
+                    } else {
+                        stringResource(R.string.nearby_wifi_off)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (eInkMode) eInkInk else if (wifiEnabled) colorScheme.onSurfaceVariant else colorScheme.error
                 )
             }
             HorizontalDivider(color = if (eInkMode) eInkInk.copy(alpha = 0.25f) else colorScheme.outlineVariant)
             Text(
-                text = "Ambos teléfonos deben estar cerca y con PanelFlow abierto.",
+                text = stringResource(R.string.nearby_proximity_footer),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant
             )

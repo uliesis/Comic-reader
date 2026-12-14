@@ -386,7 +386,7 @@ interface CollectionDao {
         if (createGuide && guideStepsDrafts.isNotEmpty()) {
             val guideId = insertGuide(
                 ReadingGuideEntity(
-                    name = guideName.ifBlank { guideSeriesName.ifBlank { "Guía de lectura" } },
+                    name = guideName.ifBlank { guideSeriesName.ifBlank { "Reading guide" } },
                     publisher = guidePublisher,
                     seriesName = guideSeriesName,
                     source = guideSource,
@@ -689,7 +689,7 @@ interface CollectionDao {
         customCoverUrl: String?,
         nowMs: Long
     ) {
-        val cleanTitle = title.trim().ifBlank { "Cómic" }
+        val cleanTitle = title.trim().ifBlank { "Comic" }
         val cleanNum = issueNumber.trim()
         val cleanPub = publisher.trim()
         val cleanSeries = seriesName.trim().ifBlank { cleanTitle }

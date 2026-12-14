@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.NormalizedRect
 import kotlin.math.hypot
 import kotlin.math.max
@@ -155,7 +157,7 @@ fun PanelEditorView(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Tap to select. Drag the panel or its red handles. Drag empty space to create a panel.",
+                text = stringResource(R.string.panel_editor_instructions),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -168,9 +170,9 @@ fun PanelEditorView(
                 border = BorderStroke(1.dp, colorScheme.outlineVariant)
             ) {
                 val badgeText = if (hasSelection) {
-                    "P.${currentPage + 1} • ${selectedPanelIndex + 1}/${panels.size}"
+                    stringResource(R.string.panel_editor_badge_selected, currentPage + 1, selectedPanelIndex + 1, panels.size)
                 } else {
-                    "P.${currentPage + 1} • ${panels.size} panels"
+                    stringResource(R.string.panel_editor_badge_count, currentPage + 1, panels.size)
                 }
                 Text(
                     text = badgeText,
@@ -575,7 +577,7 @@ fun PanelEditorView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EditorActionPill(
-                    label = "Left",
+                    label = stringResource(R.string.panel_editor_left),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onNudgeSelected(-moveStep, 0f) },
                     modifier = Modifier
@@ -583,7 +585,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_left_button")
                 )
                 EditorActionPill(
-                    label = "Up",
+                    label = stringResource(R.string.panel_editor_up),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onNudgeSelected(0f, -moveStep) },
                     modifier = Modifier
@@ -591,7 +593,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_up_button")
                 )
                 EditorActionPill(
-                    label = "Down",
+                    label = stringResource(R.string.panel_editor_down),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onNudgeSelected(0f, moveStep) },
                     modifier = Modifier
@@ -599,7 +601,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_down_button")
                 )
                 EditorActionPill(
-                    label = "Right",
+                    label = stringResource(R.string.panel_editor_right),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onNudgeSelected(moveStep, 0f) },
                     modifier = Modifier
@@ -614,7 +616,7 @@ fun PanelEditorView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EditorActionPill(
-                    label = "Smaller",
+                    label = stringResource(R.string.panel_editor_smaller),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onScaleSelected(0.90f) },
                     modifier = Modifier
@@ -622,7 +624,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_smaller_button")
                 )
                 EditorActionPill(
-                    label = "Bigger",
+                    label = stringResource(R.string.panel_editor_bigger),
                     enabled = hasSelection && !isRedetecting,
                     onClick = { onScaleSelected(1.11f) },
                     modifier = Modifier
@@ -630,7 +632,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_bigger_button")
                 )
                 EditorActionPill(
-                    label = "Behind",
+                    label = stringResource(R.string.panel_editor_behind),
                     enabled = hasSelection && selectedPanelIndex > 0 && !isRedetecting,
                     onClick = { onMoveOrderSelected(-1) },
                     modifier = Modifier
@@ -638,7 +640,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_behind_button")
                 )
                 EditorActionPill(
-                    label = "Front",
+                    label = stringResource(R.string.panel_editor_front),
                     enabled = hasSelection && selectedPanelIndex < panels.lastIndex && !isRedetecting,
                     onClick = { onMoveOrderSelected(1) },
                     modifier = Modifier
@@ -653,7 +655,7 @@ fun PanelEditorView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EditorActionPill(
-                    label = "Delete",
+                    label = stringResource(R.string.action_delete),
                     icon = Icons.Outlined.DeleteOutline,
                     iconTint = colorScheme.primary,
                     enabled = hasSelection && !isRedetecting,
@@ -663,7 +665,7 @@ fun PanelEditorView(
                         .testTag("panel_editor_delete_button")
                 )
                 EditorActionPill(
-                    label = "Redetect",
+                    label = stringResource(R.string.panel_editor_redetect),
                     icon = Icons.Outlined.Refresh,
                     iconTint = colorScheme.primary,
                     enabled = !isRedetecting,
@@ -680,7 +682,7 @@ fun PanelEditorView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EditorActionPill(
-                    label = "Close",
+                    label = stringResource(R.string.action_close),
                     icon = Icons.Outlined.Close,
                     iconTint = colorScheme.onSecondaryContainer,
                     enabled = !isRedetecting,
@@ -713,7 +715,7 @@ fun PanelEditorView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Save panels",
+                        text = stringResource(R.string.panel_editor_save),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

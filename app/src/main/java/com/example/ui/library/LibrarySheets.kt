@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MenuBook
@@ -81,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,6 +90,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS
@@ -95,6 +98,7 @@ import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.update.GitHubReleaseInfo
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
@@ -155,7 +159,7 @@ fun BookSetupBottomSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${book.format} • ${book.pageCount} pages",
+                        text = stringResource(R.string.book_setup_format_pages, book.format, book.pageCount),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -166,7 +170,7 @@ fun BookSetupBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Delete ${book.title}",
+                        contentDescription = stringResource(R.string.cd_delete_item, book.title),
                         tint = MaterialTheme.colorScheme.error
                     )
                 }
@@ -198,15 +202,15 @@ fun BookSetupBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Series Grouping",
+                    text = stringResource(R.string.book_setup_series_grouping),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = when {
-                        book.seriesExcluded -> "Standalone volume (excluded from series)"
-                        !currentSeriesName.isNullOrBlank() -> "Series: $currentSeriesName"
-                        else -> "Standalone volume"
+                        book.seriesExcluded -> stringResource(R.string.book_setup_standalone_excluded)
+                        !currentSeriesName.isNullOrBlank() -> stringResource(R.string.book_setup_current_series, currentSeriesName)
+                        else -> stringResource(R.string.book_setup_no_series)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -229,7 +233,7 @@ fun BookSetupBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Move to Series",
+                            text = stringResource(R.string.book_setup_change_series),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -249,7 +253,7 @@ fun BookSetupBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Remove",
+                                text = stringResource(R.string.action_remove),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -269,7 +273,7 @@ fun BookSetupBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Linkear a guía de lectura")
+                    Text(stringResource(R.string.book_setup_link_guide))
                 }
                 OutlinedButton(
                     onClick = onSendToOtherDevice,
@@ -284,7 +288,7 @@ fun BookSetupBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Enviar a otro dispositivo")
+                    Text(stringResource(R.string.book_setup_send_nearby))
                 }
             }
 
@@ -299,7 +303,7 @@ fun BookSetupBottomSheet(
                         .height(50.dp)
                         .testTag("save_book_settings_button")
                 ) {
-                    Text("Save")
+                    Text(stringResource(R.string.action_save))
                 }
                 Button(
                     onClick = { onSaveAndRead(selectedMode, selectedType, selectedScanPreset, selectedScanContrast) },
@@ -308,7 +312,7 @@ fun BookSetupBottomSheet(
                         .height(50.dp)
                         .testTag("read_book_button")
                 ) {
-                    Text("Start Reading")
+                    Text(stringResource(R.string.book_setup_start_reading))
                 }
             }
         }
@@ -328,7 +332,7 @@ fun ScanEnhancementSelectorBlock(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "Mejora de escaneo",
+            text = stringResource(R.string.book_setup_scan_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -357,7 +361,7 @@ fun ScanEnhancementSelectorBlock(
                         modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
                         Text(
-                            text = preset.label,
+                            text = stringResource(preset.labelRes),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -375,7 +379,7 @@ fun ScanEnhancementSelectorBlock(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Contraste: ${String.format(Locale.US, "%.2f", contrast)}",
+                text = stringResource(R.string.book_setup_scan_contrast_value, String.format(Locale.US, "%.2f", contrast)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -403,7 +407,7 @@ fun ReadingModeSelectorBlock(
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Reading Mode",
+            text = stringResource(R.string.book_setup_reading_mode),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -413,8 +417,8 @@ fun ReadingModeSelectorBlock(
         ) {
             CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.FULL_PAGE,
-                title = "Full Page",
-                subtitle = "Page + zoom",
+                title = stringResource(R.string.mode_full_page),
+                subtitle = stringResource(R.string.mode_full_page_subtitle),
                 icon = Icons.Outlined.FitScreen,
                 onClick = { onSelectMode(ReadingMode.FULL_PAGE) },
                 modifier = Modifier
@@ -423,8 +427,8 @@ fun ReadingModeSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.PANEL_BY_PANEL,
-                title = "Panel by Panel",
-                subtitle = "Guided View",
+                title = stringResource(R.string.mode_panel_by_panel),
+                subtitle = stringResource(R.string.mode_guided_view),
                 icon = Icons.Outlined.ViewCarousel,
                 onClick = { onSelectMode(ReadingMode.PANEL_BY_PANEL) },
                 modifier = Modifier
@@ -443,7 +447,7 @@ fun ComicTypeSelectorBlock(
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Book Type & Panel Order",
+            text = stringResource(R.string.book_type_panel_order_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -453,8 +457,8 @@ fun ComicTypeSelectorBlock(
         ) {
             CompactSegmentedChoice(
                 selected = selectedType == ComicType.COMIC,
-                title = "Comic",
-                subtitle = "Left → Right",
+                title = stringResource(R.string.type_comic_short),
+                subtitle = stringResource(R.string.dir_ltr_arrow_words),
                 icon = Icons.Outlined.MenuBook,
                 onClick = { onSelectType(ComicType.COMIC) },
                 modifier = Modifier
@@ -463,8 +467,8 @@ fun ComicTypeSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = selectedType == ComicType.MANGA,
-                title = "Manga",
-                subtitle = "Right → Left",
+                title = stringResource(R.string.type_manga_short),
+                subtitle = stringResource(R.string.dir_rtl_arrow_words),
                 icon = Icons.Outlined.AutoStories,
                 onClick = { onSelectType(ComicType.MANGA) },
                 modifier = Modifier
@@ -597,11 +601,11 @@ fun FoldersManagerBottomSheet(
             ) {
                 Column {
                     Text(
-                        text = "Linked Folders",
+                        text = stringResource(R.string.folders_sheet_title),
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "CBZ, CBR & PDF files are discovered automatically",
+                        text = stringResource(R.string.folders_sheet_auto_discover),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -613,7 +617,7 @@ fun FoldersManagerBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Rescan folders"
+                        contentDescription = stringResource(R.string.cd_rescan_folders)
                     )
                 }
             }
@@ -625,7 +629,7 @@ fun FoldersManagerBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "No folders linked yet. Link a device folder containing your CBZ, CBR or PDF files.",
+                        text = stringResource(R.string.folders_sheet_empty_hint),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -662,7 +666,11 @@ fun FoldersManagerBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${folder.fileCount} ${if (folder.fileCount == 1) "archive" else "archives"}",
+                                        text = if (folder.fileCount == 1) {
+                                            stringResource(R.string.folders_archive_single)
+                                        } else {
+                                            stringResource(R.string.folders_archive_plural, folder.fileCount)
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -673,7 +681,7 @@ fun FoldersManagerBottomSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Unlink ${folder.displayName}",
+                                        contentDescription = stringResource(R.string.cd_unlink_folder, folder.displayName),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -700,7 +708,7 @@ fun FoldersManagerBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Link Folder")
+                    Text(stringResource(R.string.action_link_folder))
                 }
                 OutlinedButton(
                     onClick = onOpenSingleFile,
@@ -709,7 +717,7 @@ fun FoldersManagerBottomSheet(
                         .height(48.dp)
                         .testTag("sheet_open_file_button")
                 ) {
-                    Text("Open File")
+                    Text(stringResource(R.string.action_open_file))
                 }
             }
         }
@@ -734,6 +742,7 @@ fun PreferencesBottomSheet(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
     onCheckForUpdatesNow: () -> Unit = {},
@@ -764,17 +773,66 @@ fun PreferencesBottomSheet(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Text(
-                text = "Preferencias",
+                text = stringResource(R.string.prefs_title),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
 
-            // Section 1: Lectura
+            // Prominent Language section right at the top of Preferences
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_language_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    PreferenceSectionHeader(stringResource(R.string.prefs_section_language))
+                }
+                Text(
+                    text = stringResource(R.string.prefs_language_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactSegmentedChoice(
+                        selected = preferences.appLanguage == AppLanguage.ENGLISH,
+                        title = stringResource(R.string.prefs_language_english),
+                        onClick = { onAppLanguageChange(AppLanguage.ENGLISH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("language_english_option")
+                    )
+                    CompactSegmentedChoice(
+                        selected = preferences.appLanguage == AppLanguage.SPANISH,
+                        title = stringResource(R.string.prefs_language_spanish),
+                        onClick = { onAppLanguageChange(AppLanguage.SPANISH) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("language_spanish_option")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Section 1: Reading
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                PreferenceSectionHeader("Lectura")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_reading))
 
                 ReadingModeSelectorBlock(
                     selectedMode = preferences.defaultReadingMode,
@@ -804,12 +862,12 @@ fun PreferencesBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Section 2: Apariencia y pantalla
+            // Section 2: Appearance & Viewer
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                PreferenceSectionHeader("Apariencia y visor")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_appearance_viewer))
 
                 ThemeModeSelectorBlock(
                     selectedTheme = preferences.themeMode,
@@ -817,36 +875,36 @@ fun PreferencesBottomSheet(
                 )
 
                 PreferenceSwitchRow(
-                    title = "Show Panel Numbers",
-                    subtitle = "Overlay detected panel boxes and R→L / L→R sequence numbers",
+                    title = stringResource(R.string.prefs_show_panel_numbers_title),
+                    subtitle = stringResource(R.string.prefs_show_panel_numbers_subtitle),
                     checked = preferences.showPanelGuides,
                     onCheckedChange = onShowGuidesChange
                 )
 
                 PreferenceSwitchRow(
-                    title = "Theater Scrim Outside Focus",
-                    subtitle = "Dim surrounding panels during Guided View",
+                    title = stringResource(R.string.prefs_theater_scrim_title),
+                    subtitle = stringResource(R.string.prefs_theater_scrim_subtitle),
                     checked = preferences.dimOutsidePanel,
                     onCheckedChange = onDimOutsideChange
                 )
 
                 PreferenceSwitchRow(
-                    title = "Auto-Rotate Wide Panels",
-                    subtitle = "Automatically turn horizontal panels 90° to fill the screen length",
+                    title = stringResource(R.string.prefs_auto_rotate_title),
+                    subtitle = stringResource(R.string.prefs_auto_rotate_subtitle_full),
                     checked = preferences.autoRotateWidePanels,
                     onCheckedChange = onAutoRotateWidePanelsChange
                 )
 
                 PreferenceSwitchRow(
-                    title = "E-Ink Mode",
-                    subtitle = "High-contrast monochrome interface, instant transitions, and anti-ghosting refresh flash",
+                    title = stringResource(R.string.prefs_eink_title),
+                    subtitle = stringResource(R.string.prefs_eink_subtitle_full),
                     checked = preferences.eInkMode,
                     onCheckedChange = onEInkModeChange
                 )
 
                 PreferenceSwitchRow(
-                    title = "Keep Screen On While Reading",
-                    subtitle = "Keeps the screen awake during reading sessions (enabled by default)",
+                    title = stringResource(R.string.prefs_keep_screen_on_title_full),
+                    subtitle = stringResource(R.string.prefs_keep_screen_on_subtitle_full),
                     checked = preferences.keepScreenOn,
                     onCheckedChange = onKeepScreenOnChange
                 )
@@ -859,7 +917,7 @@ fun PreferencesBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreferenceSectionHeader("Gestos en modo panel")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_panel_gestures))
                 PanelSwipeActionDropdownBlock(
                     selectedAction = preferences.panelSwipeAction,
                     onSelectAction = onPanelSwipeActionChange
@@ -873,9 +931,9 @@ fun PreferencesBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreferenceSectionHeader("Library & Series")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_library))
                 Text(
-                    text = "Clear manual series assignments, renames, and exclusions to return to automatic detection.",
+                    text = stringResource(R.string.prefs_reset_series_helper),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -892,22 +950,22 @@ fun PreferencesBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Reset Series Grouping")
+                    Text(stringResource(R.string.prefs_reset_series_button))
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Section 5: Respaldo
+            // Section 5: Backup
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_backup_section"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreferenceSectionHeader("Respaldo")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_backup))
                 Text(
-                    text = "Sincroniza progreso, ajustes, paneles editados, guías y estadísticas con otro dispositivo cercano sin cuenta de Google ni internet. No envía archivos CBZ/CBR/PDF ni tu clave de Comic Vine.",
+                    text = stringResource(R.string.prefs_backup_subtitle_full),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -927,7 +985,7 @@ fun PreferencesBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Enviar a otro dispositivo")
+                    Text(stringResource(R.string.prefs_backup_send))
                 }
                 OutlinedButton(
                     onClick = {
@@ -945,7 +1003,7 @@ fun PreferencesBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Recibir de otro dispositivo")
+                    Text(stringResource(R.string.prefs_backup_receive))
                 }
             }
 
@@ -957,12 +1015,17 @@ fun PreferencesBottomSheet(
                     .testTag("comic_vine_api_key_section"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreferenceSectionHeader("Comic Vine API key")
+                PreferenceSectionHeader(stringResource(R.string.prefs_comic_vine_key_label))
                 Text(
                     text = if (hasComicVineApiKey) {
-                        maskedComicVineApiKeyHint ?: "Guardada de forma cifrada en este dispositivo."
+                        val suffix = maskedComicVineApiKeyHint?.substringAfter("••••", "")?.removeSuffix(")")
+                        when {
+                            !suffix.isNullOrBlank() -> stringResource(R.string.comic_vine_key_saved_masked, suffix)
+                            maskedComicVineApiKeyHint != null -> stringResource(R.string.comic_vine_key_saved_short)
+                            else -> stringResource(R.string.prefs_comic_vine_saved_fallback)
+                        }
                     } else {
-                        "Se guarda cifrada solo en este teléfono para buscar en Comic Vine desde Explorar."
+                        stringResource(R.string.prefs_comic_vine_key_helper)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasComicVineApiKey) {
@@ -975,9 +1038,15 @@ fun PreferencesBottomSheet(
                 OutlinedTextField(
                     value = comicVineKeyInput,
                     onValueChange = { comicVineKeyInput = it },
-                    label = { Text("Comic Vine API key") },
+                    label = { Text(stringResource(R.string.prefs_comic_vine_key_label)) },
                     placeholder = {
-                        Text(if (hasComicVineApiKey) "Escribe nueva clave para reemplazar" else "Introduce tu API key")
+                        Text(
+                            if (hasComicVineApiKey) {
+                                stringResource(R.string.prefs_comic_vine_replace_placeholder)
+                            } else {
+                                stringResource(R.string.prefs_comic_vine_enter_placeholder)
+                            }
+                        )
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -1007,7 +1076,7 @@ fun PreferencesBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag("comic_vine_save_key_button")
                     ) {
-                        Text("Guardar")
+                        Text(stringResource(R.string.action_save))
                     }
                     OutlinedButton(
                         onClick = {
@@ -1020,7 +1089,7 @@ fun PreferencesBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag("comic_vine_clear_key_button")
                     ) {
-                        Text("Borrar")
+                        Text(stringResource(R.string.action_delete))
                     }
                 }
             }
@@ -1031,28 +1100,28 @@ fun PreferencesBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                PreferenceSectionHeader("Actualizaciones")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_updates))
                 Text(
                     text = if (updateState.isReleaseBuild) {
-                        "Versión actual: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+                        stringResource(R.string.prefs_current_version_release, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                     } else {
-                        "Versión actual: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE} • Debug)"
+                        stringResource(R.string.prefs_current_version_debug, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 PreferenceSwitchRow(
-                    title = "Buscar actualizaciones automáticamente",
-                    subtitle = "Comprueba versiones estables nuevas una vez al día al abrir la app",
+                    title = stringResource(R.string.prefs_auto_update_title),
+                    subtitle = stringResource(R.string.prefs_auto_update_daily_subtitle),
                     checked = preferences.autoUpdateEnabled,
                     onCheckedChange = onAutoUpdateEnabledChange,
                     modifier = Modifier.testTag("auto_update_enabled_switch")
                 )
 
                 PreferenceSwitchRow(
-                    title = "Solo con WiFi",
-                    subtitle = "Evita buscar actualizaciones automáticamente usando datos móviles",
+                    title = stringResource(R.string.prefs_auto_update_wifi_title),
+                    subtitle = stringResource(R.string.prefs_auto_update_wifi_mobile_subtitle),
                     checked = preferences.autoUpdateWifiOnly,
                     onCheckedChange = onAutoUpdateWifiOnlyChange,
                     modifier = Modifier.testTag("auto_update_wifi_only_switch")
@@ -1072,7 +1141,12 @@ fun PreferencesBottomSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Instalar actualización (${updateState.readyVersionTag ?: "lista"})")
+                        Text(
+                            stringResource(
+                                R.string.prefs_install_ready_update,
+                                updateState.readyVersionTag ?: stringResource(R.string.prefs_install_ready_fallback)
+                            )
+                        )
                     }
                 }
 
@@ -1090,7 +1164,7 @@ fun PreferencesBottomSheet(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Buscando actualizaciones...")
+                        Text(stringResource(R.string.prefs_checking_updates))
                     } else if (updateState.isDownloading) {
                         Icon(
                             imageVector = Icons.Outlined.SystemUpdate,
@@ -1098,7 +1172,7 @@ fun PreferencesBottomSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Descargando actualización...")
+                        Text(stringResource(R.string.prefs_downloading_update))
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.SystemUpdate,
@@ -1106,7 +1180,7 @@ fun PreferencesBottomSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Buscar actualizaciones")
+                        Text(stringResource(R.string.prefs_check_updates))
                     }
                 }
 
@@ -1128,9 +1202,9 @@ fun PreferencesBottomSheet(
                     .testTag("settings_about_section"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                PreferenceSectionHeader("Acerca de")
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_about))
                 Text(
-                    text = "PanelFlow v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    text = stringResource(R.string.prefs_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("settings_about_version_text")
@@ -1149,10 +1223,10 @@ fun PreferencesBottomSheet(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("Reset series grouping?") },
+            title = { Text(stringResource(R.string.prefs_reset_series_dialog_title)) },
             text = {
                 Text(
-                    text = "This removes all manual series moves, renamed series titles, and standalone exclusions, restoring automatic grouping from filenames. Your reading progress and files will not be changed.",
+                    text = stringResource(R.string.prefs_reset_series_dialog_body),
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1164,12 +1238,12 @@ fun PreferencesBottomSheet(
                     },
                     modifier = Modifier.testTag("confirm_reset_series_button")
                 ) {
-                    Text("Reset")
+                    Text(stringResource(R.string.action_reset))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showResetSeriesConfirm = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -1195,13 +1269,13 @@ fun DoubleTapZoomSelectorBlock(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Double-Tap Zoom Level",
+                text = stringResource(R.string.prefs_double_tap_zoom_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
         Text(
-            text = "Applies only when double-tapping to zoom in",
+            text = stringResource(R.string.prefs_double_tap_zoom_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1277,7 +1351,7 @@ fun PageTurnAnimationSelectorBlock(
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Page Turn Animation",
+            text = stringResource(R.string.prefs_page_turn_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -1287,8 +1361,8 @@ fun PageTurnAnimationSelectorBlock(
         ) {
             CompactSegmentedChoice(
                 selected = selectedAnimation == PageTurnAnimation.BOOK_FLIP,
-                title = "Book Page",
-                subtitle = "Leaf turn",
+                title = stringResource(R.string.page_turn_book_flip),
+                subtitle = stringResource(R.string.page_turn_book_flip_short),
                 icon = Icons.Outlined.AutoStories,
                 onClick = { onSelectAnimation(PageTurnAnimation.BOOK_FLIP) },
                 modifier = Modifier
@@ -1297,8 +1371,8 @@ fun PageTurnAnimationSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = selectedAnimation == PageTurnAnimation.NONE,
-                title = "None",
-                subtitle = "Instant",
+                title = stringResource(R.string.page_turn_none),
+                subtitle = stringResource(R.string.page_turn_none_short),
                 icon = Icons.Outlined.FlashOn,
                 onClick = { onSelectAnimation(PageTurnAnimation.NONE) },
                 modifier = Modifier
@@ -1317,7 +1391,7 @@ fun PanelTransitionSelectorBlock(
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Panel-by-Panel Transition",
+            text = stringResource(R.string.panel_transition_title_full),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -1327,8 +1401,8 @@ fun PanelTransitionSelectorBlock(
         ) {
             CompactSegmentedChoice(
                 selected = animated,
-                title = "Animated",
-                subtitle = "Smooth glide",
+                title = stringResource(R.string.prefs_panel_transition_animated),
+                subtitle = stringResource(R.string.panel_transition_animated_short),
                 icon = Icons.Outlined.SlowMotionVideo,
                 onClick = { onSelectAnimated(true) },
                 modifier = Modifier
@@ -1337,8 +1411,8 @@ fun PanelTransitionSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = !animated,
-                title = "Instant",
-                subtitle = "Immediate",
+                title = stringResource(R.string.prefs_panel_transition_instant),
+                subtitle = stringResource(R.string.panel_transition_instant_short),
                 icon = Icons.Outlined.FlashOn,
                 onClick = { onSelectAnimated(false) },
                 modifier = Modifier
@@ -1356,7 +1430,7 @@ private fun ThemeModeSelectorBlock(
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Appearance (Material You)",
+            text = stringResource(R.string.prefs_theme_material_you_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -1366,7 +1440,7 @@ private fun ThemeModeSelectorBlock(
         ) {
             CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.SYSTEM,
-                title = "System",
+                title = stringResource(R.string.theme_system),
                 icon = Icons.Outlined.BrightnessAuto,
                 onClick = { onSelectTheme(AppThemeMode.SYSTEM) },
                 modifier = Modifier
@@ -1375,7 +1449,7 @@ private fun ThemeModeSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.LIGHT,
-                title = "Light",
+                title = stringResource(R.string.theme_light),
                 icon = Icons.Outlined.LightMode,
                 onClick = { onSelectTheme(AppThemeMode.LIGHT) },
                 modifier = Modifier
@@ -1384,7 +1458,7 @@ private fun ThemeModeSelectorBlock(
             )
             CompactSegmentedChoice(
                 selected = selectedTheme == AppThemeMode.DARK,
-                title = "Dark",
+                title = stringResource(R.string.theme_dark),
                 icon = Icons.Outlined.DarkMode,
                 onClick = { onSelectTheme(AppThemeMode.DARK) },
                 modifier = Modifier
@@ -1441,13 +1515,13 @@ fun PanelSwipeActionDropdownBlock(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Swipe Gesture in Panel Mode",
+                text = stringResource(R.string.prefs_panel_swipe_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
         Text(
-            text = selectedAction.description,
+            text = stringResource(selectedAction.descriptionRes),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1457,7 +1531,7 @@ fun PanelSwipeActionDropdownBlock(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedTextField(
-                value = selectedAction.label,
+                value = stringResource(selectedAction.labelRes),
                 onValueChange = {},
                 readOnly = true,
                 singleLine = true,
@@ -1486,7 +1560,7 @@ fun PanelSwipeActionDropdownBlock(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = option.label,
+                                    text = stringResource(option.labelRes),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) {
@@ -1496,7 +1570,7 @@ fun PanelSwipeActionDropdownBlock(
                                     }
                                 )
                                 Text(
-                                    text = option.description,
+                                    text = stringResource(option.descriptionRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1532,14 +1606,14 @@ fun DeleteBookDialog(
         },
         title = {
             Text(
-                text = "Delete \"${book.title}\"?",
+                text = stringResource(R.string.dialog_delete_single_book_title, book.title),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         },
         text = {
             Text(
-                text = "Choose whether to remove this entry only from PanelFlow's library or permanently delete the archive file from your device.",
+                text = stringResource(R.string.dialog_delete_single_book_body),
                 style = MaterialTheme.typography.bodyMedium
             )
         },
@@ -1558,7 +1632,7 @@ fun DeleteBookDialog(
                         .fillMaxWidth()
                         .testTag("confirm_delete_device_button")
                 ) {
-                    Text("Delete File from Device")
+                    Text(stringResource(R.string.dialog_delete_file_device_btn))
                 }
                 OutlinedButton(
                     onClick = onRemoveFromLibrary,
@@ -1566,13 +1640,13 @@ fun DeleteBookDialog(
                         .fillMaxWidth()
                         .testTag("confirm_remove_library_button")
                 ) {
-                    Text("Remove from Library Only")
+                    Text(stringResource(R.string.dialog_remove_library_only_btn))
                 }
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.align(Alignment.End)
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         }
@@ -1586,11 +1660,15 @@ fun DeleteSelectedBooksDialog(
     onConfirmDelete: () -> Unit
 ) {
     val count = books.size
-    val titleText = if (count == 1) "¿Borrar 1 cómic?" else "¿Borrar $count cómics?"
-    val bodyText = if (count == 1) {
-        "Se borrará el archivo del dispositivo, desaparecerá de la biblioteca y de su serie, y se eliminará su progreso guardado. Esta acción no se puede deshacer."
+    val titleText = if (count == 1) {
+        stringResource(R.string.dialog_delete_books_single_title)
     } else {
-        "Se borrarán los $count archivos del dispositivo, desaparecerán de la biblioteca y de sus series, y se eliminará su progreso guardado. Esta acción no se puede deshacer."
+        stringResource(R.string.dialog_delete_books_title, count)
+    }
+    val bodyText = if (count == 1) {
+        stringResource(R.string.dialog_delete_selected_single_body)
+    } else {
+        stringResource(R.string.dialog_delete_selected_plural_body, count)
     }
 
     AlertDialog(
@@ -1626,7 +1704,7 @@ fun DeleteSelectedBooksDialog(
                     .heightIn(min = 48.dp)
                     .testTag("confirm_multi_delete_button")
             ) {
-                Text("Borrar")
+                Text(stringResource(R.string.action_delete))
             }
         },
         dismissButton = {
@@ -1636,7 +1714,7 @@ fun DeleteSelectedBooksDialog(
                     .heightIn(min = 48.dp)
                     .testTag("cancel_multi_delete_button")
             ) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -1686,8 +1764,8 @@ fun MoveToSeriesDialog(
     val isMulti = targetBooks.size > 1
     val subtitleText = when {
         targetBooks.isEmpty() -> ""
-        isMulti -> "${targetBooks.size} selected volumes"
-        else -> "Volume: ${targetBooks.first().title}"
+        isMulti -> stringResource(R.string.dialog_move_series_multi_subtitle, targetBooks.size)
+        else -> stringResource(R.string.dialog_move_series_single_subtitle, targetBooks.first().title)
     }
 
     AlertDialog(
@@ -1701,7 +1779,11 @@ fun MoveToSeriesDialog(
         },
         title = {
             Text(
-                text = if (isMulti) "Assign ${targetBooks.size} Volumes to Series" else "Move to Series",
+                text = if (isMulti) {
+                    stringResource(R.string.dialog_move_series_multi_title, targetBooks.size)
+                } else {
+                    stringResource(R.string.dialog_move_series_title)
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1725,8 +1807,8 @@ fun MoveToSeriesDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    label = { Text("Search existing series") },
-                    placeholder = { Text("Filter series by name...") },
+                    label = { Text(stringResource(R.string.dialog_move_series_search_label)) },
+                    placeholder = { Text(stringResource(R.string.dialog_move_series_search_placeholder)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Outlined.Search,
@@ -1736,7 +1818,7 @@ fun MoveToSeriesDialog(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Clear series search")
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_clear_search))
                             }
                         }
                     },
@@ -1749,9 +1831,9 @@ fun MoveToSeriesDialog(
                 if (availableSeries.isNotEmpty()) {
                     Text(
                         text = if (normalizedQuery.isBlank()) {
-                            "Existing series (${availableSeries.size})"
+                            stringResource(R.string.dialog_move_series_existing_count, availableSeries.size)
                         } else {
-                            "Matching series (${filteredSeries.size})"
+                            stringResource(R.string.dialog_move_series_matching_count, filteredSeries.size)
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1832,7 +1914,7 @@ fun MoveToSeriesDialog(
                         }
                     } else {
                         Text(
-                            text = "No existing series match \"$trimmedSearch\".",
+                            text = stringResource(R.string.dialog_move_series_no_match, trimmedSearch),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1863,7 +1945,7 @@ fun MoveToSeriesDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "New series: \"$trimmedSearch\"",
+                                text = stringResource(R.string.dialog_move_series_new_chip, trimmedSearch),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 maxLines = 1,
@@ -1876,13 +1958,13 @@ fun MoveToSeriesDialog(
                 OutlinedTextField(
                     value = seriesNameInput,
                     onValueChange = { seriesNameInput = it },
-                    label = { Text("Target or new series name") },
-                    placeholder = { Text("Type a new or selected series") },
+                    label = { Text(stringResource(R.string.dialog_move_series_target_label)) },
+                    placeholder = { Text(stringResource(R.string.dialog_move_series_target_placeholder)) },
                     singleLine = true,
                     trailingIcon = {
                         if (seriesNameInput.isNotEmpty()) {
                             IconButton(onClick = { seriesNameInput = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Clear")
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_clear))
                             }
                         }
                     },
@@ -1898,12 +1980,18 @@ fun MoveToSeriesDialog(
                 enabled = seriesNameInput.trim().isNotEmpty(),
                 modifier = Modifier.testTag("confirm_move_series_button")
             ) {
-                Text(if (isMulti) "Assign (${targetBooks.size})" else "Move")
+                Text(
+                    if (isMulti) {
+                        stringResource(R.string.dialog_move_series_assign_count, targetBooks.size)
+                    } else {
+                        stringResource(R.string.dialog_move_series_create_and_move)
+                    }
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -1926,18 +2014,18 @@ fun RenameSeriesDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = { Text("Rename Series") },
+        title = { Text(stringResource(R.string.dialog_rename_series_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Updates the display name for all ${series.totalCount} issues in this series.",
+                    text = stringResource(R.string.dialog_rename_series_subtitle, series.totalCount),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
-                    label = { Text("Series name") },
+                    label = { Text(stringResource(R.string.dialog_rename_series_label)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1951,12 +2039,12 @@ fun RenameSeriesDialog(
                 enabled = nameInput.trim().isNotEmpty(),
                 modifier = Modifier.testTag("confirm_rename_series_button")
             ) {
-                Text("Rename")
+                Text(stringResource(R.string.action_rename))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -1980,7 +2068,7 @@ fun UpdateAvailableDialog(
         },
         title = {
             Text(
-                text = "Nueva actualización (${release.tagName})",
+                text = stringResource(R.string.update_available_header, release.tagName),
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -1990,7 +2078,7 @@ fun UpdateAvailableDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Versión instalada: ${BuildConfig.VERSION_NAME} → Nueva: ${release.normalizedVersion}",
+                    text = stringResource(R.string.update_version_compare, BuildConfig.VERSION_NAME, release.normalizedVersion),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2002,7 +2090,7 @@ fun UpdateAvailableDialog(
                         .heightIn(max = 220.dp)
                 ) {
                     Text(
-                        text = release.releaseNotes.ifBlank { "Mejoras de rendimiento y correcciones." },
+                        text = release.releaseNotes.ifBlank { stringResource(R.string.update_notes_fallback) },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -2023,7 +2111,7 @@ fun UpdateAvailableDialog(
                             .heightIn(min = 48.dp)
                             .testTag("update_now_button")
                     ) {
-                        Text("Actualizar ahora")
+                        Text(stringResource(R.string.update_action_now))
                     }
                     OutlinedButton(
                         onClick = onLater,
@@ -2032,7 +2120,7 @@ fun UpdateAvailableDialog(
                             .heightIn(min = 48.dp)
                             .testTag("update_later_button")
                     ) {
-                        Text("Más tarde")
+                        Text(stringResource(R.string.action_later))
                     }
                     TextButton(
                         onClick = onSkipVersion,
@@ -2041,7 +2129,7 @@ fun UpdateAvailableDialog(
                             .heightIn(min = 48.dp)
                             .testTag("update_skip_version_button")
                     ) {
-                        Text("No mostrar para esta versión")
+                        Text(stringResource(R.string.update_skip_label))
                     }
                 }
             }
@@ -2060,14 +2148,14 @@ fun UpdateDownloadProgressDialog(
     onCancel: () -> Unit
 ) {
     val sizeText = if (totalBytes > 0L) {
-        val dlMb = downloadedBytes / (1024.0 * 1024.0)
-        val totMb = totalBytes / (1024.0 * 1024.0)
-        String.format(Locale.US, "%.1f / %.1f MB", dlMb, totMb)
+        val dlMb = String.format(Locale.US, "%.1f", downloadedBytes / (1024.0 * 1024.0))
+        val totMb = String.format(Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
+        stringResource(R.string.update_downloading_mb_pair, dlMb, totMb)
     } else if (downloadedBytes > 0L) {
-        val dlMb = downloadedBytes / (1024.0 * 1024.0)
-        String.format(Locale.US, "%.1f MB descargados", dlMb)
+        val dlMb = String.format(Locale.US, "%.1f", downloadedBytes / (1024.0 * 1024.0))
+        stringResource(R.string.update_downloading_mb_only, dlMb)
     } else {
-        "Preparando descarga..."
+        stringResource(R.string.update_downloading_preparing)
     }
 
     AlertDialog(
@@ -2079,7 +2167,7 @@ fun UpdateDownloadProgressDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = { Text("Descargando $versionTag") },
+        title = { Text(stringResource(R.string.update_downloading_header, versionTag)) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -2102,12 +2190,12 @@ fun UpdateDownloadProgressDialog(
         },
         confirmButton = {
             TextButton(onClick = onHideInBackground) {
-                Text("Ocultar")
+                Text(stringResource(R.string.action_hide))
             }
         },
         dismissButton = {
             TextButton(onClick = onCancel) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -2127,10 +2215,10 @@ fun InstallPermissionDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = { Text("Permiso necesario para instalar") },
+        title = { Text(stringResource(R.string.update_permission_title)) },
         text = {
             Text(
-                text = "La actualización ya se descargó. Para abrir el instalador de Android, permite una sola vez \"Instalar aplicaciones desconocidas\" para PanelFlow en Ajustes.",
+                text = stringResource(R.string.update_permission_body),
                 style = MaterialTheme.typography.bodyMedium
             )
         },
@@ -2139,12 +2227,12 @@ fun InstallPermissionDialog(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("open_install_permission_settings_button")
             ) {
-                Text("Ir a Ajustes")
+                Text(stringResource(R.string.update_permission_go_settings))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -2169,16 +2257,20 @@ fun ResetReadingBooksDialog(
         },
         title = {
             Text(
-                text = if (count == 1) "¿Reiniciar 1 cómic?" else "¿Reiniciar $count cómics?"
+                text = if (count == 1) {
+                    stringResource(R.string.reading_reset_title_single)
+                } else {
+                    stringResource(R.string.reading_reset_title_plural, count)
+                }
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text = if (count == 1) {
-                        "Se quitará 1 cómic de Reading, se quitará su estado de leyendo y su progreso volverá a 0."
+                        stringResource(R.string.reading_reset_body_single)
                     } else {
-                        "Se quitarán $count cómics de Reading, se quitará su estado de leyendo y sus progresos volverán a 0."
+                        stringResource(R.string.reading_reset_body_plural, count)
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -2199,12 +2291,12 @@ fun ResetReadingBooksDialog(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Reiniciar también sus estadísticas",
+                            text = stringResource(R.string.reading_reset_stats_title),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "Si se deja desmarcado, el historial de estadísticas se conserva.",
+                            text = stringResource(R.string.reading_reset_stats_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2217,7 +2309,7 @@ fun ResetReadingBooksDialog(
                 onClick = { onConfirm(alsoResetStats) },
                 modifier = Modifier.testTag("confirm_reset_reading_books_button")
             ) {
-                Text("Reiniciar")
+                Text(stringResource(R.string.reading_reset_confirm))
             }
         },
         dismissButton = {
@@ -2225,7 +2317,7 @@ fun ResetReadingBooksDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_reset_reading_books_button")
             ) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -2250,16 +2342,21 @@ fun DeleteSelectedSeriesDialog(
         },
         title = {
             Text(
-                text = if (seriesCount == 1) "¿Eliminar 1 serie?" else "¿Eliminar $seriesCount series?"
+                text = if (seriesCount == 1) {
+                    stringResource(R.string.delete_series_title_single)
+                } else {
+                    stringResource(R.string.delete_series_title_plural, seriesCount)
+                }
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (seriesCount == 1) {
-                        "Seleccionaste 1 serie con $totalBooksCount ${if (totalBooksCount == 1) "cómic" else "cómics"}. Elige qué deseas eliminar:"
-                    } else {
-                        "Seleccionaste $seriesCount series con $totalBooksCount ${if (totalBooksCount == 1) "cómic" else "cómics"} en total. Elige qué deseas eliminar:"
+                    text = when {
+                        seriesCount == 1 && totalBooksCount == 1 -> stringResource(R.string.delete_series_body_single_one)
+                        seriesCount == 1 -> stringResource(R.string.delete_series_body_single_many, totalBooksCount)
+                        totalBooksCount == 1 -> stringResource(R.string.delete_series_body_plural_one, seriesCount)
+                        else -> stringResource(R.string.delete_series_body_plural_many, seriesCount, totalBooksCount)
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -2270,10 +2367,10 @@ fun DeleteSelectedSeriesDialog(
                         .heightIn(min = 48.dp)
                         .testTag("confirm_delete_series_only_button")
                 ) {
-                    Text("Eliminar solo la serie")
+                    Text(stringResource(R.string.delete_series_only_btn))
                 }
                 Text(
-                    text = "Quita la agrupación de serie; los cómics permanecen sueltos en tu biblioteca.",
+                    text = stringResource(R.string.delete_series_only_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2290,14 +2387,14 @@ fun DeleteSelectedSeriesDialog(
                 ) {
                     Text(
                         text = if (totalBooksCount == 1) {
-                            "Eliminar serie y 1 cómic"
+                            stringResource(R.string.delete_series_and_one_btn)
                         } else {
-                            "Eliminar series y $totalBooksCount cómics"
+                            stringResource(R.string.delete_series_and_many_btn, totalBooksCount)
                         }
                     )
                 }
                 Text(
-                    text = "Borra permanentemente los archivos del dispositivo y de la biblioteca. Esta acción no se puede deshacer.",
+                    text = stringResource(R.string.delete_series_and_comics_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -2309,7 +2406,7 @@ fun DeleteSelectedSeriesDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_delete_series_dialog_button")
             ) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

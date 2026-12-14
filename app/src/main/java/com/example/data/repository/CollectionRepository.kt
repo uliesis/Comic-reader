@@ -220,7 +220,7 @@ class CollectionRepository(
         status: CollectionStatus,
         customCoverUrl: String?
     ): Long {
-        val cleanTitle = title.trim().ifBlank { "Cómic" }
+        val cleanTitle = title.trim().ifBlank { "Comic" }
         val cleanNum = issueNumber.trim()
         val cleanSeries = seriesName.trim().ifBlank { cleanTitle }
         val cleanCustomCover = customCoverUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -289,7 +289,7 @@ class CollectionRepository(
         seriesName: String
     ): Long {
         val now = System.currentTimeMillis()
-        val cleanName = name.trim().ifBlank { "Nueva guía" }
+        val cleanName = name.trim().ifBlank { "New guide" }
         return dao.insertGuide(
             ReadingGuideEntity(
                 name = cleanName,

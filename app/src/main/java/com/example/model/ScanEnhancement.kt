@@ -2,13 +2,18 @@ package com.example.model
 
 import android.graphics.Bitmap
 import android.graphics.ColorMatrix
+import androidx.annotation.StringRes
+import com.example.R
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class ScanPreset(val label: String) {
-    ORIGINAL("Original"),
-    CLEAN("Limpio"),
-    OLD_PAPER("Papel viejo")
+enum class ScanPreset(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    ORIGINAL("Original", R.string.scan_preset_original),
+    CLEAN("Clean", R.string.scan_preset_clean),
+    OLD_PAPER("Old paper", R.string.scan_preset_old_paper)
 }
 
 object ScanEnhancementUtils {

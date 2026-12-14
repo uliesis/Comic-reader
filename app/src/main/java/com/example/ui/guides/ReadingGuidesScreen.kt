@@ -60,10 +60,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
@@ -73,9 +75,9 @@ import com.example.model.GuideStepsFilter
 import com.example.ui.collection.CollectionComicEditorSheet
 import com.example.ui.collection.CollectionCoverThumbnail
 import com.example.ui.dialogs.RelinkMissingFileDialog
+import com.example.ui.i18n.LocalAppLanguage
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 fun ReadingGuidesScreen(
@@ -150,19 +152,19 @@ fun ReadingGuidesScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Volver"
+                        contentDescription = stringResource(R.string.cd_back)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Guías de lectura",
+                        text = stringResource(R.string.guides_screen_title),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${state.totalGuidesCount} guías • ${state.completedGuidesCount} leídas",
+                        text = stringResource(R.string.guides_header_summary, state.totalGuidesCount, state.completedGuidesCount),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -173,13 +175,13 @@ fun ReadingGuidesScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "Nueva guía",
+                        contentDescription = stringResource(R.string.guides_action_new_guide),
                         tint = colorScheme.primary
                     )
                 }
             }
 
-            // Single filter bar: Sin leer / Ver los leídos / Ver todos + expand/collapse controls
+            // Single filter bar: Unread / Show read / Show all + expand/collapse controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -208,7 +210,7 @@ fun ReadingGuidesScreen(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = sf.label,
+                                text = stringResource(sf.labelRes),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
@@ -220,13 +222,13 @@ fun ReadingGuidesScreen(
                     onClick = onExpandAll,
                     modifier = Modifier.testTag("guides_expand_all_button")
                 ) {
-                    Text("Expandir")
+                    Text(stringResource(R.string.action_expand))
                 }
                 TextButton(
                     onClick = onCollapseAll,
                     modifier = Modifier.testTag("guides_collapse_all_button")
                 ) {
-                    Text("Colapsar")
+                    Text(stringResource(R.string.action_collapse))
                 }
             }
 
@@ -240,10 +242,10 @@ fun ReadingGuidesScreen(
                     Text(
                         text = when {
                             state.totalGuidesCount == 0 ->
-                                "No tienes guías de lectura todavía. Puedes crear una al importar desde Explorar o con el botón +."
+                                stringResource(R.string.guides_empty_body_full)
                             state.stepsFilter == GuideStepsFilter.UNREAD && state.completedGuidesCount > 0 ->
-                                "Has completado tus guías activas. Cambia el filtro a \"Ver los leídos\" o \"Ver todos\" para ver las terminadas."
-                            else -> "No hay guías que mostrar con este filtro."
+                                stringResource(R.string.guides_empty_all_completed)
+                            else -> stringResource(R.string.guides_empty_filtered)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant
@@ -262,6 +264,11 @@ fun ReadingGuidesScreen(
                 ) {
                     state.publisherTree.forEach { pubNode ->
                         item(key = "gpub:${pubNode.publisherKey}") {
+                            val displayPublisher = if (pubNode.isNoPublisher) {
+                                stringResource(R.string.collection_no_publisher)
+                            } else {
+                                pubNode.publisherName
+                            }
                             Surface(
                                 onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
                                 shape = MaterialTheme.shapes.small,
@@ -282,7 +289,7 @@ fun ReadingGuidesScreen(
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = pubNode.publisherName,
+                                            text = displayPublisher,
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = colorScheme.onSurface,
@@ -290,7 +297,11 @@ fun ReadingGuidesScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${pubNode.guides.size} ${if (pubNode.guides.size == 1) "guía" else "guías"}",
+                                            text = if (pubNode.guides.size == 1) {
+                                                stringResource(R.string.collection_guide_one)
+                                            } else {
+                                                stringResource(R.string.collection_guide_many, pubNode.guides.size)
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = colorScheme.onSurfaceVariant
                                         )
@@ -302,9 +313,9 @@ fun ReadingGuidesScreen(
                                         Icon(
                                             imageVector = if (pubNode.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                                             contentDescription = if (pubNode.isExpanded) {
-                                                "Colapsar editorial ${pubNode.publisherName}"
+                                                stringResource(R.string.cd_collapse_publisher, displayPublisher)
                                             } else {
-                                                "Expandir editorial ${pubNode.publisherName}"
+                                                stringResource(R.string.cd_expand_publisher, displayPublisher)
                                             },
                                             tint = colorScheme.primary
                                         )
@@ -339,9 +350,9 @@ fun ReadingGuidesScreen(
                                             ) {
                                                 Text(
                                                     text = if (guideNode.showingReadStepsForGuide) {
-                                                        "Ocultar pasos leídos (${guideNode.readStepsCount})"
+                                                        stringResource(R.string.guides_hide_read_steps_count, guideNode.readStepsCount)
                                                     } else {
-                                                        "Ver los pasos leídos (${guideNode.readStepsCount})"
+                                                        stringResource(R.string.guides_show_read_steps_count, guideNode.readStepsCount)
                                                     }
                                                 )
                                             }
@@ -352,11 +363,13 @@ fun ReadingGuidesScreen(
                                 if (guideNode.visibleSteps.isEmpty()) {
                                     item(key = "guide_empty:${guideNode.guide.id}") {
                                         Text(
-                                            text = if (guideNode.totalSteps == 0) {
-                                                "Guía vacía. Pulsa + para añadir pasos."
-                                            } else {
-                                                "No hay pasos sin leer en esta guía."
-                                            },
+                                            text = stringResource(
+                                                if (guideNode.totalSteps == 0) {
+                                                    R.string.guides_empty_guide_steps
+                                                } else {
+                                                    R.string.guides_no_unread_steps
+                                                }
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
@@ -436,8 +449,8 @@ fun ReadingGuidesScreen(
     guidePendingDelete?.let { guide ->
         AlertDialog(
             onDismissRequest = { guidePendingDelete = null },
-            title = { Text("Eliminar guía") },
-            text = { Text("¿Eliminar la guía \"${guide.name}\"? Los cómics de tu colección no se borrarán.") },
+            title = { Text(stringResource(R.string.guides_delete_title_short)) },
+            text = { Text(stringResource(R.string.guides_delete_body_short, guide.name)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -446,12 +459,12 @@ fun ReadingGuidesScreen(
                     },
                     modifier = Modifier.testTag("confirm_delete_guide_button")
                 ) {
-                    Text("Eliminar")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { guidePendingDelete = null }) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -506,7 +519,7 @@ private fun GuideHeaderCard(
                             modifier = Modifier.testTag("guide_completed_badge")
                         ) {
                             Text(
-                                text = "Leída",
+                                text = stringResource(R.string.guides_completed_badge),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = colorScheme.onSecondaryContainer,
@@ -516,7 +529,7 @@ private fun GuideHeaderCard(
                     }
                 }
                 Text(
-                    text = "${node.readStepsCount}/${node.totalSteps} pasos leídos",
+                    text = stringResource(R.string.guides_steps_read_progress, node.readStepsCount, node.totalSteps),
                     style = MaterialTheme.typography.labelSmall,
                     color = colorScheme.onSurfaceVariant
                 )
@@ -528,7 +541,7 @@ private fun GuideHeaderCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
-                    contentDescription = "Añadir paso",
+                    contentDescription = stringResource(R.string.cd_add_step),
                     tint = colorScheme.primary
                 )
             }
@@ -538,7 +551,7 @@ private fun GuideHeaderCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = "Eliminar guía",
+                    contentDescription = stringResource(R.string.cd_delete_guide),
                     tint = colorScheme.onSurfaceVariant
                 )
             }
@@ -548,7 +561,7 @@ private fun GuideHeaderCard(
             ) {
                 Icon(
                     imageVector = if (node.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = if (node.isExpanded) "Colapsar guía" else "Expandir guía"
+                    contentDescription = stringResource(if (node.isExpanded) R.string.cd_collapse_guide else R.string.cd_expand_guide)
                 )
             }
         }
@@ -570,7 +583,8 @@ private fun GuideStepRow(
     onDeleteStep: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.forLanguageTag("es")) }
+    val appLanguage = LocalAppLanguage.current
+    val dateFormatter = remember(appLanguage) { DateFormat.getDateInstance(DateFormat.MEDIUM, appLanguage.locale) }
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -637,7 +651,7 @@ private fun GuideStepRow(
                                 modifier = Modifier.testTag("guide_step_reading_badge")
                             ) {
                                 Text(
-                                    text = "Leyendo",
+                                    text = stringResource(R.string.collection_status_reading),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = colorScheme.onPrimaryContainer,
@@ -658,7 +672,7 @@ private fun GuideStepRow(
                         val shownPage = (step.currentPage + 1).coerceIn(1, step.pageCount)
                         val progress = (shownPage.toFloat() / step.pageCount.toFloat()).coerceIn(0f, 1f)
                         Text(
-                            text = "Pág. $shownPage / ${step.pageCount}",
+                            text = stringResource(R.string.guides_step_page_progress, shownPage, step.pageCount),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("guide_step_page_progress")
@@ -675,7 +689,7 @@ private fun GuideStepRow(
                     }
                     step.finishedAt?.let { ts ->
                         Text(
-                            text = "Terminado: ${dateFormatter.format(Date(ts))}",
+                            text = stringResource(R.string.guides_step_finished, dateFormatter.format(Date(ts))),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("guide_step_finished_date")
@@ -711,7 +725,7 @@ private fun GuideStepRow(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Archivo no encontrado",
+                                text = stringResource(R.string.guides_step_file_missing),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = colorScheme.onErrorContainer
@@ -722,7 +736,7 @@ private fun GuideStepRow(
                             modifier = Modifier.testTag("guide_step_relink_button")
                         ) {
                             Text(
-                                text = "Volver a linkear",
+                                text = stringResource(R.string.guides_step_relink),
                                 color = colorScheme.onErrorContainer,
                                 fontWeight = FontWeight.Bold
                             )
@@ -743,7 +757,9 @@ private fun GuideStepRow(
                         .testTag("guide_step_reading_toggle_button")
                 ) {
                     Text(
-                        text = if (step.isReading) "Dejar de leer" else "Marcar como leyendo",
+                        text = stringResource(
+                            if (step.isReading) R.string.guides_step_stop_reading else R.string.guides_step_mark_reading
+                        ),
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -755,7 +771,7 @@ private fun GuideStepRow(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Editar paso",
+                            contentDescription = stringResource(R.string.cd_edit_step),
                             tint = colorScheme.onSurfaceVariant
                         )
                     }
@@ -766,7 +782,7 @@ private fun GuideStepRow(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ArrowUpward,
-                            contentDescription = "Subir paso"
+                            contentDescription = stringResource(R.string.cd_move_step_up)
                         )
                     }
                     IconButton(
@@ -776,7 +792,7 @@ private fun GuideStepRow(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ArrowDownward,
-                            contentDescription = "Bajar paso"
+                            contentDescription = stringResource(R.string.cd_move_step_down)
                         )
                     }
                     IconButton(
@@ -785,7 +801,7 @@ private fun GuideStepRow(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Eliminar paso",
+                            contentDescription = stringResource(R.string.cd_delete_step),
                             tint = colorScheme.onSurfaceVariant
                         )
                     }
@@ -806,13 +822,13 @@ private fun CreateManualGuideDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nueva guía de lectura") },
+        title = { Text(stringResource(R.string.guides_create_dialog_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nombre de la guía") },
+                    label = { Text(stringResource(R.string.guides_create_name_plain)) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -821,14 +837,14 @@ private fun CreateManualGuideDialog(
                 OutlinedTextField(
                     value = publisher,
                     onValueChange = { publisher = it },
-                    label = { Text("Editorial (opcional)") },
+                    label = { Text(stringResource(R.string.guides_create_publisher_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = seriesName,
                     onValueChange = { seriesName = it },
-                    label = { Text("Serie (opcional)") },
+                    label = { Text(stringResource(R.string.guides_create_series_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -840,12 +856,12 @@ private fun CreateManualGuideDialog(
                 enabled = name.trim().isNotEmpty(),
                 modifier = Modifier.testTag("confirm_new_guide_button")
             ) {
-                Text("Crear")
+                Text(stringResource(R.string.action_create))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
@@ -863,20 +879,20 @@ private fun AddGuideStepDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Añadir paso a ${guide.name}") },
+        title = { Text(stringResource(R.string.guides_add_step_dialog_title, guide.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Título del paso") },
+                    label = { Text(stringResource(R.string.guides_add_step_title_plain)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = issueNumber,
                     onValueChange = { issueNumber = it },
-                    label = { Text("Número (opcional)") },
+                    label = { Text(stringResource(R.string.guides_add_step_issue_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -884,7 +900,7 @@ private fun AddGuideStepDialog(
                 if (availableComics.isNotEmpty()) {
                     HorizontalDivider()
                     Text(
-                        text = "O elegir de tu colección:",
+                        text = stringResource(R.string.guides_add_step_pick_collection),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -923,12 +939,12 @@ private fun AddGuideStepDialog(
                 onClick = { onAdd(title.trim(), issueNumber.trim(), null) },
                 enabled = title.trim().isNotEmpty()
             ) {
-                Text("Añadir")
+                Text(stringResource(R.string.action_add))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

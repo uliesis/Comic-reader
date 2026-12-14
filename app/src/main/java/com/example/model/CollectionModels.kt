@@ -1,18 +1,26 @@
 package com.example.model
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import com.example.R
 import com.example.data.archive.NaturalOrderComparator
 
-enum class ExploreSource(val label: String) {
-    COMIC_VINE("Cómic"),
-    MANGA_UPDATES("Manga")
+enum class ExploreSource(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    COMIC_VINE("Comic", R.string.type_comic_short),
+    MANGA_UPDATES("Manga", R.string.type_manga_short)
 }
 
-enum class CollectionFormat(val label: String) {
-    DIGITAL("Digital"),
-    FISICO("Físico"),
-    TOMO("Tomo"),
-    GRAPA("Grapa");
+enum class CollectionFormat(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    DIGITAL("Digital", R.string.collection_format_digital),
+    FISICO("Physical", R.string.collection_format_physical),
+    TOMO("Volume", R.string.collection_format_tomo),
+    GRAPA("Single issue", R.string.collection_format_grapa);
 
     companion object {
         fun fromRaw(raw: String?): CollectionFormat {
@@ -21,10 +29,13 @@ enum class CollectionFormat(val label: String) {
     }
 }
 
-enum class CollectionStatus(val label: String) {
-    LO_QUIERO("Lo quiero"),
-    LEYENDO("Leyendo"),
-    LEIDO("Leído");
+enum class CollectionStatus(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    LO_QUIERO("Wishlist", R.string.collection_status_wishlist),
+    LEYENDO("Reading", R.string.collection_status_reading),
+    LEIDO("Read", R.string.collection_status_read);
 
     companion object {
         fun fromRaw(raw: String?): CollectionStatus {
@@ -33,22 +44,31 @@ enum class CollectionStatus(val label: String) {
     }
 }
 
-enum class CollectionReadFilter(val label: String) {
-    HIDE_READ("Ocultar leídos"),
-    ONLY_READ("Ver los leídos"),
-    ALL("Ver todos"),
-    ONLY_READING("Solo leyendo")
+enum class CollectionReadFilter(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    HIDE_READ("Hide read", R.string.collection_read_filter_hide_read),
+    ONLY_READ("Show read", R.string.collection_read_filter_only_read),
+    ALL("Show all", R.string.collection_read_filter_all),
+    ONLY_READING("Reading only", R.string.collection_read_filter_only_reading)
 }
 
-enum class CollectionReadingFilter(val label: String) {
-    ALL("Todas"),
-    ONLY_READING("Solo leyendo")
+enum class CollectionReadingFilter(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    ALL("All", R.string.collection_reading_filter_all),
+    ONLY_READING("Reading only", R.string.collection_reading_filter_only)
 }
 
-enum class GuideStepsFilter(val label: String) {
-    UNREAD("Sin leer"),
-    READ("Ver los leídos"),
-    ALL("Ver todos")
+enum class GuideStepsFilter(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    UNREAD("Unread", R.string.guide_steps_filter_unread),
+    READ("Show read", R.string.guide_steps_filter_read),
+    ALL("Show all", R.string.guide_steps_filter_all)
 }
 
 @Immutable

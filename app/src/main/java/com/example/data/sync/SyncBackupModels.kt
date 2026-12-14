@@ -204,22 +204,22 @@ object SyncBackupJsonCodec {
     }
 
     fun decodeFullBackup(rawJson: String): PanelFlowFullBackup {
-        if (rawJson.isBlank()) throw IllegalArgumentException("Archivo de respaldo vacío")
+        if (rawJson.isBlank()) throw IllegalArgumentException("Empty backup file")
         val root = JSONObject(rawJson)
         val type = root.optString("type", "")
         if (type != SyncBackupSchema.TYPE_FULL_BACKUP) {
-            throw IllegalArgumentException("El archivo no es un respaldo válido de PanelFlow")
+            throw IllegalArgumentException("File is not a valid PanelFlow backup")
         }
         val schemaVersion = root.optInt("schemaVersion", -1)
         if (schemaVersion <= 0 || schemaVersion > SyncBackupSchema.CURRENT_VERSION) {
-            throw IllegalArgumentException("Versión de respaldo no compatible ($schemaVersion)")
+            throw IllegalArgumentException("Unsupported backup version ($schemaVersion)")
         }
         val timestamp = root.optLong("backupTimestampMs", 0L)
         if (timestamp <= 0L) {
-            throw IllegalArgumentException("Fecha de respaldo inválida")
+            throw IllegalArgumentException("Invalid backup timestamp")
         }
         val prefsObj = root.optJSONObject("preferences")
-            ?: throw IllegalArgumentException("Faltan los ajustes en el respaldo")
+            ?: throw IllegalArgumentException("Missing settings in backup")
 
         return PanelFlowFullBackup(
             schemaVersion = schemaVersion,
@@ -256,22 +256,22 @@ object SyncBackupJsonCodec {
     }
 
     fun decodeSingleComic(rawJson: String): SingleComicSyncPayload {
-        if (rawJson.isBlank()) throw IllegalArgumentException("Información del cómic vacía")
+        if (rawJson.isBlank()) throw IllegalArgumentException("Empty comic info")
         val root = JSONObject(rawJson)
         if (root.optString("type", "") != SyncBackupSchema.TYPE_SINGLE_COMIC) {
-            throw IllegalArgumentException("El archivo no corresponde a un paquete de cómic de PanelFlow")
+            throw IllegalArgumentException("File is not a valid PanelFlow comic package")
         }
         val schemaVersion = root.optInt("schemaVersion", -1)
         if (schemaVersion <= 0 || schemaVersion > SyncBackupSchema.CURRENT_VERSION) {
-            throw IllegalArgumentException("Versión de paquete no compatible ($schemaVersion)")
+            throw IllegalArgumentException("Unsupported package version ($schemaVersion)")
         }
         val fileName = root.optString("fileName", "").trim()
         val fileSizeBytes = root.optLong("fileSizeBytes", -1L)
         if (fileName.isEmpty() || fileSizeBytes < 0L) {
-            throw IllegalArgumentException("Faltan nombre o tamaño del archivo del cómic")
+            throw IllegalArgumentException("Missing comic filename or file size")
         }
         val bookObj = root.optJSONObject("book")
-            ?: throw IllegalArgumentException("Faltan los datos del cómic")
+            ?: throw IllegalArgumentException("Missing comic data")
 
         return SingleComicSyncPayload(
             schemaVersion = schemaVersion,

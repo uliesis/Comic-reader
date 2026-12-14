@@ -54,11 +54,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.MissingComicVineApiKeyException
+import com.example.R
 import com.example.model.ExploreSource
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
@@ -162,12 +163,12 @@ fun ExploreTabContent(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "Volver"
+                                    contentDescription = stringResource(R.string.cd_back)
                                 )
                             }
                         }
                         Text(
-                            text = "Explorar",
+                            text = stringResource(R.string.explore_title),
                             style = if (onBack != null) {
                                 MaterialTheme.typography.headlineSmall
                             } else {
@@ -190,7 +191,7 @@ fun ExploreTabContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
-                                contentDescription = "Ajustes",
+                                contentDescription = stringResource(R.string.cd_settings),
                                 tint = colorScheme.primary
                             )
                         }
@@ -204,7 +205,7 @@ fun ExploreTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "¿Qué estás buscando?",
+                text = stringResource(R.string.explore_what_looking_for),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colorScheme.onSurface
@@ -231,7 +232,7 @@ fun ExploreTabContent(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = src.label,
+                                text = stringResource(src.labelRes),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
@@ -265,7 +266,7 @@ fun ExploreTabContent(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = MissingComicVineApiKeyException.MESSAGE,
+                                text = stringResource(R.string.comic_vine_missing_key_message),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurface
@@ -277,7 +278,7 @@ fun ExploreTabContent(
                                 .heightIn(min = 48.dp)
                                 .testTag("explore_go_to_settings_button")
                         ) {
-                            Text("Ir a Ajustes")
+                            Text(stringResource(R.string.update_permission_go_settings))
                         }
                     }
                 }
@@ -294,11 +295,13 @@ fun ExploreTabContent(
                     enabled = !isComicVineBlocked,
                     placeholder = {
                         Text(
-                            if (state.selectedSource == ExploreSource.COMIC_VINE) {
-                                "Buscar serie en Comic Vine..."
-                            } else {
-                                "Buscar manga en MangaUpdates..."
-                            }
+                            stringResource(
+                                if (state.selectedSource == ExploreSource.COMIC_VINE) {
+                                    R.string.explore_search_comic_vine_placeholder
+                                } else {
+                                    R.string.explore_search_manga_updates_placeholder
+                                }
+                            )
                         )
                     },
                     leadingIcon = {
@@ -319,7 +322,7 @@ fun ExploreTabContent(
                         .heightIn(min = 52.dp)
                         .testTag("explore_search_button")
                 ) {
-                    Text("Buscar")
+                    Text(stringResource(R.string.action_search))
                 }
             }
         }
@@ -361,7 +364,7 @@ fun ExploreTabContent(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No se encontraron series para \"${state.searchQuery.trim()}\".",
+                        text = stringResource(R.string.explore_no_results, state.searchQuery.trim()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant
                     )
@@ -464,9 +467,9 @@ private fun ExploreSeriesResultCard(
                     )
                 }
                 val countText = if (series.issueCount > 0) {
-                    "${series.issueCount} números"
+                    stringResource(R.string.explore_issues_count, series.issueCount)
                 } else {
-                    series.source.label
+                    stringResource(series.source.labelRes)
                 }
                 Text(
                     text = countText,
@@ -514,7 +517,7 @@ private fun ExploreSeriesDetailContent(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Volver"
+                    contentDescription = stringResource(R.string.cd_back)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -525,10 +528,13 @@ private fun ExploreSeriesDetailContent(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                val issueCountLabel = if (series.issueCount > 0) {
+                    stringResource(R.string.explore_issues_count, series.issueCount)
+                } else null
                 val subtitle = listOfNotNull(
                     series.publisher.takeIf { it.isNotBlank() },
                     series.startYear.takeIf { it.isNotBlank() },
-                    if (series.issueCount > 0) "${series.issueCount} números" else null
+                    issueCountLabel
                 ).joinToString(" • ")
                 if (subtitle.isNotBlank()) {
                     Text(
@@ -591,7 +597,11 @@ private fun ExploreSeriesDetailContent(
                                         .testTag("hidden_existing_issues_notice")
                                 ) {
                                     Text(
-                                        text = "${state.hiddenExistingCount} ${if (state.hiddenExistingCount == 1) "número oculto porque ya está" else "números ocultos porque ya están"} en tu colección.",
+                                        text = if (state.hiddenExistingCount == 1) {
+                                            stringResource(R.string.explore_hidden_existing_one)
+                                        } else {
+                                            stringResource(R.string.explore_hidden_existing_many, state.hiddenExistingCount)
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colorScheme.onSecondaryContainer,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -613,7 +623,7 @@ private fun ExploreSeriesDetailContent(
                                             .testTag("import_full_series_button")
                                     ) {
                                         Text(
-                                            text = "Importar serie completa",
+                                            text = stringResource(R.string.explore_import_full_series_plain),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -627,7 +637,7 @@ private fun ExploreSeriesDetailContent(
                                             .testTag("import_selected_issues_button")
                                     ) {
                                         Text(
-                                            text = "Importar seleccionados ($selectedCount)",
+                                            text = stringResource(R.string.explore_import_selected, selectedCount),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -644,13 +654,13 @@ private fun ExploreSeriesDetailContent(
                                             onClick = onSelectAll,
                                             modifier = Modifier.testTag("explore_select_all_button")
                                         ) {
-                                            Text("Marcar todos")
+                                            Text(stringResource(R.string.action_select_all))
                                         }
                                         TextButton(
                                             onClick = onDeselectAll,
                                             modifier = Modifier.testTag("explore_deselect_all_button")
                                         ) {
-                                            Text("Desmarcar todos")
+                                            Text(stringResource(R.string.action_deselect_all))
                                         }
                                     }
                                     Surface(
@@ -674,11 +684,13 @@ private fun ExploreSeriesDetailContent(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = if (state.hiddenExistingCount > 0) {
-                                            "Todos los números disponibles de esta serie ya están en tu colección."
-                                        } else {
-                                            "No se encontraron números publicados para esta serie."
-                                        },
+                                        text = stringResource(
+                                            if (state.hiddenExistingCount > 0) {
+                                                R.string.explore_all_in_collection
+                                            } else {
+                                                R.string.explore_no_published_issues
+                                            }
+                                        ),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(16.dp)
@@ -706,16 +718,16 @@ private fun ExploreSeriesDetailContent(
     if (state.showAskLinkPrompt) {
         AlertDialog(
             onDismissRequest = onDismissAskLinkPrompt,
-            title = { Text("¿Quieres linkear esto a una serie que ya tienes en la biblioteca?") },
+            title = { Text(stringResource(R.string.explore_ask_link_title_full)) },
             text = {
-                Text("Si eliges Sí, buscaremos coincidencias entre los números de la serie web y los archivos locales de esa serie para registrar automáticamente tu lectura.")
+                Text(stringResource(R.string.explore_ask_link_body_full))
             },
             confirmButton = {
                 Button(
                     onClick = { onAnswerLinkPrompt(true) },
                     modifier = Modifier.testTag("ask_link_yes_button")
                 ) {
-                    Text("Sí")
+                    Text(stringResource(R.string.action_yes))
                 }
             },
             dismissButton = {
@@ -723,7 +735,7 @@ private fun ExploreSeriesDetailContent(
                     onClick = { onAnswerLinkPrompt(false) },
                     modifier = Modifier.testTag("ask_link_no_button")
                 ) {
-                    Text("No")
+                    Text(stringResource(R.string.action_no))
                 }
             }
         )
@@ -732,7 +744,7 @@ private fun ExploreSeriesDetailContent(
     if (state.showPickSeriesPrompt) {
         AlertDialog(
             onDismissRequest = onDismissPickSeriesPrompt,
-            title = { Text("Selecciona la serie de tu biblioteca") },
+            title = { Text(stringResource(R.string.explore_pick_series_title)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -741,7 +753,7 @@ private fun ExploreSeriesDetailContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Elige a qué serie local corresponden estos números:",
+                        text = stringResource(R.string.explore_pick_series_body_short),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -774,7 +786,7 @@ private fun ExploreSeriesDetailContent(
                     onClick = onDismissPickSeriesPrompt,
                     modifier = Modifier.testTag("pick_series_cancel_button")
                 ) {
-                    Text("Cancelar")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -794,10 +806,13 @@ private fun ExploreSeriesDetailContent(
     if (state.pendingGuidePrompt != null && !state.showAskLinkPrompt && !state.showPickSeriesPrompt && !state.showMatchingPreview) {
         AlertDialog(
             onDismissRequest = onDismissGuidePrompt,
-            title = { Text("¿Crear guía de lectura con estos números?") },
+            title = { Text(stringResource(R.string.explore_create_guide_title_full)) },
             text = {
                 Text(
-                    text = "Se añadirán ${state.pendingGuidePrompt.issuesToImport.size} números a tu Colección en formato Digital y estado \"Lo quiero\". ¿Quieres crear también una guía de lectura con ellos?"
+                    text = stringResource(
+                        R.string.explore_create_guide_body_full,
+                        state.pendingGuidePrompt.issuesToImport.size
+                    )
                 )
             },
             confirmButton = {
@@ -805,7 +820,7 @@ private fun ExploreSeriesDetailContent(
                     onClick = { onConfirmCreateGuide(true) },
                     modifier = Modifier.testTag("confirm_create_guide_yes_button")
                 ) {
-                    Text("Sí")
+                    Text(stringResource(R.string.action_yes))
                 }
             },
             dismissButton = {
@@ -813,7 +828,7 @@ private fun ExploreSeriesDetailContent(
                     onClick = { onConfirmCreateGuide(false) },
                     modifier = Modifier.testTag("confirm_create_guide_no_button")
                 ) {
-                    Text("No")
+                    Text(stringResource(R.string.action_no))
                 }
             }
         )

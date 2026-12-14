@@ -1,9 +1,11 @@
 package com.example.ui.guides
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.archive.NaturalOrderComparator
 import com.example.data.local.AppDatabase
 import com.example.data.local.CollectionComicEntity
@@ -14,6 +16,7 @@ import com.example.data.repository.CollectionRepository
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
 import com.example.model.GuideStepsFilter
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,7 +43,8 @@ data class ReadingGuidePublisherNode(
     val publisherKey: String,
     val publisherName: String,
     val guides: List<ReadingGuideNode>,
-    val isExpanded: Boolean
+    val isExpanded: Boolean,
+    val isNoPublisher: Boolean = false
 )
 
 @Immutable
@@ -64,6 +68,9 @@ class ReadingGuidesViewModel(
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(application, CollectionRepository(application))
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(getApplication(), resId, *args)
 
     private val libraryDao = AppDatabase.getInstance(application).libraryDao()
     private val stepsFilter = MutableStateFlow(GuideStepsFilter.UNREAD)
@@ -259,7 +266,7 @@ class ReadingGuidesViewModel(
                 customCoverUrl = customCoverUrl
             )
             editingComicId.value = null
-            statusMessage.value = "Cómic actualizado"
+            statusMessage.value = str(R.string.msg_collection_updated)
         }
     }
 
@@ -267,7 +274,7 @@ class ReadingGuidesViewModel(
         viewModelScope.launch {
             repository.deleteComic(comicId)
             editingComicId.value = null
-            statusMessage.value = "Cómic eliminado de la colección"
+            statusMessage.value = str(R.string.msg_collection_deleted)
         }
     }
 
@@ -282,11 +289,12 @@ class ReadingGuidesViewModel(
     fun createManualGuide(name: String, publisher: String, seriesName: String) {
         viewModelScope.launch {
             val id = repository.createManualGuide(name = name, publisher = publisher, seriesName = seriesName)
-            val pubKey = publisher.trim().ifBlank { "Sin editorial" }.lowercase()
+            val trimmedPub = publisher.trim()
+            val pubKey = if (trimmedPub.isBlank()) NO_PUBLISHER_KEY else trimmedPub.lowercase()
             collapsedPublisherKeys.update { it - pubKey }
             showCreateGuideDialog.value = false
             expandedGuideIds.update { it + id }
-            statusMessage.value = "Guía creada"
+            statusMessage.value = str(R.string.msg_guide_created)
         }
     }
 
@@ -316,14 +324,14 @@ class ReadingGuidesViewModel(
             )
             addStepGuideId.value = null
             expandedGuideIds.update { it + guide.id }
-            statusMessage.value = "Paso añadido a la guía"
+            statusMessage.value = str(R.string.msg_guide_step_added)
         }
     }
 
     fun deleteGuide(guideId: Long) {
         viewModelScope.launch {
             repository.deleteGuide(guideId)
-            statusMessage.value = "Guía eliminada"
+            statusMessage.value = str(R.string.msg_guide_deleted)
         }
     }
 
@@ -349,7 +357,7 @@ class ReadingGuidesViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             repository.relinkStep(stepId, documentUri)
             relinkingStepState.value = null
-            statusMessage.value = "Archivo relinkeado con éxito"
+            statusMessage.value = str(R.string.msg_file_relinked)
         }
     }
 
@@ -358,6 +366,7 @@ class ReadingGuidesViewModel(
     }
 
     companion object {
+        private const val NO_PUBLISHER_KEY = "__no_publisher__"
         fun buildGuidesTree(
             guides: List<ReadingGuideEntity>,
             steps: List<ReadingGuideStepEntity>,
@@ -408,30 +417,28 @@ class ReadingGuidesViewModel(
 
             if (matchedNodes.isEmpty()) return emptyList<ReadingGuidePublisherNode>() to completedCount
 
-            val byPublisher = LinkedHashMap<String, MutableList<ReadingGuideNode>>()
+            val byPublisher = LinkedHashMap<String, Pair<String, MutableList<ReadingGuideNode>>>()
             for (node in matchedNodes) {
-                val pub = node.guide.publisher.trim().ifBlank { "Sin editorial" }
-                val existingBucket = byPublisher.entries
-                    .firstOrNull { it.key.equals(pub, ignoreCase = true) }
-                    ?.value
-                if (existingBucket != null) {
-                    existingBucket.add(node)
-                } else {
-                    byPublisher[pub] = mutableListOf(node)
-                }
+                val rawPub = node.guide.publisher.trim()
+                val isMissing = rawPub.isBlank()
+                val pubKey = if (isMissing) NO_PUBLISHER_KEY else rawPub.lowercase()
+                val display = if (isMissing) "No publisher" else rawPub
+                val bucket = byPublisher.getOrPut(pubKey) { display to mutableListOf() }
+                bucket.second.add(node)
             }
 
             val tree = byPublisher.entries
-                .sortedWith { a, b -> NaturalOrderComparator.compare(a.key, b.key) }
-                .map { (pub, list) ->
-                    val pubKey = pub.lowercase()
+                .sortedWith { a, b -> NaturalOrderComparator.compare(a.value.first, b.value.first) }
+                .map { (pubKey, pair) ->
+                    val (pubDisplay, list) = pair
                     ReadingGuidePublisherNode(
                         publisherKey = pubKey,
-                        publisherName = pub,
+                        publisherName = pubDisplay,
                         guides = list.sortedWith { a, b ->
                             NaturalOrderComparator.compare(a.guide.name, b.guide.name)
                         },
-                        isExpanded = pubKey !in collapsedPublisherKeys
+                        isExpanded = pubKey !in collapsedPublisherKeys,
+                        isNoPublisher = pubKey == NO_PUBLISHER_KEY
                     )
                 }
             return tree to completedCount

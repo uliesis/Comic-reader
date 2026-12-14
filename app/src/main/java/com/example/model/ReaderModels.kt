@@ -1,30 +1,58 @@
 package com.example.model
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import com.example.R
+import java.util.Locale
 
-enum class AppThemeMode(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark")
+enum class AppLanguage(val tag: String, val nativeLabel: String) {
+    ENGLISH("en", "English"),
+    SPANISH("es", "Español");
+
+    val locale: Locale
+        get() = when (this) {
+            ENGLISH -> Locale.ENGLISH
+            SPANISH -> Locale("es")
+        }
 }
 
-enum class ReadingMode(val label: String, val shortLabel: String) {
-    FULL_PAGE("Full Page", "Normal"),
-    PANEL_BY_PANEL("Panel by Panel", "Guided View")
+enum class AppThemeMode(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    SYSTEM("System", R.string.theme_system),
+    LIGHT("Light", R.string.theme_light),
+    DARK("Dark", R.string.theme_dark)
 }
 
-enum class ReadingDirection(val arrowLabel: String, val description: String) {
-    LEFT_TO_RIGHT("L→R", "Left to Right"),
-    RIGHT_TO_LEFT("R→L", "Right to Left")
+enum class ReadingMode(
+    val label: String,
+    val shortLabel: String,
+    @StringRes val labelRes: Int,
+    @StringRes val shortLabelRes: Int
+) {
+    FULL_PAGE("Full Page", "Normal", R.string.mode_full_page, R.string.mode_full_page_short),
+    PANEL_BY_PANEL("Panel by Panel", "Guided View", R.string.mode_panel_by_panel, R.string.mode_guided_view)
+}
+
+enum class ReadingDirection(
+    val arrowLabel: String,
+    val description: String,
+    @StringRes val descriptionRes: Int
+) {
+    LEFT_TO_RIGHT("L→R", "Left to Right", R.string.dir_ltr_desc),
+    RIGHT_TO_LEFT("R→L", "Right to Left", R.string.dir_rtl_desc)
 }
 
 enum class ComicType(
     val label: String,
-    val readingDirection: ReadingDirection
+    val readingDirection: ReadingDirection,
+    @StringRes val labelRes: Int,
+    @StringRes val fullLabelRes: Int
 ) {
     // Comic reads Left to Right; Manga reads Right to Left
-    COMIC("Comic", ReadingDirection.LEFT_TO_RIGHT),
-    MANGA("Manga", ReadingDirection.RIGHT_TO_LEFT)
+    COMIC("Comic", ReadingDirection.LEFT_TO_RIGHT, R.string.type_comic_short, R.string.type_comic),
+    MANGA("Manga", ReadingDirection.RIGHT_TO_LEFT, R.string.type_manga_short, R.string.type_manga)
 }
 
 enum class ArchiveFormat(val extension: String) {
@@ -33,20 +61,33 @@ enum class ArchiveFormat(val extension: String) {
     PDF("PDF")
 }
 
-enum class PageTurnAnimation(val label: String, val description: String) {
-    BOOK_FLIP("Book Page", "Page turns like a physical book"),
-    NONE("None", "Instant page change")
+enum class PageTurnAnimation(
+    val label: String,
+    val description: String,
+    @StringRes val labelRes: Int,
+    @StringRes val descriptionRes: Int
+) {
+    BOOK_FLIP("Book Page", "Page turns like a physical book", R.string.page_turn_book_flip, R.string.page_turn_book_flip_desc),
+    NONE("None", "Instant page change", R.string.page_turn_none, R.string.page_turn_none_desc)
 }
 
-enum class PanelSwipeAction(val label: String, val description: String) {
-    CHANGE_PAGE("Change page", "Swipe switches directly to next or previous page"),
-    CHANGE_PANEL("Change panel", "Swipe advances to next or previous panel"),
-    DRAG_TO_PAN("Drag to pan in panel mode", "Drag moves the image freely inside the panel")
+enum class PanelSwipeAction(
+    val label: String,
+    val description: String,
+    @StringRes val labelRes: Int,
+    @StringRes val descriptionRes: Int
+) {
+    CHANGE_PAGE("Change page", "Swipe switches directly to next or previous page", R.string.panel_swipe_change_page, R.string.panel_swipe_change_page_desc),
+    CHANGE_PANEL("Change panel", "Swipe advances to next or previous panel", R.string.panel_swipe_change_panel, R.string.panel_swipe_change_panel_desc),
+    DRAG_TO_PAN("Drag to pan in panel mode", "Drag moves the image freely inside the panel", R.string.panel_swipe_drag_to_pan, R.string.panel_swipe_drag_to_pan_desc)
 }
 
-enum class LibraryViewMode(val label: String) {
-    SERIES("Series"),
-    ALL("All")
+enum class LibraryViewMode(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    SERIES("Series", R.string.view_series),
+    ALL("All", R.string.view_all)
 }
 
 @Immutable

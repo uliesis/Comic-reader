@@ -22,6 +22,9 @@ import com.example.data.repository.LibraryRepository
 import com.example.data.update.AppUpdater
 import com.example.data.update.GitHubReleaseInfo
 import com.example.data.update.UpdateCheckOutcome
+import androidx.annotation.StringRes
+import com.example.R
+import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
@@ -32,6 +35,7 @@ import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,21 +51,30 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class LibraryFilter(val label: String) {
-    ALL("All"),
-    COMICS("Comics"),
-    MANGA("Manga")
+enum class LibraryFilter(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    ALL("All", R.string.filter_all),
+    COMICS("Comics", R.string.filter_comics),
+    MANGA("Manga", R.string.filter_manga)
 }
 
-enum class LibraryStatusFilter(val label: String) {
-    ALL("All"),
-    READING("Reading"),
-    UNREAD("Unread")
+enum class LibraryStatusFilter(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    ALL("All", R.string.filter_all),
+    READING("Reading", R.string.filter_reading),
+    UNREAD("Unread", R.string.filter_unread)
 }
 
-enum class LibrarySortOrder(val label: String) {
-    TITLE("Title"),
-    RECENT("Recent")
+enum class LibrarySortOrder(
+    val label: String,
+    @StringRes val labelRes: Int
+) {
+    TITLE("Title", R.string.sort_title),
+    RECENT("Recent", R.string.sort_recent)
 }
 
 @Immutable
@@ -446,7 +459,7 @@ fun groupLibraryItemsByReadingGuides(
         .mapNotNull { (guideId, entries) ->
             val guide = guidesById[guideId] ?: return@mapNotNull null
             val publisher = guide.publisher.trim()
-            val guideName = guide.name.trim().ifBlank { "Guía de lectura" }
+            val guideName = guide.name.trim().ifBlank { "Reading Guide" }
             val sectionTitle = if (publisher.isNotEmpty()) "$publisher - $guideName" else guideName
             val sectionKey = "guide:$guideId"
             val orderedItems = entries
@@ -474,7 +487,7 @@ fun groupLibraryItemsByReadingGuides(
         result.add(
             LibraryGuideSection(
                 sectionKey = unlinkedKey,
-                title = "Sin guía de lectura",
+                title = "No reading guide",
                 items = unlinkedItems,
                 isUnlinkedSection = true,
                 isExpanded = unlinkedKey !in collapsedSectionKeys
@@ -610,6 +623,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         ActionState(s, p, m, b, sel)
     }
 
+    private fun str(@StringRes resId: Int, vararg args: Any): String {
+        return AppLocaleManager.getString(getApplication(), resId, *args)
+    }
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             appUpdater.cleanupStaleApks()
@@ -618,7 +635,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             repository.ensureCleanStatsResetOnce()
             val pruned = repository.pruneUnpermittedEntries()
             if (pruned > 0) {
-                statusMessage.value = "Folder permissions reset after reinstall. Please link your comic folder again."
+                statusMessage.value = str(R.string.msg_folder_permissions_reset)
             }
             maybeRunAutomaticUpdateCheck()
         }
@@ -852,12 +869,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.updateBooksComicType(uris, comicType)
             selectedSeriesKeys.value = emptySet()
-            val label = if (comicType == ComicType.MANGA) "Manga" else "Cómic"
+            val label = str(comicType.labelRes)
             val count = selectedSeriesList.size
             statusMessage.value = if (count == 1) {
-                "1 serie marcada como $label (${uris.size} cómics)."
+                str(R.string.msg_series_marked_single, label, uris.size)
             } else {
-                "$count series marcadas como $label (${uris.size} cómics)."
+                str(R.string.msg_series_marked_plural, count, label, uris.size)
             }
         }
     }
@@ -870,9 +887,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             selectedSeriesKeys.value = emptySet()
             val count = selectedSeriesList.size
             statusMessage.value = if (count == 1) {
-                "1 serie eliminada. Los cómics quedaron sueltos en la biblioteca."
+                str(R.string.msg_series_dissolved_single)
             } else {
-                "$count series eliminadas. Los cómics quedaron sueltos en la biblioteca."
+                str(R.string.msg_series_dissolved_plural, count)
             }
         }
     }
@@ -889,14 +906,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             statusMessage.value = when {
                 result.failedCount == 0 && result.deletedCount > 0 ->
                     if (result.deletedCount == 1) {
-                        "1 cómic borrado del dispositivo y de la biblioteca."
+                        str(R.string.msg_deleted_books_single)
                     } else {
-                        "${result.deletedCount} cómics borrados del dispositivo y de la biblioteca."
+                        str(R.string.msg_deleted_books_plural, result.deletedCount)
                     }
                 result.deletedCount > 0 && result.failedCount > 0 ->
-                    "${result.deletedCount} borrados; no se pudieron borrar ${result.failedCount} archivos (permiso de solo lectura)."
+                    str(R.string.msg_deleted_books_partial, result.deletedCount, result.failedCount)
                 else ->
-                    "No se pudieron borrar los archivos del dispositivo (permiso de solo lectura)."
+                    str(R.string.msg_deleted_books_failed)
             }
         }
     }
@@ -921,11 +938,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             repository.resetReadingBooks(books, alsoResetStats = alsoResetStats)
             selectedReadingBookUris.value = emptySet()
             statusMessage.value = if (books.size == 1) {
-                if (alsoResetStats) "1 cómic reiniciado junto con sus estadísticas."
-                else "1 cómic reiniciado."
+                if (alsoResetStats) str(R.string.msg_reading_reset_single_stats)
+                else str(R.string.msg_reading_reset_single)
             } else {
-                if (alsoResetStats) "${books.size} cómics reiniciados junto con sus estadísticas."
-                else "${books.size} cómics reiniciados."
+                if (alsoResetStats) str(R.string.msg_reading_reset_plural_stats, books.size)
+                else str(R.string.msg_reading_reset_plural, books.size)
             }
         }
     }
@@ -936,9 +953,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             repository.markBooksAsRead(books)
             selectedReadingBookUris.value = emptySet()
             statusMessage.value = if (books.size == 1) {
-                "1 cómic marcado como leído."
+                str(R.string.msg_reading_marked_read_single)
             } else {
-                "${books.size} cómics marcados como leídos."
+                str(R.string.msg_reading_marked_read_plural, books.size)
             }
         }
     }
@@ -955,7 +972,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.moveBookToSeries(book.documentUri, trimmed)
             bookForSetup.value = null
-            statusMessage.value = "Moved \"${book.title}\" to series \"$trimmed\"."
+            statusMessage.value = str(R.string.msg_moved_book_to_series, book.title, trimmed)
         }
     }
 
@@ -966,7 +983,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.moveBooksToSeries(uris, trimmed)
             selectedBookUris.value = emptySet()
-            statusMessage.value = "Assigned ${uris.size} ${if (uris.size == 1) "volume" else "volumes"} to \"$trimmed\"."
+            statusMessage.value = if (uris.size == 1) {
+                str(R.string.msg_assigned_volumes_single, trimmed)
+            } else {
+                str(R.string.msg_assigned_volumes_plural, uris.size, trimmed)
+            }
         }
     }
 
@@ -974,7 +995,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.removeBookFromSeries(book.documentUri)
             bookForSetup.value = null
-            statusMessage.value = "\"${book.title}\" is now a standalone volume."
+            statusMessage.value = str(R.string.msg_book_standalone, book.title)
         }
     }
 
@@ -984,7 +1005,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.removeBooksFromSeries(uris)
             selectedBookUris.value = emptySet()
-            statusMessage.value = "Removed ${uris.size} ${if (uris.size == 1) "volume" else "volumes"} from series."
+            statusMessage.value = if (uris.size == 1) {
+                str(R.string.msg_removed_from_series_single)
+            } else {
+                str(R.string.msg_removed_from_series_plural, uris.size)
+            }
         }
     }
 
@@ -997,7 +1022,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             if (selectedSeriesKey.value == series.seriesKey) {
                 selectedSeriesKey.value = newKey
             }
-            statusMessage.value = "Renamed series to \"$trimmed\"."
+            statusMessage.value = str(R.string.msg_renamed_series, trimmed)
         }
     }
 
@@ -1006,7 +1031,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             repository.resetAllSeriesGrouping()
             selectedSeriesKey.value = null
             selectedBookUris.value = emptySet()
-            statusMessage.value = "Series grouping reset to automatic detection."
+            statusMessage.value = str(R.string.msg_series_grouping_reset)
         }
     }
 
@@ -1044,17 +1069,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isScanning.update { true }
             try {
                 val count = repository.linkAndScanFolder(treeUri)
-                statusMessage.value = if (count == 0) {
-                    "Folder linked, but no CBZ, CBR or PDF files were found inside."
-                } else {
-                    "Linked folder and found $count ${if (count == 1) "volume" else "volumes"}."
+                statusMessage.value = when (count) {
+                    0 -> str(R.string.msg_folder_linked_empty)
+                    1 -> str(R.string.msg_folder_linked_single)
+                    else -> str(R.string.msg_folder_linked_plural, count)
                 }
             } catch (_: CancellationException) {
-                statusMessage.value = "Folder import cancelled."
+                statusMessage.value = str(R.string.msg_folder_import_cancelled)
             } catch (_: SecurityException) {
-                statusMessage.value = "Storage access was denied for this folder. Please re-select the folder using Link Folder."
+                statusMessage.value = str(R.string.msg_folder_storage_denied)
             } catch (e: Exception) {
-                statusMessage.value = e.localizedMessage ?: "Failed to scan selected folder."
+                statusMessage.value = e.localizedMessage ?: str(R.string.msg_folder_scan_failed)
             } finally {
                 isScanning.update { false }
             }
@@ -1067,11 +1092,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             isScanning.update { true }
             try {
                 val count = repository.rescanAllFolders()
-                statusMessage.value = "Library synced: $count ${if (count == 1) "volume" else "volumes"} ready."
+                statusMessage.value = if (count == 1) {
+                    str(R.string.msg_library_synced_single)
+                } else {
+                    str(R.string.msg_library_synced_plural, count)
+                }
             } catch (_: CancellationException) {
-                statusMessage.value = "Library rescan cancelled."
+                statusMessage.value = str(R.string.msg_rescan_cancelled)
             } catch (e: Exception) {
-                statusMessage.value = e.localizedMessage ?: "Could not rescan linked folders."
+                statusMessage.value = e.localizedMessage ?: str(R.string.msg_rescan_failed)
             } finally {
                 isScanning.update { false }
             }
@@ -1081,7 +1110,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun unlinkFolder(treeUri: String) {
         viewModelScope.launch {
             repository.unlinkFolder(treeUri)
-            statusMessage.value = "Folder unlinked from library."
+            statusMessage.value = str(R.string.msg_folder_unlinked)
         }
     }
 
@@ -1092,9 +1121,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 bookForSetup.value = null
             }
             statusMessage.value = when {
-                deleteFromDevice && ok -> "Deleted \"${book.title}\" from device and library."
-                deleteFromDevice && !ok -> "Could not delete the file from storage (read-only permission). You can remove it from the library instead."
-                else -> "Removed \"${book.title}\" from library."
+                deleteFromDevice && ok -> str(R.string.msg_book_deleted_device, book.title)
+                deleteFromDevice && !ok -> str(R.string.msg_book_delete_readonly)
+                else -> str(R.string.msg_book_removed_library, book.title)
             }
         }
     }
@@ -1110,14 +1139,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             statusMessage.value = when {
                 result.failedCount == 0 && result.deletedCount > 0 ->
                     if (result.deletedCount == 1) {
-                        "1 cómic borrado del dispositivo y de la biblioteca."
+                        str(R.string.msg_deleted_books_single)
                     } else {
-                        "${result.deletedCount} cómics borrados del dispositivo y de la biblioteca."
+                        str(R.string.msg_deleted_books_plural, result.deletedCount)
                     }
                 result.deletedCount > 0 && result.failedCount > 0 ->
-                    "${result.deletedCount} borrados; no se pudieron borrar ${result.failedCount} archivos (permiso de solo lectura)."
+                    str(R.string.msg_deleted_books_partial, result.deletedCount, result.failedCount)
                 else ->
-                    "No se pudieron borrar los archivos del dispositivo (permiso de solo lectura)."
+                    str(R.string.msg_deleted_books_failed)
             }
         }
     }
@@ -1131,12 +1160,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (imported != null) {
                     onReady(imported.documentUri)
                 } else {
-                    statusMessage.value = "Could not open the selected CBZ, CBR or PDF file."
+                    statusMessage.value = str(R.string.msg_file_open_failed)
                 }
             } catch (_: CancellationException) {
-                statusMessage.value = "File import cancelled."
+                statusMessage.value = str(R.string.msg_file_import_cancelled)
             } catch (e: Exception) {
-                statusMessage.value = e.localizedMessage ?: "Failed to import file."
+                statusMessage.value = e.localizedMessage ?: str(R.string.msg_file_import_failed)
             } finally {
                 isScanning.update { false }
             }
@@ -1213,18 +1242,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setAutoUpdateWifiOnly(wifiOnly) }
     }
 
+    fun setAppLanguage(language: AppLanguage) {
+        AppLocaleManager.setLanguage(language)
+        viewModelScope.launch { repository.setAppLanguage(language) }
+    }
+
     fun saveComicVineApiKey(rawKey: String) {
         val ok = collectionRepository.saveComicVineApiKey(rawKey)
         statusMessage.value = if (ok) {
-            "API key de Comic Vine guardada de forma cifrada."
+            str(R.string.msg_api_key_saved)
         } else {
-            "Introduce una API key válida."
+            str(R.string.msg_api_key_invalid)
         }
     }
 
     fun clearComicVineApiKey() {
         collectionRepository.clearComicVineApiKey()
-        statusMessage.value = "API key de Comic Vine borrada."
+        statusMessage.value = str(R.string.msg_api_key_cleared)
     }
 
     fun updateCollectionComic(
@@ -1249,14 +1283,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 coverUrl = comic.coverUrl,
                 customCoverUrl = customCoverUrl
             )
-            statusMessage.value = "Cómic actualizado"
+            statusMessage.value = str(R.string.msg_collection_updated)
         }
     }
 
     fun deleteCollectionComic(comicId: Long) {
         viewModelScope.launch {
             collectionRepository.deleteComic(comicId)
-            statusMessage.value = "Cómic eliminado de la colección"
+            statusMessage.value = str(R.string.msg_collection_deleted)
         }
     }
 
@@ -1302,7 +1336,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun checkForUpdatesManually() {
         if (!appUpdater.isReleaseBuild()) {
-            val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (compilación Debug; solo activo en release)."
+            val msg = str(R.string.msg_update_debug_only, BuildConfig.VERSION_NAME)
             _updateState.update { it.copy(lastCheckMessage = msg) }
             statusMessage.value = msg
             return
@@ -1330,7 +1364,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                 isChecking = false,
                                 availableRelease = outcome.release,
                                 showAvailableDialog = true,
-                                lastCheckMessage = "Nueva versión disponible: ${outcome.release.tagName} (tienes la ${BuildConfig.VERSION_NAME})."
+                                lastCheckMessage = str(R.string.msg_update_available, outcome.release.tagName, BuildConfig.VERSION_NAME)
                             )
                         }
                     }
@@ -1341,23 +1375,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                 isChecking = false,
                                 availableRelease = outcome.release,
                                 showAvailableDialog = true,
-                                lastCheckMessage = "Nueva versión disponible: ${outcome.release.tagName} (tienes la ${BuildConfig.VERSION_NAME})."
+                                lastCheckMessage = str(R.string.msg_update_available, outcome.release.tagName, BuildConfig.VERSION_NAME)
                             )
                         }
                     }
                     UpdateCheckOutcome.UpToDate -> {
                         repository.setLastUpdateCheckAtMs(System.currentTimeMillis())
-                        val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (ya es la última)."
+                        val msg = str(R.string.msg_update_up_to_date, BuildConfig.VERSION_NAME)
                         _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
                         statusMessage.value = msg
                     }
                     UpdateCheckOutcome.DisabledInDebug -> {
-                        val msg = "Tienes la versión ${BuildConfig.VERSION_NAME} (compilación Debug; solo activo en release)."
+                        val msg = str(R.string.msg_update_debug_only, BuildConfig.VERSION_NAME)
                         _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
                         statusMessage.value = msg
                     }
                     UpdateCheckOutcome.Error -> {
-                        val msg = "No se pudo comprobar si hay actualizaciones (tienes la versión ${BuildConfig.VERSION_NAME})."
+                        val msg = str(R.string.msg_update_check_failed, BuildConfig.VERSION_NAME)
                         _updateState.update { it.copy(isChecking = false, lastCheckMessage = msg) }
                         statusMessage.value = msg
                     }
@@ -1427,7 +1461,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             downloadingVersionTag = null
                         )
                     }
-                    statusMessage.value = "No se pudo descargar la actualización."
+                    statusMessage.value = str(R.string.msg_update_download_failed)
                 }
             )
         }
@@ -1524,7 +1558,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val guides = collectionDao.getAllGuidesOnce()
             if (guides.isEmpty()) {
-                statusMessage.value = "No tienes guías de lectura creadas. Importa una serie desde Explorar o crea una guía."
+                statusMessage.value = str(R.string.msg_no_guides_created)
             } else {
                 _linkUiState.update {
                     it.copy(
@@ -1584,9 +1618,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val count = collectionRepository.linkBatchStepsToBooks(matchesByStepId)
             statusMessage.value = if (count == 1) {
-                "1 número linkeado a la guía"
+                str(R.string.msg_linked_issues_single)
             } else {
-                "$count números linkeados a la guía"
+                str(R.string.msg_linked_issues_plural, count)
             }
         }
     }
@@ -1650,7 +1684,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 guideId = guideId,
                 stepId = stepId
             )
-            statusMessage.value = "Cómic linkeado a la guía"
+            statusMessage.value = str(R.string.msg_comic_linked)
         }
     }
 

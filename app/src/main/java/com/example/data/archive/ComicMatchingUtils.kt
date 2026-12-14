@@ -11,9 +11,9 @@ import com.example.model.IssueNumberUtils
 import com.example.model.RemoteIssueItem
 
 enum class MatchStatus(val label: String) {
-    MATCHED("Matcheado"),
-    AMBIGUOUS("Ambiguo"),
-    UNMATCHED("Sin match")
+    MATCHED("Matched"),
+    AMBIGUOUS("Ambiguous"),
+    UNMATCHED("Unmatched")
 }
 
 data class ComicLinkProposal(
@@ -23,6 +23,7 @@ data class ComicLinkProposal(
     val candidateBookUris: List<String>,
     val matchLevel: Int, // 1 = ID+Num, 2 = Name+Num+Year, 3 = Num, 0 = None
     val multiNumberWarning: String? = null,
+    val multiNumberFileName: String? = null,
     val guideStepId: Long? = null
 )
 
@@ -290,7 +291,7 @@ object ComicMatchingUtils {
         stepId: Long?
     ): ComicLinkProposal {
         val warning = if (chosen.isMultiNumber) {
-            "El archivo \"${chosen.book.fileName}\" contiene varios números. Se linkeará al primer paso (#${remote.issueNumber}), dejando los demás para marcar a mano."
+            "The file \"${chosen.book.fileName}\" contains multiple issues. It will be linked to the first step (#${remote.issueNumber}), leaving the rest to mark manually."
         } else null
         return ComicLinkProposal(
             remoteIssue = remote,
@@ -299,6 +300,7 @@ object ComicMatchingUtils {
             candidateBookUris = listOf(chosen.book.documentUri),
             matchLevel = level,
             multiNumberWarning = warning,
+            multiNumberFileName = if (chosen.isMultiNumber) chosen.book.fileName else null,
             guideStepId = stepId
         )
     }

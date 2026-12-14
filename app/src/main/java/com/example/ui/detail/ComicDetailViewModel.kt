@@ -1,8 +1,10 @@
 package com.example.ui.detail
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ComicLinkEntity
@@ -10,6 +12,7 @@ import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.repository.CollectionRepository
 import com.example.data.repository.LibraryRepository
+import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +61,9 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
     private val libraryDao = database.libraryDao()
     private val collectionRepository = CollectionRepository(application)
     private val libraryRepository = LibraryRepository(application)
+
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(getApplication(), resId, *args)
 
     private val _uiState = MutableStateFlow(ComicDetailUiState())
     val uiState: StateFlow<ComicDetailUiState> = _uiState.asStateFlow()
@@ -279,7 +285,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
                 guideId = guideId,
                 stepId = stepId
             )
-            _uiState.update { it.copy(showLinkDialog = false, statusMessage = "Cómic linkeado a la guía") }
+            _uiState.update { it.copy(showLinkDialog = false, statusMessage = str(R.string.msg_comic_linked)) }
             reloadDetailInternal()
         }
     }
@@ -288,7 +294,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
         val docUri = _uiState.value.documentUri ?: return
         viewModelScope.launch(Dispatchers.IO) {
             collectionRepository.unlinkBook(docUri)
-            _uiState.update { it.copy(statusMessage = "Cómic desvinculado") }
+            _uiState.update { it.copy(statusMessage = str(R.string.msg_comic_unlinked)) }
             reloadDetailInternal()
         }
     }
@@ -320,7 +326,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
                 else -> return@launch
             }
             initialDocUri = newDocUri
-            _uiState.update { it.copy(showRelinkDialog = false, statusMessage = "Archivo linkeado con éxito") }
+            _uiState.update { it.copy(showRelinkDialog = false, statusMessage = str(R.string.msg_file_linked)) }
             reloadDetailInternal()
         }
     }

@@ -295,7 +295,7 @@ fun ReaderScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Unable to Open Archive",
+                        text = stringResource(R.string.reader_unable_open_archive),
                         style = MaterialTheme.typography.titleLarge,
                         color = colorScheme.onBackground
                     )
@@ -306,7 +306,7 @@ fun ReaderScreen(
                         textAlign = TextAlign.Center
                     )
                     Button(onClick = onBack) {
-                        Text("Back to Library")
+                        Text(stringResource(R.string.reader_back_to_library))
                     }
                 }
             }
@@ -457,7 +457,12 @@ fun ReaderScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Page ${state.currentPage + 1} • ${state.comicType.label} (${state.comicType.readingDirection.arrowLabel})",
+                                text = stringResource(
+                                    R.string.reader_top_page_meta,
+                                    state.currentPage + 1,
+                                    stringResource(state.comicType.labelRes),
+                                    state.comicType.readingDirection.arrowLabel
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -473,7 +478,7 @@ fun ReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
-                                    contentDescription = "Edit panels on this page",
+                                    contentDescription = stringResource(R.string.reader_quick_edit_panels),
                                     tint = if (state.hasCustomPanelsOnPage) colorScheme.primary else colorScheme.onSurface
                                 )
                             }
@@ -486,12 +491,10 @@ fun ReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Dashboard,
-                                contentDescription = "Page thumbnail selector",
+                                contentDescription = stringResource(R.string.cd_page_thumbnails),
                                 tint = colorScheme.onSurface
                             )
                         }
-
-
 
                         if (state.readingMode != ReadingMode.FULL_PAGE) {
                             IconButton(
@@ -500,7 +503,7 @@ fun ReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Fullscreen,
-                                    contentDescription = "Toggle full page overview",
+                                    contentDescription = stringResource(R.string.cd_toggle_full_page_overview),
                                     tint = if (state.isFullPagePeek) colorScheme.primary else colorScheme.onSurface
                                 )
                             }
@@ -538,7 +541,7 @@ fun ReaderScreen(
                     ) {
                         ReaderQuickToggleChip(
                             selected = state.readingMode == ReadingMode.FULL_PAGE,
-                            label = "Full Page",
+                            label = stringResource(ReadingMode.FULL_PAGE.labelRes),
                             icon = Icons.Outlined.FitScreen,
                             onClick = { onReadingModeChange(ReadingMode.FULL_PAGE) },
                             modifier = Modifier
@@ -547,7 +550,7 @@ fun ReaderScreen(
                         )
                         ReaderQuickToggleChip(
                             selected = state.readingMode == ReadingMode.PANEL_BY_PANEL,
-                            label = "Panel",
+                            label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
                             icon = Icons.Outlined.ViewCarousel,
                             onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
                             modifier = Modifier
@@ -557,7 +560,7 @@ fun ReaderScreen(
 
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.COMIC,
-                            label = "L→R",
+                            label = ComicType.COMIC.readingDirection.arrowLabel,
                             icon = Icons.Outlined.MenuBook,
                             onClick = { onComicTypeChange(ComicType.COMIC) },
                             modifier = Modifier
@@ -566,7 +569,7 @@ fun ReaderScreen(
                         )
                         ReaderQuickToggleChip(
                             selected = state.comicType == ComicType.MANGA,
-                            label = "R→L",
+                            label = ComicType.MANGA.readingDirection.arrowLabel,
                             icon = Icons.Outlined.AutoStories,
                             onClick = { onComicTypeChange(ComicType.MANGA) },
                             modifier = Modifier
@@ -724,7 +727,7 @@ fun ReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "Volume Reading Options",
+                    text = stringResource(R.string.reader_volume_options_title),
                     style = MaterialTheme.typography.titleLarge
                 )
 
@@ -770,9 +773,12 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Show Sequence Numbers", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.reader_show_sequence_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Display detected panels with ${state.comicType.readingDirection.arrowLabel} numbers",
+                            text = stringResource(
+                                R.string.reader_show_sequence_subtitle,
+                                state.comicType.readingDirection.arrowLabel
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -789,9 +795,9 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Theater Dimming", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.reader_theater_dimming_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Dim panels outside your active reading focus",
+                            text = stringResource(R.string.reader_theater_dimming_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -808,9 +814,9 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Auto-Rotate Wide Panels", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.prefs_auto_rotate_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Turn horizontal panels 90° automatically to fill the screen length",
+                            text = stringResource(R.string.prefs_auto_rotate_subtitle_full),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -835,9 +841,9 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("E-Ink Mode", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.prefs_eink_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Monochrome interface, instant transitions, and anti-ghosting refresh flash",
+                            text = stringResource(R.string.prefs_eink_subtitle_full),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -854,9 +860,9 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Keep Screen On", style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.prefs_keep_screen_on_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Keep the device display awake while reading (enabled by default)",
+                            text = stringResource(R.string.prefs_keep_screen_on_subtitle_full),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -892,14 +898,14 @@ fun ReaderScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Library Cover",
+                                    text = stringResource(R.string.reader_quick_cover_section),
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
                                     text = if (state.hasCustomCover) {
-                                        "Custom cover selected (by default Page 1 is used)"
+                                        stringResource(R.string.reader_cover_custom_desc)
                                     } else {
-                                        "Currently showing Page 1 in your library"
+                                        stringResource(R.string.reader_cover_default_desc)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -918,7 +924,7 @@ fun ReaderScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("sheet_set_cover_button")
                         ) {
-                            Text("Set Page ${state.currentPage + 1} as Cover")
+                            Text(stringResource(R.string.reader_cover_set_page_btn, state.currentPage + 1))
                         }
 
                         if (state.hasCustomCover) {
@@ -933,7 +939,7 @@ fun ReaderScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("sheet_reset_cover_button")
                             ) {
-                                Text("Restore Page 1 as Cover")
+                                Text(stringResource(R.string.reader_cover_restore_btn))
                             }
                         }
                     }
@@ -965,12 +971,12 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Page Selector (1 - ${state.pageCount})",
+                        text = stringResource(R.string.reader_page_selector_title, state.pageCount),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     IconButton(onClick = { showThumbnailSelector = false }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Close")
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                     }
                 }
 
@@ -985,7 +991,7 @@ fun ReaderScreen(
                             jumpInput = it
                             jumpError = false
                         },
-                        label = { Text("Ir a página (1 - ${state.pageCount})") },
+                        label = { Text(stringResource(R.string.reader_jump_label, state.pageCount)) },
                         isError = jumpError,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -1021,12 +1027,12 @@ fun ReaderScreen(
                         },
                         modifier = Modifier.heightIn(min = 56.dp)
                     ) {
-                        Text("Ir")
+                        Text(stringResource(R.string.action_go))
                     }
                 }
                 if (jumpError) {
                     Text(
-                        text = "Número fuera de rango o inválido. Rango: 1 - ${state.pageCount}",
+                        text = stringResource(R.string.reader_jump_invalid, state.pageCount),
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.error
                     )
@@ -1075,7 +1081,7 @@ fun ReaderScreen(
                                     if (bmp != null && !bmp.isRecycled) {
                                         Image(
                                             bitmap = remember(bmp) { bmp.asImageBitmap() },
-                                            contentDescription = "Page ${pageIdx + 1}",
+                                            contentDescription = stringResource(R.string.cd_page_number, pageIdx + 1),
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -1148,7 +1154,7 @@ private fun PageThumbnailItem(
                 val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                 Image(
                     bitmap = imageBitmap,
-                    contentDescription = "Page ${pageIndex + 1}",
+                    contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1179,20 +1185,20 @@ private fun PageThumbnailItem(
     }
 }
 
+@Composable
 private fun buildCompactReaderStatus(state: ReaderUiState): String {
     val pagePart = "${state.currentPage + 1} / ${state.pageCount.coerceAtLeast(1)}"
     return when (state.readingMode) {
-        ReadingMode.FULL_PAGE -> "$pagePart • full"
+        ReadingMode.FULL_PAGE -> stringResource(R.string.reader_status_full, pagePart)
         ReadingMode.PANEL_BY_PANEL -> {
             val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
             val panelCount = state.analysis?.panels?.size ?: 1
             if (pStep == null || pStep.isFullPageOverview) {
-                "$pagePart • full"
+                stringResource(R.string.reader_status_full, pagePart)
             } else {
-                "$pagePart • panel ${(pStep.panelIndex ?: 0) + 1}/$panelCount"
+                stringResource(R.string.reader_status_panel, pagePart, (pStep.panelIndex ?: 0) + 1, panelCount)
             }
         }
-
     }
 }
 

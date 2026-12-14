@@ -3,7 +3,10 @@ package com.example.data.sync
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.annotation.StringRes
+import com.example.R
 import com.example.data.local.ComicBookEntity
+import com.example.ui.i18n.AppLocaleManager
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -119,6 +122,9 @@ class NearbySyncManager(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private fun str(@StringRes resId: Int, vararg args: Any): String =
+        AppLocaleManager.getString(appContext, resId, *args)
+
     private val _state = MutableStateFlow(NearbySyncState())
     val state: StateFlow<NearbySyncState> = _state.asStateFlow()
 
@@ -193,7 +199,7 @@ class NearbySyncManager(
         if (!allGranted) {
             _state.update {
                 it.copy(
-                    phase = NearbySyncPhase.PermissionDenied(NearbyPermissionUtils.PERMISSION_DENIED_MESSAGE)
+                    phase = NearbySyncPhase.PermissionDenied(str(R.string.nearby_permissions_denied))
                 )
             }
             return
@@ -235,9 +241,12 @@ class NearbySyncManager(
             options
         ).addOnFailureListener { err ->
             val msg = if (!NearbyPermissionUtils.isBluetoothEnabled(appContext) || !NearbyPermissionUtils.isWifiEnabled(appContext)) {
-                NearbyPermissionUtils.PERMISSION_DENIED_MESSAGE
+                str(R.string.nearby_permissions_denied)
             } else {
-                "No se pudo anunciar este dispositivo (${err.localizedMessage ?: "error de conexión"})."
+                str(
+                    R.string.nearby_msg_advertise_error,
+                    err.localizedMessage ?: str(R.string.nearby_msg_connection_error_generic)
+                )
             }
             _state.update { it.copy(phase = NearbySyncPhase.Error(msg, canRetry = true)) }
         }
@@ -259,9 +268,12 @@ class NearbySyncManager(
             options
         ).addOnFailureListener { err ->
             val msg = if (!NearbyPermissionUtils.isBluetoothEnabled(appContext) || !NearbyPermissionUtils.isWifiEnabled(appContext)) {
-                NearbyPermissionUtils.PERMISSION_DENIED_MESSAGE
+                str(R.string.nearby_permissions_denied)
             } else {
-                "No se pudo buscar dispositivos cercanos (${err.localizedMessage ?: "error de conexión"})."
+                str(
+                    R.string.nearby_msg_discover_error,
+                    err.localizedMessage ?: str(R.string.nearby_msg_connection_error_generic)
+                )
             }
             _state.update { it.copy(phase = NearbySyncPhase.Error(msg, canRetry = true)) }
         }
@@ -283,7 +295,11 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        "No se pudo solicitar conexión con ${device.displayName}: ${err.localizedMessage ?: "reintenta"}",
+                        str(
+                            R.string.nearby_msg_request_conn_error,
+                            device.displayName,
+                            err.localizedMessage ?: str(R.string.nearby_msg_retry_short)
+                        ),
                         canRetry = true
                     )
                 )
@@ -302,7 +318,10 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Error(
-                            "No se pudo confirmar la conexión: ${err.localizedMessage ?: "error"}",
+                            str(
+                                R.string.nearby_msg_confirm_conn_error,
+                                err.localizedMessage ?: str(R.string.nearby_msg_connection_error_generic)
+                            ),
                             canRetry = true
                         )
                     )
@@ -323,7 +342,7 @@ class NearbySyncManager(
         val ep = activeEndpointId ?: return
         pendingDestinationFolderUri = folderTreeUri
         _state.update {
-            it.copy(phase = NearbySyncPhase.PreparingTransfer("Preparando recepción del cómic…"))
+            it.copy(phase = NearbySyncPhase.PreparingTransfer(str(R.string.nearby_msg_preparing_receive_comic)))
         }
         val reply = JSONObject().apply {
             put("type", MSG_COMIC_OFFER_REPLY)
@@ -362,7 +381,7 @@ class NearbySyncManager(
         _state.update {
             it.copy(
                 phase = NearbySyncPhase.Error(
-                    message = "Transferencia cancelada. No se importaron datos parciales.",
+                    message = str(R.string.nearby_msg_transfer_canceled),
                     canRetry = true
                 )
             )
@@ -445,7 +464,7 @@ class NearbySyncManager(
                         _state.update {
                             it.copy(
                                 phase = NearbySyncPhase.Error(
-                                    "La conexión fue rechazada o cancelada en el otro dispositivo.",
+                                    str(R.string.nearby_msg_conn_rejected),
                                     canRetry = true
                                 )
                             )
@@ -457,7 +476,7 @@ class NearbySyncManager(
                     _state.update {
                         it.copy(
                             phase = NearbySyncPhase.Error(
-                                "No se pudo completar la conexión. Acerca ambos teléfonos y vuelve a intentarlo.",
+                                str(R.string.nearby_msg_conn_failed),
                                 canRetry = true
                             )
                         )
@@ -476,7 +495,7 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        "Se perdió la conexión a la mitad de la transferencia. No se importaron datos incompletos.",
+                        str(R.string.nearby_msg_conn_lost),
                         canRetry = true
                     )
                 )
@@ -494,7 +513,7 @@ class NearbySyncManager(
                 val book = current.targetBook
                 if (book == null) {
                     _state.update {
-                        it.copy(phase = NearbySyncPhase.Error("No se encontró el cómic a enviar.", canRetry = false))
+                        it.copy(phase = NearbySyncPhase.Error(str(R.string.nearby_msg_comic_not_found), canRetry = false))
                     }
                     teardownConnectionAndTempFiles()
                 } else {
@@ -503,7 +522,7 @@ class NearbySyncManager(
             }
             NearbySyncRole.RECEIVE -> {
                 _state.update {
-                    it.copy(phase = NearbySyncPhase.PreparingTransfer("Conectado con $activeRemoteName. Esperando datos…"))
+                    it.copy(phase = NearbySyncPhase.PreparingTransfer(str(R.string.nearby_msg_connected_waiting, activeRemoteName)))
                 }
             }
             null -> Unit
@@ -516,7 +535,7 @@ class NearbySyncManager(
 
     private suspend fun startSendingFullBackup(endpointId: String) {
         _state.update {
-            it.copy(phase = NearbySyncPhase.PreparingTransfer("Preparando respaldo completo (sin archivos de cómics)…"))
+            it.copy(phase = NearbySyncPhase.PreparingTransfer(str(R.string.nearby_msg_preparing_full_backup)))
         }
         try {
             val exported = backupRepo.exportFullBackupToTempFile()
@@ -539,8 +558,8 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Transferring(
-                        title = "Enviando respaldo",
-                        subtitle = "A $activeRemoteName",
+                        title = str(R.string.nearby_msg_sending_backup),
+                        subtitle = str(R.string.nearby_msg_to_device, activeRemoteName),
                         bytesTransferred = 0L,
                         totalBytes = exported.sizeBytes
                     )
@@ -552,7 +571,10 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        "Error al preparar el respaldo: ${t.localizedMessage ?: "error"}",
+                        str(
+                            R.string.nearby_msg_backup_prep_error,
+                            t.localizedMessage ?: str(R.string.nearby_msg_connection_error_generic)
+                        ),
                         canRetry = true
                     )
                 )
@@ -562,7 +584,7 @@ class NearbySyncManager(
 
     private fun sendSingleComicOffer(endpointId: String, book: ComicBookEntity) {
         _state.update {
-            it.copy(phase = NearbySyncPhase.PreparingTransfer("Verificando cómic en $activeRemoteName…"))
+            it.copy(phase = NearbySyncPhase.PreparingTransfer(str(R.string.nearby_msg_checking_comic, activeRemoteName)))
         }
         val offer = JSONObject().apply {
             put("type", MSG_COMIC_OFFER)
@@ -580,9 +602,9 @@ class NearbySyncManager(
         if (!accepted) {
             val reason = msg.optString("reason", "")
             val text = when (reason) {
-                "NO_SPACE" -> "El otro teléfono no tiene suficiente espacio libre para recibir este cómic."
-                "CANCELED" -> "El otro dispositivo canceló la recepción."
-                else -> "El otro dispositivo rechazó la transferencia."
+                "NO_SPACE" -> str(R.string.nearby_msg_remote_no_space)
+                "CANCELED" -> str(R.string.nearby_msg_remote_canceled)
+                else -> str(R.string.nearby_msg_remote_rejected)
             }
             teardownConnectionAndTempFiles()
             _state.update { it.copy(phase = NearbySyncPhase.Error(text, canRetry = reason != "NO_SPACE")) }
@@ -596,9 +618,9 @@ class NearbySyncManager(
             it.copy(
                 phase = NearbySyncPhase.PreparingTransfer(
                     when {
-                        alreadyHasFile && alreadyHasMetadata -> "El otro teléfono ya tiene el cómic y su ficha. Enviando solo cambios…"
-                        alreadyHasFile -> "El otro teléfono ya tiene el archivo. Enviando solo información y progreso…"
-                        else -> "Preparando envío del cómic y su información…"
+                        alreadyHasFile && alreadyHasMetadata -> str(R.string.nearby_msg_remote_has_comic_and_meta)
+                        alreadyHasFile -> str(R.string.nearby_msg_remote_has_file)
+                        else -> str(R.string.nearby_msg_preparing_comic_send)
                     }
                 )
             )
@@ -628,8 +650,12 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Transferring(
-                            title = if (alreadyHasMetadata) "Enviando cambios" else "Enviando información del cómic",
-                            subtitle = "${book.title} (archivo ya existente en destino)",
+                            title = if (alreadyHasMetadata) {
+                                str(R.string.nearby_msg_sending_changes)
+                            } else {
+                                str(R.string.nearby_msg_sending_comic_info)
+                            },
+                            subtitle = str(R.string.nearby_msg_already_on_dest, book.title),
                             bytesTransferred = 0L,
                             totalBytes = jsonExport.sizeBytes
                         )
@@ -660,8 +686,8 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Transferring(
-                            title = "Enviando ${book.title}",
-                            subtitle = "Archivo + información a $activeRemoteName",
+                            title = str(R.string.nearby_msg_sending_comic_title, book.title),
+                            subtitle = str(R.string.nearby_msg_file_and_info_to, activeRemoteName),
                             bytesTransferred = 0L,
                             totalBytes = totalExpectedTransferBytes
                         )
@@ -675,7 +701,10 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        "Error al enviar el cómic: ${t.localizedMessage ?: "error"}",
+                        str(
+                            R.string.nearby_msg_send_comic_error,
+                            t.localizedMessage ?: str(R.string.nearby_msg_connection_error_generic)
+                        ),
                         canRetry = true
                     )
                 )
@@ -685,7 +714,7 @@ class NearbySyncManager(
 
     private suspend fun computeComicUriSha256AndSize(uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
         val input = appContext.contentResolver.openInputStream(uri)
-            ?: throw IOException("No se pudo leer el archivo del cómic para enviarlo")
+            ?: throw IOException(str(R.string.nearby_msg_cannot_read_comic))
         input.use { NearbyPermissionUtils.sha256OfStream(it) }
     }
 
@@ -702,7 +731,7 @@ class NearbySyncManager(
             FileOutputStream(tmp).use { output ->
                 input.copyTo(output, bufferSize = 65_536)
             }
-        } ?: throw IOException("No se pudo abrir el archivo del cómic")
+        } ?: throw IOException(str(R.string.nearby_msg_cannot_open_comic))
         tempFilesToDelete.add(tmp)
         Payload.fromFile(tmp)
     }
@@ -758,7 +787,7 @@ class NearbySyncManager(
                         _state.update {
                             it.copy(
                                 phase = NearbySyncPhase.Error(
-                                    "La transferencia se interrumpió antes de completarse. No se importaron datos parciales.",
+                                    str(R.string.nearby_msg_transfer_interrupted),
                                     canRetry = true
                                 )
                             )
@@ -785,8 +814,8 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Transferring(
-                            title = "Recibiendo respaldo",
-                            subtitle = "Desde $activeRemoteName",
+                            title = str(R.string.nearby_msg_receiving_backup),
+                            subtitle = str(R.string.nearby_msg_from_device, activeRemoteName),
                             bytesTransferred = 0L,
                             totalBytes = size
                         )
@@ -836,11 +865,14 @@ class NearbySyncManager(
                     it.copy(
                         phase = NearbySyncPhase.Transferring(
                             title = when {
-                                !expectFile && isDelta -> "Recibiendo cambios"
-                                !expectFile -> "Recibiendo información del cómic"
-                                else -> "Recibiendo ${incomingComicOfferTitle ?: "cómic"}"
+                                !expectFile && isDelta -> str(R.string.nearby_msg_receiving_changes)
+                                !expectFile -> str(R.string.nearby_msg_receiving_comic_info)
+                                else -> str(
+                                    R.string.nearby_msg_receiving_comic_title,
+                                    incomingComicOfferTitle ?: str(R.string.nearby_msg_comic_fallback)
+                                )
                             },
-                            subtitle = "Desde $activeRemoteName",
+                            subtitle = str(R.string.nearby_msg_from_device, activeRemoteName),
                             bytesTransferred = 0L,
                             totalBytes = totalExpectedTransferBytes
                         )
@@ -856,15 +888,15 @@ class NearbySyncManager(
                 if (ok) {
                     val role = _state.value.role
                     val title = if (role == NearbySyncRole.SEND_SINGLE_COMIC) {
-                        "Cómic enviado"
+                        str(R.string.nearby_msg_comic_sent_title)
                     } else {
-                        "Respaldo enviado"
+                        str(R.string.nearby_msg_backup_sent_title)
                     }
                     _state.update {
                         it.copy(
                             phase = NearbySyncPhase.Completed(
                                 title = title,
-                                summary = summary.ifBlank { "La transferencia se completó y verificó en $activeRemoteName." }
+                                summary = summary.ifBlank { str(R.string.nearby_msg_transfer_verified, activeRemoteName) }
                             )
                         )
                     }
@@ -872,7 +904,7 @@ class NearbySyncManager(
                     _state.update {
                         it.copy(
                             phase = NearbySyncPhase.Error(
-                                summary.ifBlank { "El dispositivo receptor reportó un problema al verificar los datos." },
+                                summary.ifBlank { str(R.string.nearby_msg_receiver_verify_error) },
                                 canRetry = true
                             )
                         )
@@ -885,7 +917,7 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Error(
-                            "El otro dispositivo canceló la transferencia. No se importaron datos.",
+                            str(R.string.nearby_msg_other_canceled),
                             canRetry = true
                         )
                     )
@@ -906,9 +938,9 @@ class NearbySyncManager(
                 it.copy(
                     phase = NearbySyncPhase.PreparingTransfer(
                         if (check.alreadyHasMetadata) {
-                            "Ya tienes este cómic y su ficha. Recibiendo solo cambios…"
+                            str(R.string.nearby_msg_local_has_comic_and_meta)
                         } else {
-                            "Ya tienes este archivo. Recibiendo solo información y progreso…"
+                            str(R.string.nearby_msg_local_has_file)
                         }
                     )
                 )
@@ -935,7 +967,11 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        "No hay espacio suficiente para guardar $title (${NearbyPermissionUtils.formatBytes(fileSizeBytes)}).",
+                        str(
+                            R.string.nearby_msg_local_no_space,
+                            title,
+                            NearbyPermissionUtils.formatBytes(fileSizeBytes)
+                        ),
                         canRetry = false
                     )
                 )
@@ -977,7 +1013,7 @@ class NearbySyncManager(
 
     private suspend fun finalizeReceivedFullBackup(endpointId: String, payload: Payload) {
         _state.update {
-            it.copy(phase = NearbySyncPhase.Importing("Verificando integridad, creando copia de seguridad e importando…"))
+            it.copy(phase = NearbySyncPhase.Importing(str(R.string.nearby_msg_importing_backup)))
         }
         try {
             val tempFile = materializeReceivedPayloadToTempFile(payload, "recv_backup_${System.currentTimeMillis()}.json")
@@ -990,14 +1026,14 @@ class NearbySyncManager(
             )
 
             val relinkHint = if (summary.pendingBooksForRelinkCount > 0) {
-                "Quedan ${summary.pendingBooksForRelinkCount} cómics pendientes: cuando vincules tus carpetas en este teléfono, se restaurará su progreso, paneles y guías automáticamente al coincidir nombre y tamaño."
+                str(R.string.nearby_msg_pending_relink_hint, summary.pendingBooksForRelinkCount)
             } else null
 
             val summaryText = buildString {
-                append("Respaldo importado y mezclado conservando el progreso más reciente.")
-                if (summary.mergedLocalBooksCount > 0) append(" ${summary.mergedLocalBooksCount} cómics actualizados.")
-                if (summary.importedGuidesCount > 0) append(" ${summary.importedGuidesCount} guías nuevas.")
-                if (summary.importedStatsDaysCount > 0) append(" Estadísticas sincronizadas.")
+                append(str(R.string.nearby_msg_backup_imported_base))
+                if (summary.mergedLocalBooksCount > 0) append(str(R.string.nearby_msg_backup_merged_books, summary.mergedLocalBooksCount))
+                if (summary.importedGuidesCount > 0) append(str(R.string.nearby_msg_backup_imported_guides, summary.importedGuidesCount))
+                if (summary.importedStatsDaysCount > 0) append(str(R.string.nearby_msg_backup_imported_stats))
             }
 
             transferFinishedSuccessfully = true
@@ -1013,7 +1049,7 @@ class NearbySyncManager(
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Completed(
-                        title = "Respaldo recibido",
+                        title = str(R.string.nearby_msg_backup_received_title),
                         summary = summaryText,
                         relinkHint = relinkHint
                     )
@@ -1025,14 +1061,14 @@ class NearbySyncManager(
                 JSONObject().apply {
                     put("type", MSG_TRANSFER_ACK)
                     put("ok", false)
-                    put("summary", t.localizedMessage ?: "Error al verificar o importar el respaldo")
+                    put("summary", t.localizedMessage ?: str(R.string.nearby_msg_backup_verify_error))
                 }
             )
             teardownConnectionAndTempFiles()
             _state.update {
                 it.copy(
                     phase = NearbySyncPhase.Error(
-                        t.localizedMessage ?: "El respaldo no se pudo verificar ni importar.",
+                        t.localizedMessage ?: str(R.string.nearby_msg_backup_import_failed),
                         canRetry = true
                     )
                 )
@@ -1049,7 +1085,7 @@ class NearbySyncManager(
 
         scope.launch {
             _state.update {
-                it.copy(phase = NearbySyncPhase.Importing("Verificando archivos e incorporando cómic a la biblioteca…"))
+                it.copy(phase = NearbySyncPhase.Importing(str(R.string.nearby_msg_importing_comic)))
             }
             try {
                 val jsonTemp = materializeReceivedPayloadToTempFile(
@@ -1075,13 +1111,13 @@ class NearbySyncManager(
 
                 val summaryText = when {
                     result.fileWasTransferred && result.linkedToGuide ->
-                        "${result.title} guardado en tu carpeta, añadido a la biblioteca y linkeado a su guía."
+                        str(R.string.nearby_msg_comic_saved_and_linked, result.title)
                     result.fileWasTransferred ->
-                        "${result.title} guardado en tu carpeta y añadido a la biblioteca."
+                        str(R.string.nearby_msg_comic_saved, result.title)
                     result.isDeltaOnly ->
-                        "Se actualizaron solo los cambios recientes de ${result.title} (sin reenviar el archivo)."
+                        str(R.string.nearby_msg_comic_delta_updated, result.title)
                     else ->
-                        "Se actualizó la información y progreso de ${result.title} (el archivo ya estaba en este teléfono)."
+                        str(R.string.nearby_msg_comic_info_updated, result.title)
                 }
 
                 transferFinishedSuccessfully = true
@@ -1097,7 +1133,11 @@ class NearbySyncManager(
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Completed(
-                            title = if (result.fileWasTransferred) "Cómic recibido" else "Cómic sincronizado",
+                            title = if (result.fileWasTransferred) {
+                                str(R.string.nearby_msg_comic_received_title)
+                            } else {
+                                str(R.string.nearby_msg_comic_synced_title)
+                            },
                             summary = summaryText,
                             receivedComicDocumentUri = result.documentUri
                         )
@@ -1109,14 +1149,14 @@ class NearbySyncManager(
                     JSONObject().apply {
                         put("type", MSG_TRANSFER_ACK)
                         put("ok", false)
-                        put("summary", t.localizedMessage ?: "Error al guardar el cómic recibido")
+                        put("summary", t.localizedMessage ?: str(R.string.nearby_msg_comic_save_error))
                     }
                 )
                 teardownConnectionAndTempFiles()
                 _state.update {
                     it.copy(
                         phase = NearbySyncPhase.Error(
-                            t.localizedMessage ?: "No se pudo verificar ni guardar el cómic recibido.",
+                            t.localizedMessage ?: str(R.string.nearby_msg_comic_import_failed),
                             canRetry = true
                         )
                     )
@@ -1129,7 +1169,7 @@ class NearbySyncManager(
         withContext(Dispatchers.IO) {
             val dest = File(syncCacheDir, tempName)
             val payloadFile = payload.asFile()
-                ?: throw IOException("El archivo recibido no es válido")
+                ?: throw IOException(str(R.string.nearby_msg_invalid_received_file))
 
             val uri = payloadFile.asUri()
             if (uri != null) {
@@ -1137,7 +1177,7 @@ class NearbySyncManager(
                     FileOutputStream(dest).use { output ->
                         input.copyTo(output, bufferSize = 65_536)
                     }
-                } ?: throw IOException("No se pudo leer el archivo recibido desde Nearby")
+                } ?: throw IOException(str(R.string.nearby_msg_cannot_read_nearby_file))
                 // Delete the Nearby staging copy once copied to our managed temp file
                 runCatching { appContext.contentResolver.delete(uri, null, null) }
                 return@withContext dest
@@ -1155,7 +1195,7 @@ class NearbySyncManager(
                 return@withContext dest
             }
 
-            throw IOException("No se pudo acceder al archivo recibido")
+            throw IOException(str(R.string.nearby_msg_cannot_access_file))
         }
 
     private fun sendControlJson(endpointId: String, json: JSONObject) {
