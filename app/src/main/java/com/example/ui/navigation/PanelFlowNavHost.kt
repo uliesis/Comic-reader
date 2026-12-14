@@ -26,10 +26,13 @@ import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryTab
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.library.PreferencesBottomSheet
+import com.example.data.sync.NearbySyncPhase
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
 import com.example.ui.stats.ReadingStatsScreen
 import com.example.ui.stats.ReadingStatsViewModel
+import com.example.ui.sync.NearbySyncDialog
+import com.example.ui.sync.NearbySyncViewModel
 
 object Routes {
     const val LIBRARY = "library"
@@ -81,7 +84,21 @@ fun PanelFlowNavHost(
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
     val libraryLinkState by libraryViewModel.linkUiState.collectAsStateWithLifecycle()
     val updateState by libraryViewModel.updateState.collectAsStateWithLifecycle()
+    val nearbySyncViewModel: NearbySyncViewModel = viewModel()
+    val nearbySyncState by nearbySyncViewModel.syncState.collectAsStateWithLifecycle()
+    val nearbyLinkedFolders by nearbySyncViewModel.linkedFolders.collectAsStateWithLifecycle()
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
+    var lastAutoOpenedSyncUri by remember { mutableStateOf<String?>(null) }
+
+    val completedSyncUri = (nearbySyncState.phase as? NearbySyncPhase.Completed)?.receivedComicDocumentUri
+    LaunchedEffect(completedSyncUri) {
+        if (!completedSyncUri.isNullOrBlank() && completedSyncUri != lastAutoOpenedSyncUri) {
+            lastAutoOpenedSyncUri = completedSyncUri
+            navController.navigate(Routes.comicDetail(docUri = completedSyncUri))
+        } else if (completedSyncUri == null) {
+            lastAutoOpenedSyncUri = null
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -174,6 +191,9 @@ fun PanelFlowNavHost(
                 onSelectGuideForSingleBook = libraryViewModel::onSelectGuideForSingleBook,
                 onConfirmSingleBookLink = libraryViewModel::confirmSingleBookLink,
                 onDismissSingleBookLinkDialog = libraryViewModel::dismissSingleBookLinkDialog,
+                onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
+                onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive,
+                onSendComicToOtherDevice = nearbySyncViewModel::startSendSingleComic,
                 collectionContent = { openSettings, showMessage ->
                     CollectionScreen(
                         state = collectionState,
@@ -286,7 +306,9 @@ fun PanelFlowNavHost(
                     hasComicVineApiKey = libraryState.hasComicVineApiKey,
                     maskedComicVineApiKeyHint = libraryState.maskedComicVineApiKeyHint,
                     onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
-                    onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey
+                    onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
+                    onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
+                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive
                 )
             }
         }
@@ -380,7 +402,10 @@ fun PanelFlowNavHost(
                 onOpenRelinkDialog = detailViewModel::openRelinkDialog,
                 onCloseRelinkDialog = detailViewModel::closeRelinkDialog,
                 onConfirmRelink = detailViewModel::confirmRelink,
-                onClearStatus = detailViewModel::clearStatusMessage
+                onClearStatus = detailViewModel::clearStatusMessage,
+                onSendToOtherDevice = detailState.documentUri?.let { uri ->
+                    { nearbySyncViewModel.startSendSingleComicByUri(uri) }
+                }
             )
         }
 
@@ -444,4 +469,26 @@ fun PanelFlowNavHost(
             )
         }
     }
+
+    NearbySyncDialog(
+        state = nearbySyncState,
+        linkedFolders = nearbyLinkedFolders,
+        eInkMode = libraryState.preferences.eInkMode,
+        onPermissionsResult = nearbySyncViewModel::onPermissionsResult,
+        onSelectDevice = nearbySyncViewModel::selectDiscoveredDevice,
+        onConfirmCode = nearbySyncViewModel::confirmAuthCode,
+        onRejectCode = nearbySyncViewModel::rejectAuthCode,
+        onSelectDestinationFolder = nearbySyncViewModel::selectDestinationFolder,
+        onCancelDestinationFolder = nearbySyncViewModel::cancelDestinationFolderSelection,
+        onCancelTransfer = nearbySyncViewModel::cancelTransfer,
+        onRetry = nearbySyncViewModel::retry,
+        onOpenReceivedComic = { docUri ->
+            nearbySyncViewModel.dismiss()
+            if (lastAutoOpenedSyncUri != docUri) {
+                lastAutoOpenedSyncUri = docUri
+                navController.navigate(Routes.comicDetail(docUri = docUri))
+            }
+        },
+        onDismiss = nearbySyncViewModel::dismiss
+    )
 }

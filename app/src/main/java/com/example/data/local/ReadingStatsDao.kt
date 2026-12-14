@@ -25,6 +25,9 @@ interface ReadingStatsDao {
     @Query("SELECT * FROM reading_daily_stats ORDER BY dayKey ASC")
     fun observeAllDailyStats(): Flow<List<ReadingDailyStatsEntity>>
 
+    @Query("SELECT * FROM reading_daily_stats ORDER BY dayKey ASC")
+    suspend fun getAllDailyStatsOnce(): List<ReadingDailyStatsEntity>
+
     @Query("SELECT * FROM reading_daily_stats WHERE dayKey = :dayKey LIMIT 1")
     suspend fun getDailyStats(dayKey: String): ReadingDailyStatsEntity?
 

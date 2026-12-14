@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.SendToMobile
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,7 +79,8 @@ fun ComicDetailScreen(
     onOpenRelinkDialog: () -> Unit,
     onCloseRelinkDialog: () -> Unit,
     onConfirmRelink: (String) -> Unit,
-    onClearStatus: () -> Unit
+    onClearStatus: () -> Unit,
+    onSendToOtherDevice: (() -> Unit)? = null
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val colorScheme = MaterialTheme.colorScheme
@@ -267,6 +269,24 @@ fun ComicDetailScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    if (state.canRead && !state.documentUri.isNullOrBlank() && onSendToOtherDevice != null) {
+                        OutlinedButton(
+                            onClick = onSendToOtherDevice,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("comic_detail_send_device_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SendToMobile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Enviar a otro dispositivo")
+                        }
                     }
 
                     // Warning if file missing

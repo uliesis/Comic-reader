@@ -252,6 +252,9 @@ fun LibraryScreen(
     onSelectGuideForSingleBook: (Long) -> Unit = {},
     onConfirmSingleBookLink: (Long, Long) -> Unit = { _, _ -> },
     onDismissSingleBookLinkDialog: () -> Unit = {},
+    onSendBackupToOtherDevice: () -> Unit = {},
+    onReceiveBackupFromOtherDevice: () -> Unit = {},
+    onSendComicToOtherDevice: (ComicBookEntity) -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     onClearStatus: () -> Unit
 ) {
@@ -592,6 +595,10 @@ fun LibraryScreen(
                 onCloseBookSetup()
                 onOpenLinkSingleBook(book)
             },
+            onSendToOtherDevice = {
+                onCloseBookSetup()
+                onSendComicToOtherDevice(book)
+            },
             onRequestDelete = {
                 onCloseBookSetup()
                 bookToDelete = book
@@ -701,7 +708,9 @@ fun LibraryScreen(
             hasComicVineApiKey = state.hasComicVineApiKey,
             maskedComicVineApiKeyHint = state.maskedComicVineApiKeyHint,
             onSaveComicVineApiKey = onSaveComicVineApiKey,
-            onClearComicVineApiKey = onClearComicVineApiKey
+            onClearComicVineApiKey = onClearComicVineApiKey,
+            onSendBackupToOtherDevice = onSendBackupToOtherDevice,
+            onReceiveBackupFromOtherDevice = onReceiveBackupFromOtherDevice
         )
     }
 

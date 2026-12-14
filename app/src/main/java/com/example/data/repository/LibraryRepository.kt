@@ -354,6 +354,12 @@ class LibraryRepository(context: Context) {
                 staleCacheBookUris = staleCacheUris
             )
 
+            // Restore any pending backup progress, settings, panels, and guide links matched strictly by (fileName, fileSizeBytes)
+            runCatching {
+                com.example.data.sync.BackupSyncRepository(appContext, database, prefsStore)
+                    .applyPendingBackupToScannedBooks(validatedBooks)
+            }
+
             val missingCovers = validatedBooks.filter { it.coverPath.isNullOrBlank() }
             if (missingCovers.isNotEmpty()) {
                 backfillMissingCovers(

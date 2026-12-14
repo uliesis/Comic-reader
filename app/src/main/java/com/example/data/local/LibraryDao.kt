@@ -125,6 +125,12 @@ interface LibraryDao {
     @Query("SELECT * FROM custom_page_panels WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
     suspend fun getCustomPagePanels(documentUri: String, pageIndex: Int): CustomPagePanelsEntity?
 
+    @Query("SELECT * FROM custom_page_panels")
+    suspend fun getAllCustomPagePanelsOnce(): List<CustomPagePanelsEntity>
+
+    @Query("SELECT * FROM custom_page_panels WHERE documentUri = :documentUri ORDER BY pageIndex ASC")
+    suspend fun getCustomPagePanelsForBook(documentUri: String): List<CustomPagePanelsEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCustomPagePanels(entity: CustomPagePanelsEntity)
 

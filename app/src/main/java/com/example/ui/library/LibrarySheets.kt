@@ -37,9 +37,11 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SendToMobile
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.TouchApp
@@ -114,6 +116,7 @@ fun BookSetupBottomSheet(
     onRequestMoveToSeries: () -> Unit = {},
     onRemoveFromSeries: () -> Unit = {},
     onRequestLinkToGuide: () -> Unit = {},
+    onSendToOtherDevice: () -> Unit = {},
     onRequestDelete: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -266,6 +269,21 @@ fun BookSetupBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Linkear a guía de lectura")
+                }
+                OutlinedButton(
+                    onClick = onSendToOtherDevice,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("sheet_send_comic_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SendToMobile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Enviar a otro dispositivo")
                 }
             }
 
@@ -689,7 +707,9 @@ fun PreferencesBottomSheet(
     hasComicVineApiKey: Boolean = false,
     maskedComicVineApiKeyHint: String? = null,
     onSaveComicVineApiKey: (String) -> Unit = {},
-    onClearComicVineApiKey: () -> Unit = {}
+    onClearComicVineApiKey: () -> Unit = {},
+    onSendBackupToOtherDevice: () -> Unit = {},
+    onReceiveBackupFromOtherDevice: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showResetSeriesConfirm by remember { mutableStateOf(false) }
@@ -817,6 +837,62 @@ fun PreferencesBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Reset Series Grouping")
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_backup_section"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Respaldo",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Sincroniza progreso, ajustes, paneles editados, guías y estadísticas con otro dispositivo cercano sin cuenta de Google ni internet. No envía archivos CBZ/CBR/PDF ni tu clave de Comic Vine.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onSendBackupToOtherDevice()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_send_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SendToMobile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Enviar a otro dispositivo")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onReceiveBackupFromOtherDevice()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_receive_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Recibir de otro dispositivo")
                 }
             }
 
