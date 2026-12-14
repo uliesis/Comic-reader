@@ -69,6 +69,18 @@ class CollectionRepository(
         )
     }
 
+    suspend fun searchComicVineIssues(
+        titleQuery: String,
+        issueNumberQuery: String
+    ): List<com.example.data.remote.ComicVineIssueSearchResult> {
+        val key = apiKeyStore.readComicVineApiKeyForRequest()
+        return metadataClient.searchComicVineIssues(
+            titleQuery = titleQuery,
+            issueNumberQuery = issueNumberQuery,
+            comicVineApiKey = key
+        )
+    }
+
     suspend fun fetchSeriesDetailFiltered(series: RemoteSeriesSummary): SeriesDetailFilteredResult {
         val key = apiKeyStore.readComicVineApiKeyForRequest()
         val detail: RemoteSeriesDetailResult = metadataClient.fetchSeriesDetail(

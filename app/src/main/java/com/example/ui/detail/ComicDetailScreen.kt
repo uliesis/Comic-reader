@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SendToMobile
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -64,8 +65,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.remote.ComicVineIssueSearchResult
 import com.example.ui.dialogs.RelinkMissingFileDialog
 import com.example.ui.dialogs.SingleComicLinkDialog
+import com.example.ui.explore.GuideImportOption
 import java.io.File
 
 @Composable
@@ -82,7 +85,17 @@ fun ComicDetailScreen(
     onCloseRelinkDialog: () -> Unit,
     onConfirmRelink: (String) -> Unit,
     onClearStatus: () -> Unit,
-    onSendToOtherDevice: (() -> Unit)? = null
+    onSendToOtherDevice: (() -> Unit)? = null,
+    onOpenComicVineSearch: () -> Unit = {},
+    onDismissMissingApiKeyDialog: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onComicVineTitleQueryChange: (String) -> Unit = {},
+    onComicVineIssueQueryChange: (String) -> Unit = {},
+    onSearchComicVine: () -> Unit = {},
+    onCloseComicVineSearchDialog: () -> Unit = {},
+    onSelectComicVineResult: (ComicVineIssueSearchResult) -> Unit = {},
+    onConfirmComicVineGuideOption: (GuideImportOption) -> Unit = {},
+    onDismissComicVineGuideChoiceDialog: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val colorScheme = MaterialTheme.colorScheme
@@ -503,6 +516,25 @@ fun ComicDetailScreen(
                                     color = if (eInk) eInkInk.copy(alpha = 0.7f) else colorScheme.outline
                                 )
                             }
+
+                            if (!state.hasComicVineInfo && state.documentUri != null) {
+                                OutlinedButton(
+                                    onClick = onOpenComicVineSearch,
+                                    enabled = !state.isSavingComicVineLink,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("comic_detail_search_comic_vine_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.detail_search_comic_vine))
+                                }
+                            }
                         }
                     } else {
                         Column(
@@ -534,6 +566,25 @@ fun ComicDetailScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(stringResource(R.string.detail_link_to_reading_guide))
                                 }
+
+                                if (!state.hasComicVineInfo) {
+                                    OutlinedButton(
+                                        onClick = onOpenComicVineSearch,
+                                        enabled = !state.isSavingComicVineLink,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("comic_detail_search_comic_vine_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(stringResource(R.string.detail_search_comic_vine))
+                                    }
+                                }
                             }
                         }
                     }
@@ -562,6 +613,41 @@ fun ComicDetailScreen(
             availableBooks = state.availableLibraryBooks,
             onDismiss = onCloseRelinkDialog,
             onConfirmRelink = onConfirmRelink
+        )
+    }
+
+    if (state.showMissingApiKeyDialog) {
+        ComicDetailMissingApiKeyDialog(
+            onOpenSettings = onOpenSettings,
+            onDismiss = onDismissMissingApiKeyDialog
+        )
+    }
+
+    if (state.showComicVineSearchDialog) {
+        ComicDetailComicVineSearchDialog(
+            titleQuery = state.cvSearchTitleQuery,
+            issueQuery = state.cvSearchIssueQuery,
+            isSearching = state.isSearchingComicVine,
+            hasSearched = state.cvHasSearched,
+            errorMessage = state.cvSearchError,
+            results = state.cvSearchResults,
+            eInkMode = eInk,
+            onTitleQueryChange = onComicVineTitleQueryChange,
+            onIssueQueryChange = onComicVineIssueQueryChange,
+            onSearch = onSearchComicVine,
+            onSelectResult = onSelectComicVineResult,
+            onDismiss = onCloseComicVineSearchDialog
+        )
+    }
+
+    val pendingCvResult = state.pendingComicVineResult
+    if (state.showComicVineGuideChoiceDialog && pendingCvResult != null) {
+        ComicDetailGuideChoiceDialog(
+            result = pendingCvResult,
+            existingGuides = state.availableGuides,
+            eInkMode = eInk,
+            onConfirm = onConfirmComicVineGuideOption,
+            onDismiss = onDismissComicVineGuideChoiceDialog
         )
     }
 }

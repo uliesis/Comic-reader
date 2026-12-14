@@ -330,7 +330,12 @@ interface CollectionDao {
             }
             val nameNumKey = "${draft.seriesName.trim().lowercase()}|${IssueNumberUtils.normalizeIssueNumber(draft.issueNumber).lowercase()}"
 
-            val matchedExisting = (extKey?.let { existingByExternal[it] }) ?: existingByNameIssue[nameNumKey]
+            val nameIssueCandidate = existingByNameIssue[nameNumKey]?.takeIf { candidate ->
+                draft.externalSeriesId.isBlank() ||
+                    candidate.externalSeriesId.isBlank() ||
+                    candidate.externalSeriesId == draft.externalSeriesId
+            }
+            val matchedExisting = (extKey?.let { existingByExternal[it] }) ?: nameIssueCandidate
             val resolvedComic = if (matchedExisting != null) {
                 skippedExisting++
                 var updatedExisting = matchedExisting

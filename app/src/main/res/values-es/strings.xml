@@ -1001,4 +1001,30 @@
     <string name="explore_guide_confirm_import">Importar</string>
     <string name="cd_rename_guide">Editar nombre de la guía</string>
     <string name="guides_rename_dialog_title">Editar nombre de la guía</string>
+
+    <!-- Detalle del cómic: Buscar en Comic Vine -->
+    <string name="detail_search_comic_vine">Buscar información en Comic Vine</string>
+    <string name="detail_cv_missing_key_title">Se requiere API key de Comic Vine</string>
+    <string name="detail_cv_missing_key_body">Para buscar información de cómics en Comic Vine, primero debes guardar tu API key de Comic Vine en Ajustes.</string>
+    <string name="detail_cv_go_to_settings">Ir a Ajustes</string>
+    <string name="detail_cv_search_dialog_title">Buscar en Comic Vine</string>
+    <string name="detail_cv_search_title_label">Título o serie</string>
+    <string name="detail_cv_search_issue_label">Número</string>
+    <string name="detail_cv_search_hint">Escribe el título y el número para encontrar la serie y el año correctos.</string>
+    <string name="detail_cv_search_empty">No se encontraron resultados en Comic Vine. Prueba ajustar el título o el número.</string>
+    <string name="detail_cv_search_title_required">Escribe el título del cómic o de la serie para buscar.</string>
+    <string name="detail_cv_search_error_generic">No se pudo buscar en Comic Vine.</string>
+    <string name="detail_cv_year_label">Año %1$s</string>
+    <string name="detail_cv_guide_choice_title">Linkear información del cómic</string>
+    <string name="detail_cv_guide_choice_body">Elige si quieres añadir este cómic a una guía de lectura o solo descargar su información de Comic Vine:</string>
+    <string name="detail_cv_guide_option_existing">Añadir a una guía de lectura existente</string>
+    <string name="detail_cv_guide_option_existing_sub">Elige una de tus guías de lectura</string>
+    <string name="detail_cv_guide_option_create_new">Crear una guía de lectura nueva</string>
+    <string name="detail_cv_guide_option_none">Solo bajar la información del cómic</string>
+    <string name="detail_cv_guide_option_none_sub">Linkea la información de Comic Vine sin crear ni modificar ninguna guía</string>
+    <string name="detail_cv_guide_confirm">Confirmar</string>
+    <string name="msg_detail_cv_linked_info_only">Información de Comic Vine linkeada</string>
+    <string name="msg_detail_cv_linked_new_guide">Información de Comic Vine linkeada y guía de lectura creada</string>
+    <string name="msg_detail_cv_linked_existing_guide">Información de Comic Vine linkeada y añadida a \"%1$s\"</string>
+    <string name="msg_detail_cv_link_failed">No se pudo linkear la información de Comic Vine: %1$s</string>
 </resources>

@@ -1001,4 +1001,30 @@
     <string name="explore_guide_confirm_import">Import</string>
     <string name="cd_rename_guide">Rename guide</string>
     <string name="guides_rename_dialog_title">Rename guide</string>
+
+    <!-- Comic Detail: Search on Comic Vine -->
+    <string name="detail_search_comic_vine">Search info on Comic Vine</string>
+    <string name="detail_cv_missing_key_title">Comic Vine API key required</string>
+    <string name="detail_cv_missing_key_body">To search comic information on Comic Vine, you need to add your Comic Vine API key in Settings first.</string>
+    <string name="detail_cv_go_to_settings">Go to Settings</string>
+    <string name="detail_cv_search_dialog_title">Search on Comic Vine</string>
+    <string name="detail_cv_search_title_label">Comic or series title</string>
+    <string name="detail_cv_search_issue_label">Issue #</string>
+    <string name="detail_cv_search_hint">Enter the title and issue number to find the exact series and year.</string>
+    <string name="detail_cv_search_empty">No Comic Vine results found. Try adjusting the title or issue number.</string>
+    <string name="detail_cv_search_title_required">Enter a comic or series title to search.</string>
+    <string name="detail_cv_search_error_generic">Could not search Comic Vine.</string>
+    <string name="detail_cv_year_label">Year %1$s</string>
+    <string name="detail_cv_guide_choice_title">Link comic information</string>
+    <string name="detail_cv_guide_choice_body">Choose whether to also add this comic to a reading guide or only download its Comic Vine information:</string>
+    <string name="detail_cv_guide_option_existing">Add to an existing reading guide</string>
+    <string name="detail_cv_guide_option_existing_sub">Choose one of your reading guides below</string>
+    <string name="detail_cv_guide_option_create_new">Create a new reading guide</string>
+    <string name="detail_cv_guide_option_none">Only download comic info</string>
+    <string name="detail_cv_guide_option_none_sub">Link Comic Vine metadata without creating or modifying any guide</string>
+    <string name="detail_cv_guide_confirm">Confirm</string>
+    <string name="msg_detail_cv_linked_info_only">Comic Vine info linked</string>
+    <string name="msg_detail_cv_linked_new_guide">Comic Vine info linked and new reading guide created</string>
+    <string name="msg_detail_cv_linked_existing_guide">Comic Vine info linked and added to \"%1$s\"</string>
+    <string name="msg_detail_cv_link_failed">Could not link Comic Vine info: %1$s</string>
 </resources>

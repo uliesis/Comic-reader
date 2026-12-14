@@ -34,6 +34,19 @@ data class ComicVineIssueExtraMetadata(
     val publisher: String
 )
 
+data class ComicVineIssueSearchResult(
+    val externalSeriesId: String,
+    val externalIssueId: String,
+    val seriesTitle: String,
+    val seriesStartYear: String,
+    val publisher: String,
+    val issueNumber: String,
+    val issueTitle: String,
+    val releaseDate: String,
+    val coverUrl: String?,
+    val description: String?
+)
+
 interface CatalogHttpExecutor {
     fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponsePayload
     fun postJson(url: String, jsonBody: String, headers: Map<String, String> = emptyMap()): HttpResponsePayload
@@ -167,6 +180,158 @@ class CatalogMetadataClient(
             }
             map
         }.getOrDefault(emptyMap())
+    }
+
+    suspend fun searchComicVineIssues(
+        titleQuery: String,
+        issueNumberQuery: String,
+        comicVineApiKey: String?
+    ): List<ComicVineIssueSearchResult> = withContext(Dispatchers.IO) {
+        val key = comicVineApiKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw MissingComicVineApiKeyException()
+        val cleanTitle = titleQuery.trim()
+        val cleanIssueRaw = issueNumberQuery.trim().removePrefix("#").trim()
+        if (cleanTitle.isEmpty()) return@withContext emptyList()
+
+        val normIssue = if (cleanIssueRaw.isNotEmpty()) {
+            IssueNumberUtils.normalizeIssueNumber(cleanIssueRaw)
+        } else {
+            ""
+        }
+
+        val matchedVolumes = searchComicVine(cleanTitle, key)
+        val volumesById = matchedVolumes.associateBy { it.externalId }
+        val collected = ArrayList<ComicVineIssueSearchResult>()
+        val seenIssueIds = HashSet<String>()
+
+        // Step 1: Query /issues/ filtered by matched volume IDs (+ issue_number when provided)
+        // so we get exact issue records enriched with each volume's start_year and publisher.
+        if (matchedVolumes.isNotEmpty()) {
+            val prioritizedVolumes = matchedVolumes
+                .sortedWith(
+                    compareByDescending<RemoteSeriesSummary> { it.title.equals(cleanTitle, ignoreCase = true) }
+                        .thenByDescending { it.title.startsWith(cleanTitle, ignoreCase = true) }
+                        .thenByDescending { it.title.contains(cleanTitle, ignoreCase = true) }
+                        .thenByDescending { it.startYear.toIntOrNull() ?: 0 }
+                )
+                .take(15)
+            val volumeFilter = prioritizedVolumes.joinToString("|") { it.externalId }
+            val encodedKey = URLEncoder.encode(key, Charsets.UTF_8.name())
+            val filterExpr = buildString {
+                append("volume:")
+                append(volumeFilter)
+                if (normIssue.isNotEmpty()) {
+                    append(",issue_number:")
+                    append(normIssue)
+                }
+            }
+            val encodedFilter = URLEncoder.encode(filterExpr, Charsets.UTF_8.name())
+            val sortPart = if (normIssue.isEmpty()) "&sort=issue_number:asc" else ""
+            val url = "$COMIC_VINE_BASE/issues/?api_key=$encodedKey&format=json&filter=$encodedFilter$sortPart&limit=40&field_list=id,issue_number,name,cover_date,store_date,image,deck,description,volume"
+            val response = safeExecute("Comic Vine") { http.get(url) }
+            val json = parseComicVineJson(response)
+            val results = json.optJSONArray("results")
+            if (results != null) {
+                parseComicVineIssueArray(
+                    results = results,
+                    volumesById = volumesById,
+                    seenIssueIds = seenIssueIds,
+                    target = collected
+                )
+            }
+        }
+
+        // Step 2: Fallback to /search/?resources=issue if filtered query returned nothing
+        if (collected.isEmpty()) {
+            val encodedKey = URLEncoder.encode(key, Charsets.UTF_8.name())
+            val combinedQuery = if (normIssue.isNotEmpty()) "$cleanTitle $normIssue" else cleanTitle
+            val encodedQuery = URLEncoder.encode(combinedQuery, Charsets.UTF_8.name())
+            val url = "$COMIC_VINE_BASE/search/?api_key=$encodedKey&format=json&resources=issue&query=$encodedQuery&limit=25&field_list=id,issue_number,name,cover_date,store_date,image,deck,description,volume"
+            val response = safeExecute("Comic Vine") { http.get(url) }
+            val json = parseComicVineJson(response)
+            val results = json.optJSONArray("results")
+            if (results != null) {
+                parseComicVineIssueArray(
+                    results = results,
+                    volumesById = volumesById,
+                    seenIssueIds = seenIssueIds,
+                    target = collected
+                )
+            }
+        }
+
+        // Sort results: exact series match & exact issue match first, then newest start year
+        collected.sortedWith(
+            compareByDescending<ComicVineIssueSearchResult> {
+                it.seriesTitle.equals(cleanTitle, ignoreCase = true)
+            }.thenByDescending {
+                normIssue.isNotEmpty() &&
+                    IssueNumberUtils.normalizeIssueNumber(it.issueNumber).equals(normIssue, ignoreCase = true)
+            }.thenByDescending {
+                it.seriesTitle.contains(cleanTitle, ignoreCase = true)
+            }.thenByDescending {
+                it.seriesStartYear.toIntOrNull() ?: 0
+            }.thenBy {
+                IssueNumberUtils.parseSortKey(it.issueNumber)
+            }
+        )
+    }
+
+    private fun parseComicVineIssueArray(
+        results: JSONArray,
+        volumesById: Map<String, RemoteSeriesSummary>,
+        seenIssueIds: MutableSet<String>,
+        target: MutableList<ComicVineIssueSearchResult>
+    ) {
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val issueId = obj.opt("id")?.toString()?.trim().orEmpty()
+            if (issueId.isEmpty() || !seenIssueIds.add(issueId)) continue
+
+            val volumeObj = obj.optJSONObject("volume")
+            val volumeId = volumeObj?.opt("id")?.toString()?.trim().orEmpty()
+            val volumeSummary = volumesById[volumeId]
+            val seriesTitle = volumeSummary?.title?.takeIf { it.isNotBlank() }
+                ?: decodeHtmlEntities(volumeObj?.optString("name", "").orEmpty()).trim()
+
+            val rawIssueNum = obj.optString("issue_number", "").takeIf { it != "null" }.orEmpty().trim()
+            val rawName = obj.optString("name", "").takeIf { it != "null" }.orEmpty()
+            val cleanIssueName = decodeHtmlEntities(rawName).trim()
+            val coverDate = obj.optString("cover_date", "").takeIf { it != "null" }.orEmpty().trim()
+            val storeDate = obj.optString("store_date", "").takeIf { it != "null" }.orEmpty().trim()
+            val releaseDate = storeDate.ifBlank { coverDate }
+            val startYear = volumeSummary?.startYear?.takeIf { it.isNotBlank() }
+                ?: releaseDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+            val publisher = volumeSummary?.publisher.orEmpty()
+            val coverUrl = extractComicVineImageUrl(obj.optJSONObject("image")) ?: volumeSummary?.coverUrl
+            val rawDeck = obj.optString("deck", "").takeIf { it != "null" }.orEmpty()
+            val rawDesc = obj.optString("description", "").takeIf { it != "null" }.orEmpty()
+            val synopsis = combineComicVineSynopsis(rawDeck, rawDesc)
+                .takeIf { it.isNotBlank() }
+                ?: volumeSummary?.description
+
+            val resolvedSeries = seriesTitle.ifBlank { cleanIssueName }
+            val resolvedIssueTitle = when {
+                cleanIssueName.isNotBlank() -> cleanIssueName
+                rawIssueNum.isNotBlank() && resolvedSeries.isNotBlank() -> "$resolvedSeries #$rawIssueNum"
+                else -> resolvedSeries
+            }
+
+            target.add(
+                ComicVineIssueSearchResult(
+                    externalSeriesId = volumeId,
+                    externalIssueId = issueId,
+                    seriesTitle = resolvedSeries,
+                    seriesStartYear = startYear,
+                    publisher = publisher,
+                    issueNumber = rawIssueNum,
+                    issueTitle = resolvedIssueTitle,
+                    releaseDate = releaseDate,
+                    coverUrl = coverUrl,
+                    description = synopsis
+                )
+            )
+        }
     }
 
     suspend fun fetchComicVineIssueMetadata(

@@ -5,21 +5,29 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.library.SeriesNameParser
 import com.example.data.local.AppDatabase
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ComicLinkEntity
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
+import com.example.data.remote.ComicVineIssueSearchResult
 import com.example.data.repository.CollectionRepository
 import com.example.data.repository.LibraryRepository
+import com.example.model.ExploreSource
+import com.example.model.RemoteIssueItem
+import com.example.model.RemoteSeriesSummary
+import com.example.ui.explore.GuideImportOption
 import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 data class ComicDetailUiState(
     val isLoading: Boolean = true,
@@ -28,6 +36,7 @@ data class ComicDetailUiState(
     val localCoverPath: String? = null,
     val remoteCoverUrl: String? = null,
     val isLinked: Boolean = false,
+    val hasComicVineInfo: Boolean = false,
     val title: String? = null,
     val issueNumber: String? = null,
     val seriesName: String? = null,
@@ -51,16 +60,37 @@ data class ComicDetailUiState(
     val selectedGuideIdForLink: Long? = null,
     // Relink missing dialog
     val showRelinkDialog: Boolean = false,
-    val availableLibraryBooks: List<ComicBookEntity> = emptyList()
+    val availableLibraryBooks: List<ComicBookEntity> = emptyList(),
+    // Comic Vine search & link flow
+    val showMissingApiKeyDialog: Boolean = false,
+    val showComicVineSearchDialog: Boolean = false,
+    val cvSearchTitleQuery: String = "",
+    val cvSearchIssueQuery: String = "",
+    val isSearchingComicVine: Boolean = false,
+    val cvSearchError: String? = null,
+    val cvHasSearched: Boolean = false,
+    val cvSearchResults: List<ComicVineIssueSearchResult> = emptyList(),
+    val pendingComicVineResult: ComicVineIssueSearchResult? = null,
+    val showComicVineGuideChoiceDialog: Boolean = false,
+    val isSavingComicVineLink: Boolean = false
 )
 
-class ComicDetailViewModel(application: Application) : AndroidViewModel(application) {
+class ComicDetailViewModel(
+    application: Application,
+    private val database: AppDatabase,
+    private val collectionRepository: CollectionRepository,
+    private val libraryRepository: LibraryRepository
+) : AndroidViewModel(application) {
 
-    private val database = AppDatabase.getInstance(application)
+    constructor(application: Application) : this(
+        application = application,
+        database = AppDatabase.getInstance(application),
+        collectionRepository = CollectionRepository(application),
+        libraryRepository = LibraryRepository(application)
+    )
+
     private val collectionDao = database.collectionDao()
     private val libraryDao = database.libraryDao()
-    private val collectionRepository = CollectionRepository(application)
-    private val libraryRepository = LibraryRepository(application)
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
         AppLocaleManager.getString(getApplication(), resId, *args)
@@ -72,6 +102,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
     private var initialColId: Long? = null
     private var initialStepId: Long? = null
     private val attemptedEnrichComicIds = mutableSetOf<Long>()
+    private var comicVineSearchJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -182,6 +213,8 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
 
         val resolvedSource = colEntity?.source?.takeIf { it.isNotBlank() }
             ?: comicLink?.source?.takeIf { it.isNotBlank() }
+        val isComicVineLinked = hasRemoteMetadata &&
+            resolvedSource.equals(ExploreSource.COMIC_VINE.name, ignoreCase = true)
 
         _uiState.update {
             it.copy(
@@ -191,6 +224,7 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
                 localCoverPath = resolvedLocalCover,
                 remoteCoverUrl = resolvedRemoteCover,
                 isLinked = hasRemoteMetadata,
+                hasComicVineInfo = isComicVineLinked,
                 title = title,
                 issueNumber = issueNumber,
                 seriesName = seriesName,
@@ -214,8 +248,6 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
             ?: comicLink?.externalIssueId.orEmpty()
         val extSeriesId = targetCol?.externalSeriesId?.takeIf { it.isNotBlank() }
             ?: comicLink?.externalSeriesId.orEmpty()
-        val isComicVineLinked = hasRemoteMetadata &&
-            resolvedSource.equals(com.example.model.ExploreSource.COMIC_VINE.name, ignoreCase = true)
         if (
             isComicVineLinked &&
             description.isNullOrBlank() &&
@@ -328,6 +360,251 @@ class ComicDetailViewModel(application: Application) : AndroidViewModel(applicat
             initialDocUri = newDocUri
             _uiState.update { it.copy(showRelinkDialog = false, statusMessage = str(R.string.msg_file_linked)) }
             reloadDetailInternal()
+        }
+    }
+
+    fun openComicVineSearch() {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!collectionRepository.hasComicVineApiKey()) {
+                _uiState.update {
+                    it.copy(
+                        showMissingApiKeyDialog = true,
+                        showComicVineSearchDialog = false
+                    )
+                }
+                return@launch
+            }
+
+            val current = _uiState.value
+            val parsed = current.fileName
+                ?.takeIf { it.isNotBlank() }
+                ?.let { SeriesNameParser.parse(it) }
+            val prefillTitle = current.seriesName?.takeIf { it.isNotBlank() }
+                ?: parsed?.displaySeriesName?.takeIf { it.isNotBlank() }
+                ?: current.title?.takeIf { it.isNotBlank() }
+                ?: ""
+            val prefillIssue = current.issueNumber?.takeIf { it.isNotBlank() }
+                ?: parsed?.issueNumber?.let { formatParsedIssueNumber(it) }
+                ?: ""
+
+            _uiState.update {
+                it.copy(
+                    showMissingApiKeyDialog = false,
+                    showComicVineSearchDialog = true,
+                    cvSearchTitleQuery = prefillTitle,
+                    cvSearchIssueQuery = prefillIssue,
+                    cvSearchError = null,
+                    cvHasSearched = false,
+                    cvSearchResults = emptyList(),
+                    isSearchingComicVine = false
+                )
+            }
+        }
+    }
+
+    fun dismissMissingApiKeyDialog() {
+        _uiState.update { it.copy(showMissingApiKeyDialog = false) }
+    }
+
+    fun onComicVineTitleQueryChange(query: String) {
+        _uiState.update { it.copy(cvSearchTitleQuery = query, cvSearchError = null) }
+    }
+
+    fun onComicVineIssueQueryChange(query: String) {
+        _uiState.update { it.copy(cvSearchIssueQuery = query, cvSearchError = null) }
+    }
+
+    fun searchComicVineIssues() {
+        val current = _uiState.value
+        val title = current.cvSearchTitleQuery.trim()
+        val issue = current.cvSearchIssueQuery.trim()
+        if (title.isBlank()) {
+            _uiState.update {
+                it.copy(cvSearchError = str(R.string.detail_cv_search_title_required))
+            }
+            return
+        }
+
+        comicVineSearchJob?.cancel()
+        comicVineSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            if (!collectionRepository.hasComicVineApiKey()) {
+                _uiState.update {
+                    it.copy(
+                        showComicVineSearchDialog = false,
+                        showMissingApiKeyDialog = true,
+                        isSearchingComicVine = false
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isSearchingComicVine = true,
+                    cvSearchError = null,
+                    cvHasSearched = false
+                )
+            }
+
+            runCatching {
+                collectionRepository.searchComicVineIssues(
+                    titleQuery = title,
+                    issueNumberQuery = issue
+                )
+            }.onSuccess { results ->
+                _uiState.update {
+                    it.copy(
+                        isSearchingComicVine = false,
+                        cvHasSearched = true,
+                        cvSearchResults = results,
+                        cvSearchError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSearchingComicVine = false,
+                        cvHasSearched = true,
+                        cvSearchResults = emptyList(),
+                        cvSearchError = err.message?.takeIf { m -> m.isNotBlank() }
+                            ?: str(R.string.detail_cv_search_error_generic)
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeComicVineSearchDialog() {
+        comicVineSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                showComicVineSearchDialog = false,
+                isSearchingComicVine = false
+            )
+        }
+    }
+
+    fun selectComicVineSearchResult(result: ComicVineIssueSearchResult) {
+        comicVineSearchJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            val guides = collectionDao.getAllGuidesOnce()
+            _uiState.update {
+                it.copy(
+                    showComicVineSearchDialog = false,
+                    isSearchingComicVine = false,
+                    availableGuides = guides,
+                    pendingComicVineResult = result,
+                    showComicVineGuideChoiceDialog = true
+                )
+            }
+        }
+    }
+
+    fun dismissComicVineGuideChoiceDialog() {
+        _uiState.update {
+            it.copy(
+                showComicVineGuideChoiceDialog = false,
+                pendingComicVineResult = null
+            )
+        }
+    }
+
+    fun confirmComicVineGuideOption(option: GuideImportOption) {
+        val state = _uiState.value
+        val result = state.pendingComicVineResult ?: return
+        val docUri = state.documentUri ?: return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    isSavingComicVineLink = true,
+                    showComicVineGuideChoiceDialog = false
+                )
+            }
+
+            runCatching {
+                val resolvedSeriesId = result.externalSeriesId.ifBlank { "cv-issue-${result.externalIssueId}" }
+                val seriesSummary = RemoteSeriesSummary(
+                    source = ExploreSource.COMIC_VINE,
+                    externalId = resolvedSeriesId,
+                    title = result.seriesTitle,
+                    publisher = result.publisher,
+                    startYear = result.seriesStartYear,
+                    issueCount = 1,
+                    coverUrl = result.coverUrl,
+                    description = result.description
+                )
+                val remoteIssue = RemoteIssueItem(
+                    source = ExploreSource.COMIC_VINE,
+                    externalSeriesId = resolvedSeriesId,
+                    externalIssueId = result.externalIssueId,
+                    seriesTitle = result.seriesTitle,
+                    publisher = result.publisher,
+                    issueNumber = result.issueNumber,
+                    title = result.issueTitle,
+                    releaseDate = result.releaseDate,
+                    coverUrl = result.coverUrl,
+                    description = result.description
+                )
+
+                val createGuide = option is GuideImportOption.CreateNew
+                val existingGuideId = (option as? GuideImportOption.AddToExisting)?.guideId
+
+                collectionRepository.importRemoteIssues(
+                    series = seriesSummary,
+                    issues = listOf(remoteIssue),
+                    createGuide = createGuide,
+                    matchesByIssueId = mapOf(result.externalIssueId to docUri),
+                    existingGuideId = existingGuideId
+                )
+            }.onSuccess { batch ->
+                val message = when (option) {
+                    GuideImportOption.CreateNew -> str(R.string.msg_detail_cv_linked_new_guide)
+                    is GuideImportOption.AddToExisting -> {
+                        val guideName = state.availableGuides.firstOrNull { it.id == option.guideId }?.name
+                        if (!guideName.isNullOrBlank()) {
+                            str(R.string.msg_detail_cv_linked_existing_guide, guideName)
+                        } else {
+                            str(R.string.msg_detail_cv_linked_info_only)
+                        }
+                    }
+                    GuideImportOption.None -> str(R.string.msg_detail_cv_linked_info_only)
+                }
+
+                // Reload detail strictly from this documentUri so the new Comic Vine link & metadata load cleanly
+                initialDocUri = docUri
+                initialColId = null
+                initialStepId = null
+
+                _uiState.update {
+                    it.copy(
+                        isSavingComicVineLink = false,
+                        pendingComicVineResult = null,
+                        statusMessage = message
+                    )
+                }
+                reloadDetailInternal()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingComicVineLink = false,
+                        pendingComicVineResult = null,
+                        statusMessage = str(
+                            R.string.msg_detail_cv_link_failed,
+                            err.message ?: ""
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun formatParsedIssueNumber(value: Double): String {
+        val longVal = value.toLong()
+        return if (value == longVal.toDouble()) {
+            longVal.toString()
+        } else {
+            String.format(Locale.US, "%s", value).trimEnd('0').trimEnd('.')
         }
     }
 

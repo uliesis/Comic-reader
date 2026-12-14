@@ -415,6 +415,7 @@ fun PanelFlowNavHost(
             val stepId = backStackEntry.arguments?.getLong("stepId")?.takeIf { it > 0L }
             val detailViewModel: ComicDetailViewModel = viewModel()
             val detailState by detailViewModel.uiState.collectAsStateWithLifecycle()
+            var showDetailPrefsSheet by remember { mutableStateOf(false) }
 
             LaunchedEffect(decodedUri, colId, stepId) {
                 detailViewModel.loadComic(decodedUri, colId, stepId)
@@ -435,8 +436,53 @@ fun PanelFlowNavHost(
                 onClearStatus = detailViewModel::clearStatusMessage,
                 onSendToOtherDevice = detailState.documentUri?.let { uri ->
                     { nearbySyncViewModel.startSendSingleComicByUri(uri) }
-                }
+                },
+                onOpenComicVineSearch = detailViewModel::openComicVineSearch,
+                onDismissMissingApiKeyDialog = detailViewModel::dismissMissingApiKeyDialog,
+                onOpenSettings = { showDetailPrefsSheet = true },
+                onComicVineTitleQueryChange = detailViewModel::onComicVineTitleQueryChange,
+                onComicVineIssueQueryChange = detailViewModel::onComicVineIssueQueryChange,
+                onSearchComicVine = detailViewModel::searchComicVineIssues,
+                onCloseComicVineSearchDialog = detailViewModel::closeComicVineSearchDialog,
+                onSelectComicVineResult = detailViewModel::selectComicVineSearchResult,
+                onConfirmComicVineGuideOption = detailViewModel::confirmComicVineGuideOption,
+                onDismissComicVineGuideChoiceDialog = detailViewModel::dismissComicVineGuideChoiceDialog
             )
+
+            if (showDetailPrefsSheet) {
+                PreferencesBottomSheet(
+                    preferences = libraryState.preferences,
+                    updateState = updateState,
+                    onDismiss = { showDetailPrefsSheet = false },
+                    onDefaultModeChange = libraryViewModel::setDefaultReadingMode,
+                    onDefaultTypeChange = libraryViewModel::setDefaultComicType,
+                    onShowGuidesChange = libraryViewModel::setShowPanelGuides,
+                    onDimOutsideChange = libraryViewModel::setDimOutsidePanel,
+                    onAutoRotateWidePanelsChange = libraryViewModel::setAutoRotateWidePanels,
+                    onPanelSwipeActionChange = libraryViewModel::setPanelSwipeAction,
+                    onThemeModeChange = libraryViewModel::setThemeMode,
+                    onDoubleTapZoomChange = libraryViewModel::setDoubleTapZoomScale,
+                    onPageTurnAnimationChange = libraryViewModel::setPageTurnAnimation,
+                    onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
+                    onEInkModeChange = libraryViewModel::setEInkMode,
+                    onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
+                    onAppLanguageChange = libraryViewModel::setAppLanguage,
+                    onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
+                    onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
+                    onCheckForUpdatesNow = libraryViewModel::checkForUpdatesManually,
+                    onInstallReadyUpdate = {
+                        showDetailPrefsSheet = false
+                        libraryViewModel.installDownloadedUpdateIfReady()
+                    },
+                    onResetSeriesGrouping = libraryViewModel::resetAllSeriesGrouping,
+                    hasComicVineApiKey = libraryState.hasComicVineApiKey,
+                    maskedComicVineApiKeyHint = libraryState.maskedComicVineApiKeyHint,
+                    onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
+                    onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
+                    onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
+                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive
+                )
+            }
         }
 
         composable(
