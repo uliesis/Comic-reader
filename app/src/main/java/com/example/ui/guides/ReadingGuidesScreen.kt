@@ -103,6 +103,9 @@ fun ReadingGuidesScreen(
     onOpenCreateGuideDialog: () -> Unit,
     onCloseCreateGuideDialog: () -> Unit,
     onCreateManualGuide: (String, String, String) -> Unit,
+    onOpenRenameGuideDialog: (ReadingGuideEntity) -> Unit = {},
+    onCloseRenameGuideDialog: () -> Unit = {},
+    onRenameGuide: (Long, String) -> Unit = { _, _ -> },
     onOpenAddStepDialog: (ReadingGuideEntity) -> Unit,
     onCloseAddStepDialog: () -> Unit,
     onAddStepToGuide: (ReadingGuideEntity, String, String, CollectionComicEntity?) -> Unit,
@@ -332,6 +335,7 @@ fun ReadingGuidesScreen(
                                     node = guideNode,
                                     onToggleExpand = { onToggleGuideExpanded(guideNode.guide.id) },
                                     onAddStep = { onOpenAddStepDialog(guideNode.guide) },
+                                    onRenameGuide = { onOpenRenameGuideDialog(guideNode.guide) },
                                     onDeleteGuide = { guidePendingDelete = guideNode.guide }
                                 )
                             }
@@ -427,6 +431,14 @@ fun ReadingGuidesScreen(
         )
     }
 
+    state.renamingGuide?.let { guide ->
+        RenameGuideDialog(
+            guide = guide,
+            onDismiss = onCloseRenameGuideDialog,
+            onConfirm = { newName -> onRenameGuide(guide.id, newName) }
+        )
+    }
+
     state.addStepForGuide?.let { guide ->
         AddGuideStepDialog(
             guide = guide,
@@ -477,6 +489,7 @@ private fun GuideHeaderCard(
     node: ReadingGuideNode,
     onToggleExpand: () -> Unit,
     onAddStep: () -> Unit,
+    onRenameGuide: () -> Unit,
     onDeleteGuide: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -490,17 +503,18 @@ private fun GuideHeaderCard(
             .padding(start = 6.dp)
             .testTag("guide_header_card")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -529,41 +543,57 @@ private fun GuideHeaderCard(
                         }
                     }
                 }
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.testTag("guide_expand_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (node.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = stringResource(if (node.isExpanded) R.string.cd_collapse_guide else R.string.cd_expand_guide)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = stringResource(R.string.guides_steps_read_progress, node.readStepsCount, node.totalSteps),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant
+                    color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-
-            IconButton(
-                onClick = onAddStep,
-                modifier = Modifier.testTag("guide_add_step_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = stringResource(R.string.cd_add_step),
-                    tint = colorScheme.primary
-                )
-            }
-            IconButton(
-                onClick = onDeleteGuide,
-                modifier = Modifier.testTag("guide_delete_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_delete_guide),
-                    tint = colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = onToggleExpand,
-                modifier = Modifier.testTag("guide_expand_toggle_button")
-            ) {
-                Icon(
-                    imageVector = if (node.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = stringResource(if (node.isExpanded) R.string.cd_collapse_guide else R.string.cd_expand_guide)
-                )
+                IconButton(
+                    onClick = onAddStep,
+                    modifier = Modifier.testTag("guide_add_step_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.cd_add_step),
+                        tint = colorScheme.primary
+                    )
+                }
+                IconButton(
+                    onClick = onRenameGuide,
+                    modifier = Modifier.testTag("guide_rename_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.cd_rename_guide),
+                        tint = colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDeleteGuide,
+                    modifier = Modifier.testTag("guide_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_guide),
+                        tint = colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -869,6 +899,48 @@ private fun CreateManualGuideDialog(
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.action_cancel))
                 }
+            }
+        }
+    )
+}
+
+@Composable
+private fun RenameGuideDialog(
+    guide: ReadingGuideEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember(guide.id) { mutableStateOf(guide.name) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.guides_rename_dialog_title)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.guides_create_name_plain)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rename_guide_name_input")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim()) },
+                enabled = name.trim().isNotEmpty(),
+                modifier = Modifier.testTag("confirm_rename_guide_button")
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_rename_guide_button")
+            ) {
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

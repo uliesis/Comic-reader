@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.local.CollectionComicEntity
+import com.example.data.local.ReadingGuideEntity
 import com.example.data.repository.CollectionRepository
 import com.example.model.ExploreSource
 import com.example.model.IssueNumberUtils
@@ -27,6 +28,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+@Immutable
+sealed interface GuideImportOption {
+    data object CreateNew : GuideImportOption
+    data class AddToExisting(val guideId: Long) : GuideImportOption
+    data object None : GuideImportOption
+}
 
 @Immutable
 data class PendingGuideCreationPrompt(
@@ -57,6 +65,9 @@ data class ExploreUiState(
     val showMatchingPreview: Boolean = false,
     val matchingProposals: List<com.example.data.archive.ComicLinkProposal> = emptyList(),
     val matchingAvailableBooks: List<com.example.data.local.ComicBookEntity> = emptyList(),
+    val pendingConfirmedMatches: Map<String, String> = emptyMap(),
+    val showGuideChoiceDialog: Boolean = false,
+    val existingGuides: List<ReadingGuideEntity> = emptyList(),
     val statusMessage: String? = null
 )
 
@@ -80,8 +91,9 @@ class ExploreViewModel(
         internalState,
         repository.hasComicVineKeyFlow,
         repository.allComics,
+        repository.allGuides,
         rawSeriesDetailIssues
-    ) { state, hasKey, existingComics, rawDetailIssues ->
+    ) { state, hasKey, existingComics, existingGuides, rawDetailIssues ->
         val currentSeries = state.selectedSeries
         if (currentSeries != null && rawDetailIssues.isNotEmpty()) {
             val (remaining, hiddenCount) = filterOutExistingIssues(rawDetailIssues, existingComics)
@@ -91,10 +103,14 @@ class ExploreViewModel(
                 hasComicVineKey = hasKey,
                 remainingIssues = remaining,
                 hiddenExistingCount = hiddenCount,
-                selectedIssueIds = cleanedSelection
+                selectedIssueIds = cleanedSelection,
+                existingGuides = existingGuides
             )
         } else {
-            state.copy(hasComicVineKey = hasKey)
+            state.copy(
+                hasComicVineKey = hasKey,
+                existingGuides = existingGuides
+            )
         }
     }.stateIn(
         scope = viewModelScope,
@@ -173,7 +189,9 @@ class ExploreViewModel(
                 remainingIssues = emptyList(),
                 hiddenExistingCount = 0,
                 selectedIssueIds = emptySet(),
-                pendingGuidePrompt = null
+                pendingGuidePrompt = null,
+                pendingConfirmedMatches = emptyMap(),
+                showGuideChoiceDialog = false
             )
         }
         detailJob = viewModelScope.launch {
@@ -213,7 +231,9 @@ class ExploreViewModel(
                 remainingIssues = emptyList(),
                 hiddenExistingCount = 0,
                 selectedIssueIds = emptySet(),
-                pendingGuidePrompt = null
+                pendingGuidePrompt = null,
+                pendingConfirmedMatches = emptyMap(),
+                showGuideChoiceDialog = false
             )
         }
     }
@@ -256,6 +276,8 @@ class ExploreViewModel(
                     series = series,
                     issuesToImport = current.remainingIssues
                 ),
+                pendingConfirmedMatches = emptyMap(),
+                showGuideChoiceDialog = false,
                 showAskLinkPrompt = true
             )
         }
@@ -272,6 +294,8 @@ class ExploreViewModel(
                     series = series,
                     issuesToImport = chosen
                 ),
+                pendingConfirmedMatches = emptyMap(),
+                showGuideChoiceDialog = false,
                 showAskLinkPrompt = true
             )
         }
@@ -280,9 +304,15 @@ class ExploreViewModel(
     private var cachedSeriesBooksByName: Map<String, List<com.example.data.local.ComicBookEntity>> = emptyMap()
 
     fun onAnswerLinkPrompt(wantsToLink: Boolean) {
-        val prompt = internalState.value.pendingGuidePrompt ?: return
+        if (internalState.value.pendingGuidePrompt == null) return
         if (!wantsToLink) {
-            internalState.update { it.copy(showAskLinkPrompt = false) }
+            internalState.update {
+                it.copy(
+                    showAskLinkPrompt = false,
+                    pendingConfirmedMatches = emptyMap(),
+                    showGuideChoiceDialog = true
+                )
+            }
             return
         }
 
@@ -318,6 +348,8 @@ class ExploreViewModel(
                 internalState.update {
                     it.copy(
                         showAskLinkPrompt = false,
+                        pendingConfirmedMatches = emptyMap(),
+                        showGuideChoiceDialog = true,
                         statusMessage = str(R.string.msg_explore_no_local_series)
                     )
                 }
@@ -355,19 +387,87 @@ class ExploreViewModel(
     }
 
     fun dismissAskLinkPrompt() {
-        internalState.update { it.copy(showAskLinkPrompt = false, pendingGuidePrompt = null) }
+        internalState.update {
+            it.copy(
+                showAskLinkPrompt = false,
+                showGuideChoiceDialog = false,
+                pendingConfirmedMatches = emptyMap(),
+                pendingGuidePrompt = null
+            )
+        }
     }
 
     fun dismissPickSeriesPrompt() {
-        internalState.update { it.copy(showPickSeriesPrompt = false) }
+        internalState.update {
+            it.copy(
+                showPickSeriesPrompt = false,
+                showGuideChoiceDialog = false,
+                pendingConfirmedMatches = emptyMap(),
+                pendingGuidePrompt = null
+            )
+        }
     }
 
     fun dismissMatchingPreview() {
-        internalState.update { it.copy(showMatchingPreview = false) }
+        internalState.update {
+            it.copy(
+                showMatchingPreview = false,
+                showGuideChoiceDialog = false,
+                pendingConfirmedMatches = emptyMap(),
+                pendingGuidePrompt = null
+            )
+        }
     }
 
     fun dismissGuidePrompt() {
-        internalState.update { it.copy(pendingGuidePrompt = null, showAskLinkPrompt = false) }
+        internalState.update {
+            it.copy(
+                pendingGuidePrompt = null,
+                showAskLinkPrompt = false,
+                showMatchingPreview = false,
+                showGuideChoiceDialog = false,
+                pendingConfirmedMatches = emptyMap()
+            )
+        }
+    }
+
+    fun onMatchesConfirmedProceedToGuideChoice(matchesByIssueId: Map<String, String>) {
+        if (internalState.value.pendingGuidePrompt == null) return
+        internalState.update {
+            it.copy(
+                showMatchingPreview = false,
+                pendingConfirmedMatches = matchesByIssueId,
+                showGuideChoiceDialog = true
+            )
+        }
+    }
+
+    fun confirmImportWithGuideOption(option: GuideImportOption) {
+        val currentState = internalState.value
+        val prompt = currentState.pendingGuidePrompt ?: return
+        val matchesByIssueId = currentState.pendingConfirmedMatches
+        val targetExistingGuideName = if (option is GuideImportOption.AddToExisting) {
+            uiState.value.existingGuides.firstOrNull { it.id == option.guideId }?.name
+        } else {
+            null
+        }
+
+        internalState.update {
+            it.copy(
+                showMatchingPreview = false,
+                showGuideChoiceDialog = false,
+                pendingGuidePrompt = null,
+                pendingConfirmedMatches = emptyMap(),
+                isImporting = true
+            )
+        }
+
+        executeImport(
+            prompt = prompt,
+            matchesByIssueId = matchesByIssueId,
+            option = option,
+            targetExistingGuideName = targetExistingGuideName
+        )
     }
 
     fun confirmImportWithMatches(
@@ -378,18 +478,44 @@ class ExploreViewModel(
         internalState.update {
             it.copy(
                 showMatchingPreview = false,
+                showGuideChoiceDialog = false,
                 pendingGuidePrompt = null,
+                pendingConfirmedMatches = emptyMap(),
                 isImporting = true
             )
         }
+        val option = if (createGuide) GuideImportOption.CreateNew else GuideImportOption.None
+        executeImport(
+            prompt = prompt,
+            matchesByIssueId = matchesByIssueId,
+            option = option,
+            targetExistingGuideName = null
+        )
+    }
+
+    fun confirmImport(createGuide: Boolean) {
+        confirmImportWithGuideOption(
+            if (createGuide) GuideImportOption.CreateNew else GuideImportOption.None
+        )
+    }
+
+    private fun executeImport(
+        prompt: PendingGuideCreationPrompt,
+        matchesByIssueId: Map<String, String>,
+        option: GuideImportOption,
+        targetExistingGuideName: String?
+    ) {
+        val createNewGuide = option is GuideImportOption.CreateNew
+        val existingGuideId = (option as? GuideImportOption.AddToExisting)?.guideId
 
         viewModelScope.launch {
             try {
                 val result = repository.importRemoteIssues(
                     series = prompt.series,
                     issues = prompt.issuesToImport,
-                    createGuide = createGuide,
-                    matchesByIssueId = matchesByIssueId
+                    createGuide = createNewGuide,
+                    matchesByIssueId = matchesByIssueId,
+                    existingGuideId = existingGuideId
                 )
                 val msg = buildString {
                     append(
@@ -402,8 +528,14 @@ class ExploreViewModel(
                     if (result.linkedCount > 0) {
                         append(str(R.string.msg_explore_imported_linked_suffix, result.linkedCount))
                     }
-                    if (createGuide && result.createdGuideId != null) {
+                    if (createNewGuide && result.createdGuideId != null) {
                         append(str(R.string.msg_explore_imported_guide_suffix))
+                    } else if (existingGuideId != null && result.updatedExistingGuideId != null) {
+                        if (!targetExistingGuideName.isNullOrBlank()) {
+                            append(str(R.string.msg_explore_imported_existing_guide_named_suffix, targetExistingGuideName))
+                        } else {
+                            append(str(R.string.msg_explore_imported_existing_guide_suffix))
+                        }
                     }
                 }
                 internalState.update {
@@ -421,10 +553,6 @@ class ExploreViewModel(
                 }
             }
         }
-    }
-
-    fun confirmImport(createGuide: Boolean) {
-        confirmImportWithMatches(emptyMap(), createGuide)
     }
 
     fun clearStatusMessage() {

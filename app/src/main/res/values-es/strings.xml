@@ -983,4 +983,22 @@
     <string name="nearby_wifi_off">Activa WiFi para transferencia rápida</string>
     <string name="nearby_proximity_footer">Ambos teléfonos deben estar cerca y con PanelFlow abierto.</string>
     <string name="nearby_msg_cannot_access_file">No se pudo acceder al archivo recibido</string>
+
+    <!-- Opciones de guía al importar y renombrar guía -->
+    <string name="msg_explore_imported_existing_guide_named_suffix"> y añadidos a la guía \"%1$s\"</string>
+    <string name="msg_explore_imported_existing_guide_suffix"> y añadidos a la guía existente</string>
+    <string name="msg_guide_renamed">Guía renombrada a \"%1$s\"</string>
+    <string name="explore_guide_choice_title">Guía de lectura</string>
+    <string name="explore_guide_choice_body">Se añadirán %1$d números a tu Colección. Elige qué hacer con la guía de lectura:</string>
+    <string name="explore_guide_option_create_new">Crear una guía nueva</string>
+    <string name="explore_guide_option_create_new_sub">A partir de \"%1$s\"</string>
+    <string name="explore_guide_option_existing">Importar en una guía existente</string>
+    <string name="explore_guide_option_existing_sub">Elige una de tus guías de lectura</string>
+    <string name="explore_guide_option_existing_empty">No tienes guías creadas</string>
+    <string name="explore_guide_option_no_guides_hint">Todavía no tienes guías de lectura. Crea una nueva o importa sin crear guía.</string>
+    <string name="explore_guide_option_none">No crear ninguna guía</string>
+    <string name="explore_guide_option_none_sub">Importar solo la información de los cómics</string>
+    <string name="explore_guide_confirm_import">Importar</string>
+    <string name="cd_rename_guide">Editar nombre de la guía</string>
+    <string name="guides_rename_dialog_title">Editar nombre de la guía</string>
 </resources>

@@ -56,6 +56,7 @@ data class ReadingGuidesUiState(
     val collectionComics: List<CollectionComicEntity> = emptyList(),
     val editingComic: CollectionComicEntity? = null,
     val showCreateGuideDialog: Boolean = false,
+    val renamingGuide: ReadingGuideEntity? = null,
     val addStepForGuide: ReadingGuideEntity? = null,
     val relinkingStep: ReadingGuideStepEntity? = null,
     val availableLibraryBooks: List<ComicBookEntity> = emptyList(),
@@ -80,6 +81,7 @@ class ReadingGuidesViewModel(
     private val guidesShowingReadSteps = MutableStateFlow<Set<Long>>(emptySet())
     private val editingComicId = MutableStateFlow<Long?>(null)
     private val showCreateGuideDialog = MutableStateFlow(false)
+    private val renamingGuideId = MutableStateFlow<Long?>(null)
     private val addStepGuideId = MutableStateFlow<Long?>(null)
     private val relinkingStepState = MutableStateFlow<ReadingGuideStepEntity?>(null)
     private val availableBooksForRelink = MutableStateFlow<List<ComicBookEntity>>(emptyList())
@@ -106,9 +108,17 @@ class ReadingGuidesViewModel(
         )
     }
 
+    private data class GuideModalIds(
+        val editId: Long?,
+        val showCreate: Boolean,
+        val renameGuideId: Long?,
+        val addGuideId: Long?
+    )
+
     private data class GuideDialogState(
         val editId: Long?,
         val showCreate: Boolean,
+        val renameGuideId: Long?,
         val addGuideId: Long?,
         val relinkingStep: ReadingGuideStepEntity?,
         val availableBooks: List<ComicBookEntity>,
@@ -116,15 +126,18 @@ class ReadingGuidesViewModel(
     )
 
     private val dialogControlsFlow = combine(
-        combine(editingComicId, showCreateGuideDialog, addStepGuideId) { a, b, c -> Triple(a, b, c) },
+        combine(editingComicId, showCreateGuideDialog, renamingGuideId, addStepGuideId) { a, b, c, d ->
+            GuideModalIds(editId = a, showCreate = b, renameGuideId = c, addGuideId = d)
+        },
         relinkingStepState,
         availableBooksForRelink,
         statusMessage
-    ) { triple, relinkStep, books, msg ->
+    ) { modals, relinkStep, books, msg ->
         GuideDialogState(
-            editId = triple.first,
-            showCreate = triple.second,
-            addGuideId = triple.third,
+            editId = modals.editId,
+            showCreate = modals.showCreate,
+            renameGuideId = modals.renameGuideId,
+            addGuideId = modals.addGuideId,
             relinkingStep = relinkStep,
             availableBooks = books,
             msg = msg
@@ -148,6 +161,7 @@ class ReadingGuidesViewModel(
         )
 
         val editingComic = dialogs.editId?.let { id -> comics.firstOrNull { it.id == id } }
+        val renamingGuide = dialogs.renameGuideId?.let { id -> guides.firstOrNull { it.id == id } }
         val addStepGuide = dialogs.addGuideId?.let { id -> guides.firstOrNull { it.id == id } }
 
         ReadingGuidesUiState(
@@ -158,6 +172,7 @@ class ReadingGuidesViewModel(
             collectionComics = comics,
             editingComic = editingComic,
             showCreateGuideDialog = dialogs.showCreate,
+            renamingGuide = renamingGuide,
             addStepForGuide = addStepGuide,
             relinkingStep = dialogs.relinkingStep,
             availableLibraryBooks = dialogs.availableBooks,
@@ -325,6 +340,25 @@ class ReadingGuidesViewModel(
             addStepGuideId.value = null
             expandedGuideIds.update { it + guide.id }
             statusMessage.value = str(R.string.msg_guide_step_added)
+        }
+    }
+
+    fun openRenameGuideDialog(guide: ReadingGuideEntity) {
+        renamingGuideId.value = guide.id
+    }
+
+    fun closeRenameGuideDialog() {
+        renamingGuideId.value = null
+    }
+
+    fun renameGuide(guideId: Long, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            if (repository.renameGuide(guideId, cleanName)) {
+                renamingGuideId.value = null
+                statusMessage.value = str(R.string.msg_guide_renamed, cleanName)
+            }
         }
     }
 

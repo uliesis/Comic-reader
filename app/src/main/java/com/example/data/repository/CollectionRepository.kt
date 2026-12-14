@@ -147,10 +147,17 @@ class CollectionRepository(
         series: RemoteSeriesSummary,
         issues: List<RemoteIssueItem>,
         createGuide: Boolean,
-        matchesByIssueId: Map<String, String> = emptyMap()
+        matchesByIssueId: Map<String, String> = emptyMap(),
+        existingGuideId: Long? = null
     ): ImportBatchResult {
         if (issues.isEmpty()) {
-            return ImportBatchResult(importedCount = 0, skippedExistingCount = 0, createdGuideId = null, linkedCount = 0)
+            return ImportBatchResult(
+                importedCount = 0,
+                skippedExistingCount = 0,
+                createdGuideId = null,
+                linkedCount = 0,
+                updatedExistingGuideId = null
+            )
         }
 
         // If any issue arrives without a cover, check Comic Vine first (if key exists).
@@ -207,7 +214,8 @@ class CollectionRepository(
             guideSeriesName = series.title,
             guideSource = series.source.name,
             guideExternalSeriesId = series.externalId,
-            nowMs = System.currentTimeMillis()
+            nowMs = System.currentTimeMillis(),
+            existingGuideId = existingGuideId
         )
     }
 
@@ -362,6 +370,17 @@ class CollectionRepository(
             stepId = stepId,
             nowMs = System.currentTimeMillis()
         )
+    }
+
+    suspend fun renameGuide(guideId: Long, newName: String): Boolean {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return false
+        dao.renameGuide(
+            guideId = guideId,
+            newName = cleanName,
+            nowMs = System.currentTimeMillis()
+        )
+        return true
     }
 
     suspend fun deleteGuide(guideId: Long) {

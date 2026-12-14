@@ -983,4 +983,22 @@
     <string name="nearby_wifi_off">Turn on Wi-Fi for fast transfer</string>
     <string name="nearby_proximity_footer">Both phones must be close together with PanelFlow open.</string>
     <string name="nearby_msg_cannot_access_file">Could not access the received file</string>
+
+    <!-- Guide Import Choice & Rename Guide -->
+    <string name="msg_explore_imported_existing_guide_named_suffix"> and added to guide \"%1$s\"</string>
+    <string name="msg_explore_imported_existing_guide_suffix"> and added to existing guide</string>
+    <string name="msg_guide_renamed">Guide renamed to \"%1$s\"</string>
+    <string name="explore_guide_choice_title">Reading guide</string>
+    <string name="explore_guide_choice_body">%1$d issues will be added to your Collection. Choose what to do with the reading guide:</string>
+    <string name="explore_guide_option_create_new">Create a new guide</string>
+    <string name="explore_guide_option_create_new_sub">From \"%1$s\"</string>
+    <string name="explore_guide_option_existing">Import into an existing guide</string>
+    <string name="explore_guide_option_existing_sub">Choose one of your reading guides below</string>
+    <string name="explore_guide_option_existing_empty">No existing guides available</string>
+    <string name="explore_guide_option_no_guides_hint">You have no reading guides yet. Create a new guide or import without a guide.</string>
+    <string name="explore_guide_option_none">Do not create a guide</string>
+    <string name="explore_guide_option_none_sub">Import comic information only</string>
+    <string name="explore_guide_confirm_import">Import</string>
+    <string name="cd_rename_guide">Rename guide</string>
+    <string name="guides_rename_dialog_title">Rename guide</string>
 </resources>

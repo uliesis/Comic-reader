@@ -30,7 +30,8 @@ data class ImportBatchResult(
     val importedCount: Int,
     val skippedExistingCount: Int,
     val createdGuideId: Long?,
-    val linkedCount: Int = 0
+    val linkedCount: Int = 0,
+    val updatedExistingGuideId: Long? = null
 )
 
 @Dao
@@ -140,6 +141,12 @@ interface CollectionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGuide(guide: ReadingGuideEntity): Long
+
+    @Query("UPDATE reading_guides SET name = :newName, updatedAt = :nowMs WHERE id = :guideId")
+    suspend fun renameGuide(guideId: Long, newName: String, nowMs: Long)
+
+    @Query("UPDATE reading_guides SET updatedAt = :nowMs WHERE id = :guideId")
+    suspend fun touchGuideUpdatedAt(guideId: Long, nowMs: Long)
 
     @Query("DELETE FROM reading_guides WHERE id = :guideId")
     suspend fun deleteGuideById(guideId: Long)
@@ -292,7 +299,8 @@ interface CollectionDao {
         guideSeriesName: String,
         guideSource: String,
         guideExternalSeriesId: String,
-        nowMs: Long
+        nowMs: Long,
+        existingGuideId: Long? = null
     ): ImportBatchResult {
         val existingComics = getAllComicsOnce()
         val existingByExternal = HashMap<String, CollectionComicEntity>(existingComics.size)
@@ -383,7 +391,80 @@ interface CollectionDao {
         }
 
         var createdGuideId: Long? = null
-        if (createGuide && guideStepsDrafts.isNotEmpty()) {
+        var updatedExistingGuideId: Long? = null
+        val resolvedExistingGuide = existingGuideId?.let { getGuideById(it) }
+
+        if (resolvedExistingGuide != null && guideStepsDrafts.isNotEmpty()) {
+            val targetGuideId = resolvedExistingGuide.id
+            val existingSteps = getStepsForGuideOnce(targetGuideId)
+            val existingStepByComicId = existingSteps
+                .mapNotNull { s -> s.linkedComicId?.let { it to s } }
+                .toMap()
+            var nextSortOrder = (existingSteps.maxOfOrNull { it.sortOrder } ?: -1) + 1
+
+            for ((comic, draft) in guideStepsDrafts) {
+                val existingStep = existingStepByComicId[comic.id]
+                val stepId: Long
+                val docUri: String?
+                if (existingStep != null) {
+                    stepId = existingStep.id
+                    docUri = draft.linkedDocumentUri ?: comic.linkedDocumentUri ?: existingStep.linkedDocumentUri
+                    if (!docUri.isNullOrBlank() && existingStep.linkedDocumentUri != docUri) {
+                        relinkStepToFile(stepId, docUri, nowMs)
+                    }
+                } else {
+                    val st = comic.statusEnum()
+                    docUri = draft.linkedDocumentUri ?: comic.linkedDocumentUri
+                    val step = ReadingGuideStepEntity(
+                        guideId = targetGuideId,
+                        sortOrder = nextSortOrder++,
+                        linkedComicId = comic.id,
+                        linkedDocumentUri = docUri,
+                        linkedFileMissing = false,
+                        title = comic.title,
+                        issueNumber = comic.issueNumber,
+                        publisher = comic.publisher,
+                        seriesName = comic.seriesName,
+                        coverUrl = comic.effectiveCoverUrl ?: draft.coverUrl?.takeIf { it.isNotBlank() },
+                        releaseDate = comic.releaseDate.ifBlank { draft.releaseDate },
+                        isRead = st == CollectionStatus.LEIDO,
+                        isReading = st == CollectionStatus.LEYENDO,
+                        createdAt = nowMs,
+                        updatedAt = nowMs
+                    )
+                    stepId = insertStep(step)
+                }
+
+                if (!docUri.isNullOrBlank()) {
+                    val resolvedYear = draft.startYear.ifBlank {
+                        com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                    }
+                    val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+                        draft.seriesName.ifBlank { guideSeriesName }
+                    )
+                    deleteComicLinkByDocumentUri(docUri)
+                    insertComicLink(
+                        ComicLinkEntity(
+                            documentUri = docUri,
+                            guideStepId = stepId,
+                            collectionComicId = comic.id,
+                            guideId = targetGuideId,
+                            source = draft.source.ifBlank { guideSource },
+                            externalSeriesId = draft.externalSeriesId.ifBlank { guideExternalSeriesId },
+                            externalIssueId = draft.externalIssueId.ifBlank { comic.issueNumber },
+                            issueNumber = draft.issueNumber.ifBlank { comic.issueNumber },
+                            year = resolvedYear,
+                            normalizedTitle = resolvedNormTitle,
+                            createdAt = nowMs,
+                            updatedAt = nowMs
+                        )
+                    )
+                    linkedCount++
+                }
+            }
+            touchGuideUpdatedAt(targetGuideId, nowMs)
+            updatedExistingGuideId = targetGuideId
+        } else if (createGuide && existingGuideId == null && guideStepsDrafts.isNotEmpty()) {
             val guideId = insertGuide(
                 ReadingGuideEntity(
                     name = guideName.ifBlank { guideSeriesName.ifBlank { "Reading guide" } },
@@ -445,7 +526,7 @@ interface CollectionDao {
                 }
             }
         } else {
-            // No guide created, but still link collection comics if linkedDocumentUri provided
+            // No guide created or updated, but still link collection comics if linkedDocumentUri provided
             for ((comic, draft) in guideStepsDrafts) {
                 val docUri = draft.linkedDocumentUri
                 if (!docUri.isNullOrBlank()) {
@@ -479,7 +560,8 @@ interface CollectionDao {
             importedCount = importedCount,
             skippedExistingCount = skippedExisting,
             createdGuideId = createdGuideId,
-            linkedCount = linkedCount
+            linkedCount = linkedCount,
+            updatedExistingGuideId = updatedExistingGuideId
         )
     }
 
