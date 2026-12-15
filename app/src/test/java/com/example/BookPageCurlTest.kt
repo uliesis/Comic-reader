@@ -9,12 +9,12 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import com.example.ui.reader.BookCurlScratchBuffers
-import com.example.ui.reader.SpreadCurlVisual
-import com.example.ui.reader.drawRealisticBookPageCurl
-import com.example.ui.reader.drawRealisticBookSpreadCurl
+import com.example.ui.reader.BookFlipScratchBuffers
+import com.example.ui.reader.SpreadFlipVisual
+import com.example.ui.reader.buildHinge3DMatrix
+import com.example.ui.reader.drawPlayBooksSinglePageFlip
+import com.example.ui.reader.drawPlayBooksSpreadFlip
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,236 +28,195 @@ import org.robolectric.annotation.GraphicsMode
 class BookPageCurlTest {
 
     @Test
-    fun drawRealisticBookPageCurl_rendersAcrossProgressAndDirectionsWithoutError() {
-        val buffers = BookCurlScratchBuffers()
-        val live = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(AndroidColor.RED)
-        }
-        val next = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(AndroidColor.BLUE)
-        }
-        val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
-        val nativeCanvas = Canvas(out)
-        val composeCanvas = androidx.compose.ui.graphics.Canvas(nativeCanvas)
-        val drawScope = CanvasDrawScope()
+    fun buildHinge3DMatrix_liftsOuterEdgeTowardViewerWithSoftPerspectiveAndLocksHinge() {
+        val buffers = BookFlipScratchBuffers()
 
-        val progresses = listOf(0f, 0.25f, 0.50f, 0.75f, 0.99f)
-        val grabs = listOf(0.10f, 0.50f, 0.90f)
-        val dirs = listOf(true, false)
+        // Right leaf hinged at x = 960 rotating +45 deg (right-to-left) must lift outer edge closer (taller)
+        val rightMat = buildHinge3DMatrix(
+            buffers = buffers,
+            hingeX = 960f,
+            centerY = 540f,
+            rotateYDeg = 45f,
+            leafWidth = 720f,
+            leafHeight = 1080f
+        )
+        val rightPts = floatArrayOf(
+            960f, 0f,     // hinge top
+            960f, 1080f,  // hinge bottom
+            1680f, 0f,    // outer top
+            1680f, 1080f  // outer bottom
+        )
+        rightMat.mapPoints(rightPts)
+        assertEquals(960f, rightPts[0], 0.5f)
+        assertEquals(0f, rightPts[1], 0.5f)
+        assertEquals(960f, rightPts[2], 0.5f)
+        assertEquals(1080f, rightPts[3], 0.5f)
+        assertTrue("Outer edge X should foreshorten inward from 1680 toward 960, got ${rightPts[4]}", rightPts[4] in 1050f..1620f)
+        assertTrue("Outer top Y should lift closer/taller (< 0), got ${rightPts[5]}", rightPts[5] < -10f)
+        assertTrue("Outer bottom Y should lift closer/taller (> 1080), got ${rightPts[7]}", rightPts[7] > 1090f)
 
-        drawScope.draw(
-            density = Density(2f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = composeCanvas,
-            size = Size(1080f, 1920f)
-        ) {
-            for (rtl in dirs) {
-                for (leftSide in dirs) {
-                    for (grab in grabs) {
-                        for (p in progresses) {
-                            drawRealisticBookPageCurl(
-                                buffers = buffers,
-                                boxW = 1080f,
-                                boxH = 1920f,
-                                progress = p,
-                                grabYFraction = grab,
-                                movingRightToLeft = rtl,
-                                turningOnLeftSide = leftSide,
-                                allowLiveViewportUnderneath = false,
-                                backgroundColor = Color.White,
-                                turningBitmap = live,
-                                underneathBitmap = next,
-                                liveBitmap = live
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Mask paint must adopt the active reader background color (white/light, dark, or e-ink)
-        assertEquals(Color.White.toArgb(), buffers.bgMaskPaint.color)
-
-        live.recycle()
-        next.recycle()
-        out.recycle()
+        // Left leaf hinged at x = 960 rotating -45 deg (left-to-right) must lift outer left edge closer (taller)
+        val leftMat = buildHinge3DMatrix(
+            buffers = buffers,
+            hingeX = 960f,
+            centerY = 540f,
+            rotateYDeg = -45f,
+            leafWidth = 720f,
+            leafHeight = 1080f
+        )
+        val leftPts = floatArrayOf(
+            960f, 0f,
+            240f, 0f,
+            240f, 1080f
+        )
+        leftMat.mapPoints(leftPts)
+        assertEquals(960f, leftPts[0], 0.5f)
+        assertTrue("Outer left X should foreshorten inward from 240 toward 960, got ${leftPts[2]}", leftPts[2] in 300f..870f)
+        assertTrue("Outer left top Y should lift closer/taller (< 0), got ${leftPts[3]}", leftPts[3] < -10f)
+        assertTrue("Outer left bottom Y should lift closer/taller (> 1080), got ${leftPts[5]}", leftPts[5] > 1090f)
     }
 
     @Test
-    fun drawRealisticBookPageCurl_rendersOpaqueTurningAndRevealedSidesAtMidTurn() {
-        val buffers = BookCurlScratchBuffers()
-        val live = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+    fun drawPlayBooksSinglePageFlip_portraitComicAndManga_rotatesFlatAroundSpineInBothDirections() {
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.rgb(220, 40, 40))
         }
-        val next = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
             eraseColor(AndroidColor.rgb(40, 80, 220))
         }
         val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
         val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
         val drawScope = CanvasDrawScope()
 
+        // Sweep all progress values & directions without error
         drawScope.draw(
             density = Density(2f),
             layoutDirection = LayoutDirection.Ltr,
             canvas = composeCanvas,
             size = Size(1080f, 1920f)
         ) {
-            drawRealisticBookPageCurl(
+            for (rtl in listOf(true, false)) {
+                for (leftHinge in listOf(true, false)) {
+                    for (p in listOf(0f, 0.25f, 0.50f, 0.75f, 0.99f)) {
+                        drawPlayBooksSinglePageFlip(
+                            buffers = buffers,
+                            boxW = 1080f,
+                            boxH = 1920f,
+                            progress = p,
+                            movingRightToLeft = rtl,
+                            turningOnLeftSide = leftHinge,
+                            backgroundColor = Color.White,
+                            turningBitmap = p1,
+                            underneathBitmap = p2,
+                            liveBitmap = p1
+                        )
+                    }
+                }
+            }
+        }
+        assertEquals(Color.White.toArgb(), buffers.bgMaskPaint.color)
+
+        // Comic LTR forward at p = 0.50: front of P1 (RED) hinged at left covers left side; stationary P2 (BLUE) uncovered on right
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1080f, 1920f)
+        ) {
+            drawPlayBooksSinglePageFlip(
                 buffers = buffers,
                 boxW = 1080f,
                 boxH = 1920f,
-                progress = 0.25f,
-                grabYFraction = 0.50f,
+                progress = 0.50f,
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
-                turningBitmap = live,
-                underneathBitmap = next,
-                liveBitmap = live
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
             )
         }
+        val comicLeft = out.getPixel(220, 960)
+        val comicRight = out.getPixel(980, 960)
+        assertEquals(255, AndroidColor.alpha(comicLeft))
+        assertEquals(255, AndroidColor.alpha(comicRight))
+        assertTrue("Expected turning P1 (RED) near left spine", AndroidColor.red(comicLeft) > AndroidColor.blue(comicLeft) + 60)
+        assertTrue("Expected uncovered stationary P2 (BLUE) on right", AndroidColor.blue(comicRight) > AndroidColor.red(comicRight) + 60)
 
-        // Far-left sample should show the turning page (red-dominant), far-right sample should show the revealed underneath page (blue-dominant)
-        val leftPixel = out.getPixel(180, 960)
-        val rightPixel = out.getPixel(980, 960)
-        assertTrue(AndroidColor.red(leftPixel) > AndroidColor.blue(leftPixel))
-        assertTrue(AndroidColor.blue(rightPixel) > AndroidColor.red(rightPixel))
-        assertNotEquals(0, AndroidColor.alpha(leftPixel))
-        assertNotEquals(0, AndroidColor.alpha(rightPixel))
-
-        live.recycle()
-        next.recycle()
-        out.recycle()
-    }
-
-    @Test
-    fun drawRealisticBookSpreadCurl_rendersBothSpreadPagesInLtrAndRtlWithoutError() {
-        val buffers = BookCurlScratchBuffers()
-        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.RED) }
-        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.GREEN) }
-        val p3 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.BLUE) }
-        val p4 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.YELLOW) }
-        val wide = Bitmap.createBitmap(1200, 700, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.CYAN) }
-
-        val spreadA = SpreadCurlVisual(p1, p2, isWideSinglePage = false)
-        val spreadB = SpreadCurlVisual(p3, p4, isWideSinglePage = false)
-        val soloCoverLtr = SpreadCurlVisual(null, p1, isWideSinglePage = false)
-        val wideSpread = SpreadCurlVisual(wide, null, isWideSinglePage = true)
-
-        val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
-        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
-        val drawScope = CanvasDrawScope()
-
+        // Comic LTR backward at p = 0.50: returning P1 (RED) swings out from left spine over stationary P2 (BLUE)
+        out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
             layoutDirection = LayoutDirection.Ltr,
             canvas = composeCanvas,
-            size = Size(1920f, 1080f)
+            size = Size(1080f, 1920f)
         ) {
-            // 1. At start of Comic LTR spread turn (progress = 0.08f), BOTH pages of spreadA are visible while spreadB reveals on right
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSinglePageFlip(
                 buffers = buffers,
-                boxW = 1920f,
-                boxH = 1080f,
-                progress = 0.08f,
-                grabYFraction = 0.65f,
-                movingRightToLeft = true,
+                boxW = 1080f,
+                boxH = 1920f,
+                progress = 0.50f,
+                movingRightToLeft = false,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
-                turningVisual = spreadA,
-                underneathVisual = spreadB,
-                liveVisual = spreadA
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
             )
         }
-        // Left page (p1 = red) visible in left half; right page (p2 = green) still visible before crease near center-right
-        val leftHalfPixel = out.getPixel(600, 540)
-        val rightPagePixel = out.getPixel(1100, 540)
-        assertTrue(AndroidColor.red(leftHalfPixel) > 150)
-        assertTrue(AndroidColor.green(rightPagePixel) > 150)
+        val bwdLeft = out.getPixel(220, 960)
+        val bwdRight = out.getPixel(980, 960)
+        assertTrue("Expected returning P1 (RED) swinging from left spine", AndroidColor.red(bwdLeft) > AndroidColor.blue(bwdLeft) + 60)
+        assertTrue("Expected stationary P2 (BLUE) still visible on right", AndroidColor.blue(bwdRight) > AndroidColor.red(bwdRight) + 60)
 
+        // Manga RTL forward at p = 0.50: front of P1 (RED) hinged at right covers right side; stationary P2 (BLUE) uncovered on left
+        out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
             layoutDirection = LayoutDirection.Ltr,
             canvas = composeCanvas,
-            size = Size(1920f, 1080f)
+            size = Size(1080f, 1920f)
         ) {
-            for (p in listOf(0f, 0.25f, 0.50f, 0.75f, 0.99f)) {
-                // Manga RTL paired spread turn (left sheet lifts left-to-right)
-                drawRealisticBookSpreadCurl(
-                    buffers = buffers,
-                    boxW = 1920f,
-                    boxH = 1080f,
-                    progress = p,
-                    grabYFraction = 0.50f,
-                    movingRightToLeft = false,
-                    turningOnLeftSide = false,
-                    allowLiveViewportUnderneath = false,
-                    backgroundColor = Color(0xFF14161A),
-                    turningVisual = spreadA,
-                    underneathVisual = spreadB,
-                    liveVisual = spreadA
-                )
-                // Cover solo spread -> paired spread
-                drawRealisticBookSpreadCurl(
-                    buffers = buffers,
-                    boxW = 1920f,
-                    boxH = 1080f,
-                    progress = p,
-                    grabYFraction = 0.74f,
-                    movingRightToLeft = true,
-                    turningOnLeftSide = true,
-                    allowLiveViewportUnderneath = true,
-                    backgroundColor = Color.White,
-                    turningVisual = soloCoverLtr,
-                    underneathVisual = spreadB,
-                    liveVisual = soloCoverLtr
-                )
-                // Wide double-page spread -> paired spread
-                drawRealisticBookSpreadCurl(
-                    buffers = buffers,
-                    boxW = 1920f,
-                    boxH = 1080f,
-                    progress = p,
-                    grabYFraction = 0.74f,
-                    movingRightToLeft = true,
-                    turningOnLeftSide = true,
-                    allowLiveViewportUnderneath = false,
-                    backgroundColor = Color.White,
-                    turningVisual = wideSpread,
-                    underneathVisual = spreadB,
-                    liveVisual = wideSpread
-                )
-            }
+            drawPlayBooksSinglePageFlip(
+                buffers = buffers,
+                boxW = 1080f,
+                boxH = 1920f,
+                progress = 0.50f,
+                movingRightToLeft = false,
+                turningOnLeftSide = false,
+                backgroundColor = Color.White,
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
+            )
         }
+        val mangaLeft = out.getPixel(100, 960)
+        val mangaRight = out.getPixel(860, 960)
+        assertTrue("Expected uncovered stationary P2 (BLUE) on left in Manga", AndroidColor.blue(mangaLeft) > AndroidColor.red(mangaLeft) + 60)
+        assertTrue("Expected turning P1 (RED) near right spine in Manga", AndroidColor.red(mangaRight) > AndroidColor.blue(mangaRight) + 60)
 
         p1.recycle()
         p2.recycle()
-        p3.recycle()
-        p4.recycle()
-        wide.recycle()
         out.recycle()
     }
 
     @Test
-    fun drawRealisticBookSpreadCurl_comicLtr_turnsRightLeafAroundSpineWithFullBacksideAndStationaryLeftPage() {
-        val buffers = BookCurlScratchBuffers()
-        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(220, 30, 30)) }
-        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 200, 40)) }
-        val p3 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 80, 230)) }
-        val p4 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(230, 210, 20)) }
-
-        val spreadA = SpreadCurlVisual(p1, p2, isWideSinglePage = false)
-        val spreadB = SpreadCurlVisual(p3, p4, isWideSinglePage = false)
-
+    fun drawPlayBooksSinglePageFlip_landscapeSinglePage_showsOpaqueBacksidePast90DegreesInBothDirections() {
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(220, 40, 40))
+        }
+        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(30, 80, 230))
+        }
         val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
         val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
         val drawScope = CanvasDrawScope()
 
-        // Fitted spread for 800x600 in 1920x1080 -> pageLeft=240, spineX=960, pageRight=1680 (halfW=720)
-        // 1. At p = 0.25: stationary left page (p1=RED) stays visible at x=600;
-        //    right page p4 (YELLOW) uncovers at outer right x=1580; backside flap shows p3 (BLUE) at x=1340.
+        // Fitted 400x600 in 1920x1080 -> pageLeft=600, pageRight=1320 (width=720), spineMargin=600 -> full 0..180 deg flip
+        // 1. Comic LTR forward at p = 0.70 (126 deg): backside (BLUE attenuated over warm paper) swings onto left margin [~140..600]
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -265,15 +224,95 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSinglePageFlip(
+                buffers = buffers,
+                boxW = 1920f,
+                boxH = 1080f,
+                progress = 0.70f,
+                movingRightToLeft = true,
+                turningOnLeftSide = true,
+                backgroundColor = Color.White,
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
+            )
+        }
+        val comicBackside = out.getPixel(400, 540)
+        val comicStationary = out.getPixel(960, 540)
+        assertEquals(255, AndroidColor.alpha(comicBackside))
+        assertTrue(
+            "Expected opaque attenuated BLUE backside on left of spine at p=0.70, got r=${AndroidColor.red(comicBackside)} g=${AndroidColor.green(comicBackside)} b=${AndroidColor.blue(comicBackside)}",
+            AndroidColor.blue(comicBackside) > AndroidColor.red(comicBackside) + 50
+        )
+        assertTrue("Expected stationary P2 (BLUE) on main page area", AndroidColor.blue(comicStationary) > AndroidColor.red(comicStationary) + 120)
+
+        // 2. Manga RTL forward at p = 0.70 (126 deg): backside (BLUE attenuated over warm paper) swings onto right margin [1320..~1780]
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            drawPlayBooksSinglePageFlip(
+                buffers = buffers,
+                boxW = 1920f,
+                boxH = 1080f,
+                progress = 0.70f,
+                movingRightToLeft = false,
+                turningOnLeftSide = false,
+                backgroundColor = Color.White,
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
+            )
+        }
+        val mangaBackside = out.getPixel(1520, 540)
+        assertEquals(255, AndroidColor.alpha(mangaBackside))
+        assertTrue(
+            "Expected opaque attenuated BLUE backside on right of spine in Manga at p=0.70, got r=${AndroidColor.red(mangaBackside)} g=${AndroidColor.green(mangaBackside)} b=${AndroidColor.blue(mangaBackside)}",
+            AndroidColor.blue(mangaBackside) > AndroidColor.red(mangaBackside) + 50
+        )
+
+        p1.recycle()
+        p2.recycle()
+        out.recycle()
+    }
+
+    @Test
+    fun drawPlayBooksSpreadFlip_comicLtr_rotatesRightLeafFlatAroundCenterWithFullBacksideAndStationaryLeftPage() {
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(220, 30, 30)) }
+        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 200, 40)) }
+        val p3 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 80, 230)) }
+        val p4 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(230, 210, 20)) }
+
+        val spreadA = SpreadFlipVisual(p1, p2, isWideSinglePage = false)
+        val spreadB = SpreadFlipVisual(p3, p4, isWideSinglePage = false)
+
+        val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
+        val drawScope = CanvasDrawScope()
+
+        // Fitted 800x600 in 1920x1080 -> pageLeft=240, spineX=960, pageRight=1680 (halfW=720)
+        // 1. Forward Comic LTR at p = 0.25 (45 deg):
+        //    - Left half (x=600) stays stationary P1 (RED)
+        //    - Inner right (x=1150) shows rotating front P2 (GREEN)
+        //    - Outer right (x=1620) uncovers stationary P4 (YELLOW)
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
                 progress = 0.25f,
-                grabYFraction = 0.50f,
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = spreadB,
@@ -281,14 +320,16 @@ class BookPageCurlTest {
             )
         }
         val stationaryLeft = out.getPixel(600, 540)
-        assertTrue("Expected stationary left page (RED) at p=0.25", AndroidColor.red(stationaryLeft) > 150 && AndroidColor.red(stationaryLeft) > AndroidColor.blue(stationaryLeft) + 80)
-        val uncoveredRight = out.getPixel(1580, 540)
-        assertTrue("Expected uncovered destination right page (YELLOW) at p=0.25", AndroidColor.red(uncoveredRight) > 150 && AndroidColor.green(uncoveredRight) > 150 && AndroidColor.blue(uncoveredRight) < 80)
-        val earlyFlap = out.getPixel(1340, 540)
-        assertEquals(255, AndroidColor.alpha(earlyFlap))
-        assertTrue("Expected destination left page (BLUE) in early flap at p=0.25", AndroidColor.blue(earlyFlap) > 150 && AndroidColor.blue(earlyFlap) > AndroidColor.red(earlyFlap) + 80)
+        assertTrue("Expected stationary left page P1 (RED) at p=0.25", AndroidColor.red(stationaryLeft) > 150 && AndroidColor.red(stationaryLeft) > AndroidColor.blue(stationaryLeft) + 80)
+        val frontLeaf = out.getPixel(1150, 540)
+        assertTrue("Expected rotating front right leaf P2 (GREEN) at p=0.25", AndroidColor.green(frontLeaf) > 110 && AndroidColor.green(frontLeaf) > AndroidColor.red(frontLeaf) + 60)
+        val uncoveredRight = out.getPixel(1620, 540)
+        assertTrue("Expected uncovered destination right page P4 (YELLOW) at p=0.25", AndroidColor.red(uncoveredRight) > 150 && AndroidColor.green(uncoveredRight) > 150 && AndroidColor.blue(uncoveredRight) < 80)
 
-        // 2. At p = 0.70: full half-screen width flap spans ~280..960 showing p3 (BLUE) across entire half-page width (not a thin center strip)
+        // 2. Forward Comic LTR at p = 0.75 (135 deg):
+        //    - Backside leaf spans ~[370..960] showing FULL destination left page P3 (BLUE) across entire width (not a thin strip)
+        //    - Outer left (x=280) still shows stationary P1 (RED) until leaf lands
+        //    - Right half (x=1320) shows stationary P4 (YELLOW)
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -296,35 +337,36 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
-                progress = 0.70f,
-                grabYFraction = 0.50f,
+                progress = 0.75f,
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = spreadB,
                 liveVisual = spreadA
             )
         }
-        for (sampleX in listOf(340, 600, 880)) {
-            val flapPx = out.getPixel(sampleX, 540)
-            assertEquals("Expected opaque flap pixel at x=$sampleX", 255, AndroidColor.alpha(flapPx))
+        for (sampleX in listOf(460, 680, 900)) {
+            val backPx = out.getPixel(sampleX, 540)
+            assertEquals("Expected opaque backside pixel at x=$sampleX", 255, AndroidColor.alpha(backPx))
             assertTrue(
-                "Expected full-width destination left page (BLUE) at x=$sampleX, got r=${AndroidColor.red(flapPx)} g=${AndroidColor.green(flapPx)} b=${AndroidColor.blue(flapPx)}",
-                AndroidColor.blue(flapPx) > 150 &&
-                    AndroidColor.blue(flapPx) > AndroidColor.red(flapPx) + 80 &&
-                    AndroidColor.blue(flapPx) > AndroidColor.green(flapPx) + 60
+                "Expected full-width destination left page P3 (BLUE) at x=$sampleX, got r=${AndroidColor.red(backPx)} g=${AndroidColor.green(backPx)} b=${AndroidColor.blue(backPx)}",
+                AndroidColor.blue(backPx) > 120 &&
+                    AndroidColor.blue(backPx) > AndroidColor.red(backPx) + 60 &&
+                    AndroidColor.blue(backPx) > AndroidColor.green(backPx) + 40
             )
         }
+        val peekingLeft = out.getPixel(270, 540)
+        assertTrue("Expected stationary P1 (RED) still visible ahead of arriving leaf at x=270", AndroidColor.red(peekingLeft) > AndroidColor.blue(peekingLeft) + 50)
         val settledRight = out.getPixel(1320, 540)
-        assertTrue("Expected uncovered destination right page (YELLOW) across right half", AndroidColor.red(settledRight) > 150 && AndroidColor.green(settledRight) > 150)
+        assertTrue("Expected uncovered destination right page P4 (YELLOW)", AndroidColor.red(settledRight) > 150 && AndroidColor.green(settledRight) > 150)
 
-        // 3. Backward turn in Comic LTR (spreadB -> spreadA) unfolds right half (p2=GREEN) at p=0.70
+        // 3. Backward Comic LTR (spreadB -> spreadA) at p = 0.75 (135 deg):
+        //    - Backside unfolds P2 (GREEN) across the right half
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -332,23 +374,27 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
-                progress = 0.70f,
-                grabYFraction = 0.50f,
+                progress = 0.75f,
                 movingRightToLeft = false,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = spreadB,
                 liveVisual = spreadA
             )
         }
-        val backTurnRightFlap = out.getPixel(1320, 540)
-        assertTrue("Expected SpreadA right page (GREEN) on backward Comic turn backside", AndroidColor.green(backTurnRightFlap) > 140 && AndroidColor.green(backTurnRightFlap) > AndroidColor.blue(backTurnRightFlap) + 50)
+        for (sampleX in listOf(1020, 1240, 1460)) {
+            val backRightPx = out.getPixel(sampleX, 540)
+            assertEquals(255, AndroidColor.alpha(backRightPx))
+            assertTrue(
+                "Expected SpreadA right page P2 (GREEN) on backward Comic turn backside at x=$sampleX",
+                AndroidColor.green(backRightPx) > 110 && AndroidColor.green(backRightPx) > AndroidColor.blue(backRightPx) + 50
+            )
+        }
 
         p1.recycle()
         p2.recycle()
@@ -358,22 +404,24 @@ class BookPageCurlTest {
     }
 
     @Test
-    fun drawRealisticBookSpreadCurl_mangaRtl_turnsLeftLeafAroundSpineWithFullBacksideAndStationaryRightPage() {
-        val buffers = BookCurlScratchBuffers()
+    fun drawPlayBooksSpreadFlip_mangaRtl_rotatesLeftLeafFlatAroundCenterWithFullBacksideAndStationaryRightPage() {
+        val buffers = BookFlipScratchBuffers()
         val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 200, 40)) }
         val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(220, 30, 30)) }
         val p4 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(230, 210, 20)) }
         val p3 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 80, 230)) }
 
-        val spreadA = SpreadCurlVisual(p2, p1, isWideSinglePage = false)
-        val spreadB = SpreadCurlVisual(p4, p3, isWideSinglePage = false)
+        val spreadA = SpreadFlipVisual(p2, p1, isWideSinglePage = false)
+        val spreadB = SpreadFlipVisual(p4, p3, isWideSinglePage = false)
 
         val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
         val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
         val drawScope = CanvasDrawScope()
 
-        // 1. At p = 0.25: stationary right page (p1=RED) stays visible at x=1320;
-        //    left page p4 (YELLOW) uncovers at outer left x=300; backside flap shows p3 (BLUE) at x=560.
+        // 1. Forward Manga RTL at p = 0.25 (45 deg):
+        //    - Right half (x=1320) stays stationary P1 (RED)
+        //    - Inner left (x=770) shows rotating front P2 (GREEN)
+        //    - Outer left (x=300) uncovers stationary P4 (YELLOW)
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -381,15 +429,13 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
                 progress = 0.25f,
-                grabYFraction = 0.50f,
                 movingRightToLeft = false,
                 turningOnLeftSide = false,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = spreadB,
@@ -397,14 +443,14 @@ class BookPageCurlTest {
             )
         }
         val stationaryRight = out.getPixel(1320, 540)
-        assertTrue("Expected stationary right page (RED) at p=0.25", AndroidColor.red(stationaryRight) > 150 && AndroidColor.red(stationaryRight) > AndroidColor.blue(stationaryRight) + 80)
+        assertTrue("Expected stationary right page P1 (RED) at p=0.25", AndroidColor.red(stationaryRight) > 150 && AndroidColor.red(stationaryRight) > AndroidColor.blue(stationaryRight) + 80)
+        val frontLeftLeaf = out.getPixel(770, 540)
+        assertTrue("Expected rotating front left leaf P2 (GREEN) at p=0.25", AndroidColor.green(frontLeftLeaf) > 110 && AndroidColor.green(frontLeftLeaf) > AndroidColor.red(frontLeftLeaf) + 60)
         val uncoveredLeft = out.getPixel(300, 540)
-        assertTrue("Expected uncovered destination left page (YELLOW) at p=0.25", AndroidColor.red(uncoveredLeft) > 150 && AndroidColor.green(uncoveredLeft) > 150 && AndroidColor.blue(uncoveredLeft) < 80)
-        val earlyFlap = out.getPixel(560, 540)
-        assertEquals(255, AndroidColor.alpha(earlyFlap))
-        assertTrue("Expected destination right page (BLUE) in early Manga flap at p=0.25", AndroidColor.blue(earlyFlap) > 150 && AndroidColor.blue(earlyFlap) > AndroidColor.red(earlyFlap) + 80)
+        assertTrue("Expected uncovered destination left page P4 (YELLOW) at p=0.25", AndroidColor.red(uncoveredLeft) > 150 && AndroidColor.green(uncoveredLeft) > 150 && AndroidColor.blue(uncoveredLeft) < 80)
 
-        // 2. At p = 0.70: full half-screen width flap spans ~960..1640 showing p3 (BLUE) across entire right half
+        // 2. Forward Manga RTL at p = 0.75 (135 deg):
+        //    - Backside unfolds full destination right page P3 (BLUE) across right half [960..~1550]
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -412,34 +458,32 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
-                progress = 0.70f,
-                grabYFraction = 0.50f,
+                progress = 0.75f,
                 movingRightToLeft = false,
                 turningOnLeftSide = false,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = spreadB,
                 liveVisual = spreadA
             )
         }
-        for (sampleX in listOf(1040, 1320, 1580)) {
-            val flapPx = out.getPixel(sampleX, 540)
-            assertEquals("Expected opaque flap pixel at x=$sampleX", 255, AndroidColor.alpha(flapPx))
+        for (sampleX in listOf(1020, 1240, 1460)) {
+            val backPx = out.getPixel(sampleX, 540)
+            assertEquals("Expected opaque backside pixel at x=$sampleX", 255, AndroidColor.alpha(backPx))
             assertTrue(
-                "Expected full-width destination right page (BLUE) at x=$sampleX, got r=${AndroidColor.red(flapPx)} g=${AndroidColor.green(flapPx)} b=${AndroidColor.blue(flapPx)}",
-                AndroidColor.blue(flapPx) > 150 &&
-                    AndroidColor.blue(flapPx) > AndroidColor.red(flapPx) + 80 &&
-                    AndroidColor.blue(flapPx) > AndroidColor.green(flapPx) + 60
+                "Expected full-width destination right page P3 (BLUE) at x=$sampleX, got r=${AndroidColor.red(backPx)} g=${AndroidColor.green(backPx)} b=${AndroidColor.blue(backPx)}",
+                AndroidColor.blue(backPx) > 120 &&
+                    AndroidColor.blue(backPx) > AndroidColor.red(backPx) + 60 &&
+                    AndroidColor.blue(backPx) > AndroidColor.green(backPx) + 40
             )
         }
 
-        // 3. Unpreloaded drag (underneathVisual == null) falls back to attenuated turning page over opaque paper (never blank white)
-        // 3a. Comic LTR: spreadA.rightBitmap (p1=RED) turns onto left half (x=600)
+        // 3. Backward Manga RTL (spreadB -> spreadA) at p = 0.75 (135 deg):
+        //    - Backside unfolds P2 (GREEN) across left half
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -447,29 +491,29 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
-                progress = 0.70f,
-                grabYFraction = 0.50f,
+                progress = 0.75f,
                 movingRightToLeft = true,
-                turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
+                turningOnLeftSide = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
-                underneathVisual = null,
+                underneathVisual = spreadB,
                 liveVisual = spreadA
             )
         }
-        val comicFallbackFlap = out.getPixel(600, 540)
-        assertEquals(255, AndroidColor.alpha(comicFallbackFlap))
-        assertTrue(
-            "Expected fallback mirrored RED ink tint on Comic backside when destination spread is not yet loaded",
-            AndroidColor.red(comicFallbackFlap) > AndroidColor.blue(comicFallbackFlap) + 15
-        )
+        for (sampleX in listOf(460, 680, 900)) {
+            val backLeftPx = out.getPixel(sampleX, 540)
+            assertEquals(255, AndroidColor.alpha(backLeftPx))
+            assertTrue(
+                "Expected SpreadA left page P2 (GREEN) on backward Manga turn backside at x=$sampleX",
+                AndroidColor.green(backLeftPx) > 110 && AndroidColor.green(backLeftPx) > AndroidColor.blue(backLeftPx) + 50
+            )
+        }
 
-        // 3b. Manga RTL: spreadA.leftBitmap (p2=GREEN) turns onto right half (x=1320)
+        // 4. Safety fallback when underneathVisual == null (never blank white or transparent)
         out.eraseColor(AndroidColor.BLACK)
         drawScope.draw(
             density = Density(2f),
@@ -477,26 +521,24 @@ class BookPageCurlTest {
             canvas = composeCanvas,
             size = Size(1920f, 1080f)
         ) {
-            drawRealisticBookSpreadCurl(
+            drawPlayBooksSpreadFlip(
                 buffers = buffers,
                 boxW = 1920f,
                 boxH = 1080f,
-                progress = 0.70f,
-                grabYFraction = 0.50f,
+                progress = 0.75f,
                 movingRightToLeft = false,
                 turningOnLeftSide = false,
-                allowLiveViewportUnderneath = false,
                 backgroundColor = Color.White,
                 turningVisual = spreadA,
                 underneathVisual = null,
                 liveVisual = spreadA
             )
         }
-        val mangaFallbackFlap = out.getPixel(1320, 540)
-        assertEquals(255, AndroidColor.alpha(mangaFallbackFlap))
+        val fallbackPx = out.getPixel(1240, 540)
+        assertEquals(255, AndroidColor.alpha(fallbackPx))
         assertTrue(
-            "Expected fallback mirrored GREEN ink tint on Manga backside when destination spread is not yet loaded",
-            AndroidColor.green(mangaFallbackFlap) > AndroidColor.blue(mangaFallbackFlap) + 15
+            "Expected attenuated GREEN fallback ink on backside when destination spread is null",
+            AndroidColor.green(fallbackPx) > AndroidColor.blue(fallbackPx) + 30
         )
 
         p2.recycle()
@@ -507,58 +549,12 @@ class BookPageCurlTest {
     }
 
     @Test
-    fun drawRealisticBookPageCurl_landscapeSinglePage_behavesLikeVerticalWithoutSpreadRouting() {
-        val buffers = BookCurlScratchBuffers()
-        val live = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(AndroidColor.rgb(220, 40, 40))
-        }
-        val next = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(AndroidColor.rgb(40, 80, 220))
-        }
-        val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
-        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
-        val drawScope = CanvasDrawScope()
-
-        drawScope.draw(
-            density = Density(2f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = composeCanvas,
-            size = Size(1920f, 1080f)
-        ) {
-            drawRealisticBookPageCurl(
-                buffers = buffers,
-                boxW = 1920f,
-                boxH = 1080f,
-                progress = 0.35f,
-                grabYFraction = 0.50f,
-                movingRightToLeft = true,
-                turningOnLeftSide = true,
-                allowLiveViewportUnderneath = false,
-                backgroundColor = Color.White,
-                turningBitmap = live,
-                underneathBitmap = next,
-                liveBitmap = live
-            )
-        }
-
-        val leftPixel = out.getPixel(400, 540)
-        val rightPixel = out.getPixel(1600, 540)
-        assertTrue(AndroidColor.red(leftPixel) > AndroidColor.blue(leftPixel))
-        assertTrue(AndroidColor.blue(rightPixel) > AndroidColor.red(rightPixel))
-        assertEquals(255, AndroidColor.alpha(leftPixel))
-        assertEquals(255, AndroidColor.alpha(rightPixel))
-
-        live.recycle()
-        next.recycle()
-        out.recycle()
-    }
-
-    @Test
-    fun drawRealisticBookPageCurl_handlesRecycledAndNullBitmapsSafely() {
-        val buffers = BookCurlScratchBuffers()
-        val live = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
+    fun drawPlayBooksFlip_handlesWideSoloCoverAndRecycledBitmapsSafely() {
+        val buffers = BookFlipScratchBuffers()
+        val live = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.RED) }
+        val wide = Bitmap.createBitmap(1200, 700, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.CYAN) }
         val recycled = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { recycle() }
-        val out = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(1080, 960, Bitmap.Config.ARGB_8888)
         val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
         val drawScope = CanvasDrawScope()
 
@@ -566,40 +562,50 @@ class BookPageCurlTest {
             density = Density(2f),
             layoutDirection = LayoutDirection.Ltr,
             canvas = composeCanvas,
-            size = Size(540f, 960f)
+            size = Size(1080f, 960f)
         ) {
-            drawRealisticBookPageCurl(
+            drawPlayBooksSinglePageFlip(
                 buffers = buffers,
-                boxW = 540f,
+                boxW = 1080f,
                 boxH = 960f,
                 progress = 0.5f,
-                grabYFraction = 0.5f,
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = true,
                 backgroundColor = Color(0xFF14161A),
                 turningBitmap = recycled,
                 underneathBitmap = null,
                 liveBitmap = live
             )
-            // Also verify no crash when even liveBitmap is recycled
-            drawRealisticBookPageCurl(
+            drawPlayBooksSinglePageFlip(
                 buffers = buffers,
-                boxW = 540f,
+                boxW = 1080f,
                 boxH = 960f,
                 progress = 0.5f,
-                grabYFraction = 0.5f,
                 movingRightToLeft = true,
                 turningOnLeftSide = true,
-                allowLiveViewportUnderneath = true,
                 backgroundColor = Color.White,
                 turningBitmap = recycled,
                 underneathBitmap = recycled,
                 liveBitmap = recycled
             )
+            for (p in listOf(0f, 0.25f, 0.5f, 0.75f, 0.99f)) {
+                drawPlayBooksSpreadFlip(
+                    buffers = buffers,
+                    boxW = 1080f,
+                    boxH = 960f,
+                    progress = p,
+                    movingRightToLeft = true,
+                    turningOnLeftSide = true,
+                    backgroundColor = Color.White,
+                    turningVisual = SpreadFlipVisual(null, live, isWideSinglePage = false),
+                    underneathVisual = SpreadFlipVisual(wide, null, isWideSinglePage = true),
+                    liveVisual = SpreadFlipVisual(null, live, isWideSinglePage = false)
+                )
+            }
         }
 
         live.recycle()
+        wide.recycle()
         out.recycle()
     }
 }

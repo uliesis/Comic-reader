@@ -324,6 +324,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 pageLoadJob = viewModelScope.launch {
                     loadPageInternal(session, targetPage, targetStep = targetStep)
                 }
+            } else {
+                preloadAdjacentPages(session, targetPage)
             }
             return
         }
@@ -456,21 +458,26 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val nextSpreadPriBmp = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
         val nextSpreadSecBmp = nextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
 
-        _uiState.update {
-            it.copy(
+        _uiState.update { cur ->
+            val keepPrevPri = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadPrimaryBitmap?.takeIf { !it.isRecycled } else null
+            val keepPrevSec = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
+            val keepNextPri = if (cur.adjacentNextSpread == nextSpread) cur.adjacentNextSpreadPrimaryBitmap?.takeIf { !it.isRecycled } else null
+            val keepNextSec = if (cur.adjacentNextSpread == nextSpread) cur.adjacentNextSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
+            cur.copy(
                 isTwoPageSpreadActive = true,
                 activeSpread = spread,
                 spreadSecondaryBitmap = secBmp,
                 adjacentPrevSpread = prevSpread,
-                adjacentPrevSpreadPrimaryBitmap = prevSpreadPriBmp,
-                adjacentPrevSpreadSecondaryBitmap = prevSpreadSecBmp,
+                adjacentPrevSpreadPrimaryBitmap = prevSpreadPriBmp ?: keepPrevPri,
+                adjacentPrevSpreadSecondaryBitmap = prevSpreadSecBmp ?: keepPrevSec,
                 adjacentNextSpread = nextSpread,
-                adjacentNextSpreadPrimaryBitmap = nextSpreadPriBmp,
-                adjacentNextSpreadSecondaryBitmap = nextSpreadSecBmp,
+                adjacentNextSpreadPrimaryBitmap = nextSpreadPriBmp ?: keepNextPri,
+                adjacentNextSpreadSecondaryBitmap = nextSpreadSecBmp ?: keepNextSec,
                 spreadPanelSteps = spreadSteps,
                 currentSpreadStepIndex = spreadStepIdx
             )
         }
+        preloadAdjacentPages(session, primaryPage)
     }
 
     private suspend fun getOrAnalyzePageForSpread(
@@ -751,11 +758,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
             scheduleSharpenCurrentPage(safePage, bitmap)
 
-            // Preload adjacent pages (+1, +2, -1) in background without blocking Page 1 render
-            preloadAdjacentPages(session, safePage)
-
             val currentSnapshot = _uiState.value
             if (currentSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL) {
+                preloadAdjacentPages(session, safePage)
                 runPanelAnalysisForPage(
                     session = session,
                     bitmap = bitmap,
@@ -773,6 +778,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     targetPageStepIndex = 0,
                     landOnLastStep = landOnLastStep
                 )
+                if (!isLandscapeTwoPageActiveNow(_uiState.value.twoPageLandscapeEnabled)) {
+                    preloadAdjacentPages(session, safePage)
+                }
                 persistProgress(safePage, 0, session.pageCount)
             }
         } catch (e: CancellationException) {
@@ -894,20 +902,22 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Preloads at most 2 next pages (+1, +2) and 1 previous page (-1) in reading progression.
+     * Preloads immediate next and previous pages/spreads in both reading directions so the
+     * Play Books 3D flip backside is already available from the very first page turn.
      * Cancels cleanly if user flips pages rapidly.
      */
     private fun preloadAdjacentPages(session: OpenedBookSession, currentPage: Int) {
         preloadJob?.cancel()
-        // For RAR5 (especially compressed/solid entries on low-RAM e-ink devices like Bigme B7),
-        // extract only the actively displayed page on demand rather than pre-decompressing neighbors.
-        if (session.rar5Handle() != null) return
+        val snapshot = _uiState.value
+        val isRar5 = session.rar5Handle() != null
+        // On low-RAM e-ink devices in E-Ink mode (where page turns are instant with no flip),
+        // avoid extra RAR5 decompression.
+        if (isRar5 && snapshot.eInkMode) return
 
         val targetW = viewportWidthPx
         val targetH = viewportHeightPx
         val isPdf = session.detectedFormat == ArchiveFormat.PDF
-        val snapshot = _uiState.value
-        val useHighRes = !isPdf && snapshot.readingMode == ReadingMode.PANEL_BY_PANEL
+        val useHighRes = !isPdf && !isRar5 && snapshot.readingMode == ReadingMode.PANEL_BY_PANEL
         val twoPageActive = isLandscapeTwoPageActiveNow(snapshot.twoPageLandscapeEnabled)
         val allSpreads = if (twoPageActive) {
             SpreadLayoutCalculator.buildSpreads(
@@ -922,19 +932,40 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val prevSpread = curSpread?.let { allSpreads.getOrNull(it.spreadIndex - 1) }
         val nextSpread = curSpread?.let { allSpreads.getOrNull(it.spreadIndex + 1) }
 
+        // Hydrate any already-cached neighbors synchronously so UI state has them immediately
+        val cachedNextSingle = (currentPage + 1).takeIf { it < session.pageCount }?.let { repository.getCachedPageBitmap(session, it) }
+        val cachedPrevSingle = (currentPage - 1).takeIf { it >= 0 }?.let { repository.getCachedPageBitmap(session, it) }
+        val cachedPrevSpreadPri = prevSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val cachedPrevSpreadSec = prevSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val cachedNextSpreadPri = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val cachedNextSpreadSec = nextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        if (cachedNextSingle != null || cachedPrevSingle != null ||
+            cachedPrevSpreadPri != null || cachedPrevSpreadSec != null ||
+            cachedNextSpreadPri != null || cachedNextSpreadSec != null
+        ) {
+            _uiState.update { cur ->
+                if (cur.currentPage != currentPage) cur
+                else cur.copy(
+                    adjacentNextBitmap = cachedNextSingle ?: cur.adjacentNextBitmap,
+                    adjacentPrevBitmap = cachedPrevSingle ?: cur.adjacentPrevBitmap,
+                    adjacentPrevSpreadPrimaryBitmap = cachedPrevSpreadPri ?: cur.adjacentPrevSpreadPrimaryBitmap,
+                    adjacentPrevSpreadSecondaryBitmap = cachedPrevSpreadSec ?: cur.adjacentPrevSpreadSecondaryBitmap,
+                    adjacentNextSpreadPrimaryBitmap = cachedNextSpreadPri ?: cur.adjacentNextSpreadPrimaryBitmap,
+                    adjacentNextSpreadSecondaryBitmap = cachedNextSpreadSec ?: cur.adjacentNextSpreadSecondaryBitmap
+                )
+            }
+        }
+
         preloadJob = viewModelScope.launch {
             val rawTargets = buildList {
                 if (twoPageActive) {
                     nextSpread?.readingOrderPages?.let { addAll(it) }
                     prevSpread?.readingOrderPages?.let { addAll(it) }
                 }
-                if (isPdf) {
-                    add(currentPage + 1)
-                    add(currentPage - 1)
-                } else {
-                    add(currentPage + 1)
+                add(currentPage + 1)
+                add(currentPage - 1)
+                if (!isPdf && !isRar5) {
                     add(currentPage + 2)
-                    add(currentPage - 1)
                 }
             }
             val targets = rawTargets
@@ -1289,6 +1320,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         targetStep = 0
                     )
                 }
+            } else if (session != null) {
+                refreshSpreadStateForCurrentContext()
             }
         }
     }
