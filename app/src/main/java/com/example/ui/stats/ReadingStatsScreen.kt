@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircleOutline
@@ -91,6 +92,7 @@ fun ReadingStatsScreen(
     bottomContentPadding: Dp = 12.dp,
     onSelectPeriod: (StatsPeriodTab) -> Unit = {},
     onSaveGoals: (ReadingGoals) -> Unit = {},
+    onOpenYearlyRecap: () -> Unit = {},
     onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
     onClearStats: () -> Unit
 ) {
@@ -171,6 +173,33 @@ fun ReadingStatsScreen(
                         eInkInk = eInkInk,
                         eInkPaper = eInkPaper
                     )
+                }
+
+                item(key = "yearly_recap_entry") {
+                    OutlinedButton(
+                        onClick = onOpenYearlyRecap,
+                        border = BorderStroke(1.dp, if (eInk) eInkInk else colorScheme.primary),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (eInk) eInkPaper else colorScheme.primaryContainer.copy(alpha = 0.4f),
+                            contentColor = if (eInk) eInkInk else colorScheme.primary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("stats_yearly_recap_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.stats_yearly_recap_button),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 if (!summary.hasAnyData) {

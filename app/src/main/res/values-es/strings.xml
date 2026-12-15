@@ -1156,4 +1156,34 @@
     <string name="stats_goals_save">Guardar</string>
     <string name="stats_goals_decrease_cd">Disminuir %1$s</string>
     <string name="stats_goals_increase_cd">Aumentar %1$s</string>
+
+    <!-- Estadísticas: Tu año en PanelFlow -->
+    <string name="stats_yearly_recap_button">Tu año en PanelFlow</string>
+    <string name="recap_title">Tu año en PanelFlow</string>
+    <string name="recap_prev_year_cd">Año anterior</string>
+    <string name="recap_next_year_cd">Año siguiente</string>
+    <string name="recap_empty_year">Aún no hay datos de este año</string>
+    <string name="recap_share_button">Compartir</string>
+    <string name="recap_share_chooser_title">Compartir tu año en PanelFlow</string>
+    <string name="recap_card_finished_label">Cómics terminados</string>
+    <string name="recap_card_finished_desc">cómics terminados en %1$d</string>
+    <string name="recap_card_pages_label">Páginas leídas</string>
+    <string name="recap_card_pages_desc">páginas leídas en %1$d</string>
+    <string name="recap_card_minutes_label">Minutos leídos</string>
+    <string name="recap_card_minutes_desc">minutos leyendo en %1$d</string>
+    <string name="recap_card_top_series_label">Serie con más lectura</string>
+    <string name="recap_card_top_series_none">Sin serie registrada</string>
+    <string name="recap_card_best_month_label">Mejor mes</string>
+    <string name="recap_card_best_month_pages">%1$d páginas leídas ese mes</string>
+    <string name="recap_card_best_day_label">Mejor día</string>
+    <string name="recap_card_best_day_pages">%1$d páginas en un solo día</string>
+    <string name="recap_card_streak_label">Racha más larga</string>
+    <string name="recap_card_streak_desc_one">día seguido en %1$d</string>
+    <string name="recap_card_streak_desc_many">días seguidos en %1$d</string>
+    <string name="recap_card_achievements_label">Logros desbloqueados</string>
+    <string name="recap_card_achievements_desc_one">logro desbloqueado en %1$d</string>
+    <string name="recap_card_achievements_desc_many">logros desbloqueados en %1$d</string>
+    <string name="recap_card_achievements_none">Ninguno desbloqueado este año</string>
+    <string name="recap_swipe_hint">Desliza para ver más</string>
+    <string name="recap_no_value">—</string>
 </resources>

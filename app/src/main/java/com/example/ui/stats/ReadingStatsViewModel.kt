@@ -13,6 +13,8 @@ import com.example.data.library.ReadingStatsSummary
 import com.example.data.library.StatsAchievementsStore
 import com.example.data.library.StatsGoalsStore
 import com.example.data.library.StatsPeriodTab
+import com.example.data.library.YearlyRecapCalculator
+import com.example.data.library.YearlyRecapData
 import com.example.data.repository.LibraryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +33,10 @@ data class ReadingStatsUiState(
     val achievements: List<AchievementProgress> = emptyList(),
     val pendingAchievementDialog: AchievementProgress? = null,
     val libraryBookUris: Set<String> = emptySet(),
-    val eInkMode: Boolean = false
+    val eInkMode: Boolean = false,
+    val recapAvailableYears: List<Int> = listOf(YearlyRecapCalculator.currentYear()),
+    val selectedRecapYear: Int = YearlyRecapCalculator.currentYear(),
+    val yearlyRecap: YearlyRecapData = YearlyRecapData(year = YearlyRecapCalculator.currentYear())
 )
 
 class ReadingStatsViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,6 +45,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
     private val achievementsStore = StatsAchievementsStore(application)
     private val goalsStore = StatsGoalsStore(application)
     private val selectedPeriodFlow = MutableStateFlow(StatsPeriodTab.DAY)
+    private val selectedRecapYearFlow = MutableStateFlow<Int?>(null)
 
     internal var currentTimeMsProvider: () -> Long = { System.currentTimeMillis() }
 
@@ -56,7 +62,8 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         repository.preferences,
         selectedPeriodFlow,
         achievementsStore.recordsFlow,
-        goalsStore.goalsFlow
+        goalsStore.goalsFlow,
+        selectedRecapYearFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val history = values[0] as List<com.example.data.local.ReadingHistoryEntity>
@@ -69,6 +76,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         @Suppress("UNCHECKED_CAST")
         val persistedAchievements = values[5] as Map<ReadingAchievementId, AchievementRecord>
         val goals = values[6] as ReadingGoals
+        val requestedRecapYear = values[7] as Int?
 
         val nowMs = currentTimeMsProvider()
         val summary = ReadingStatsCalculator.computeSummary(
@@ -95,6 +103,21 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             it.isUnlocked && it.unlockedAtMs != null && !it.dialogShown
         }
 
+        val currentYr = YearlyRecapCalculator.currentYear(nowMs)
+        val availableYears = YearlyRecapCalculator.computeSelectableYears(
+            history = history,
+            dailyStats = dailyStats,
+            nowMs = nowMs
+        )
+        val effectiveRecapYear = requestedRecapYear?.takeIf { it in availableYears } ?: currentYr
+        val yearlyRecap = YearlyRecapCalculator.computeRecapForYear(
+            year = effectiveRecapYear,
+            history = history,
+            dailyStats = dailyStats,
+            books = books,
+            persistedAchievements = persistedAchievements
+        )
+
         val liveUris = books.asSequence().map { it.documentUri }.toHashSet()
         ReadingStatsUiState(
             selectedPeriod = selectedPeriod,
@@ -103,7 +126,10 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             achievements = achievements,
             pendingAchievementDialog = pendingDialog,
             libraryBookUris = liveUris,
-            eInkMode = prefs.eInkMode
+            eInkMode = prefs.eInkMode,
+            recapAvailableYears = availableYears,
+            selectedRecapYear = effectiveRecapYear,
+            yearlyRecap = yearlyRecap
         )
     }
         .flowOn(Dispatchers.Default)
@@ -115,6 +141,20 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
 
     fun selectPeriod(period: StatsPeriodTab) {
         selectedPeriodFlow.value = period
+    }
+
+    fun selectRecapYear(year: Int) {
+        selectedRecapYearFlow.value = year
+    }
+
+    fun stepRecapYear(delta: Int) {
+        val current = uiState.value
+        val years = current.recapAvailableYears
+        val idx = years.indexOf(current.selectedRecapYear)
+        if (idx >= 0) {
+            val targetIdx = (idx + delta).coerceIn(0, years.lastIndex)
+            selectedRecapYearFlow.value = years[targetIdx]
+        }
     }
 
     fun saveGoals(goals: ReadingGoals) {

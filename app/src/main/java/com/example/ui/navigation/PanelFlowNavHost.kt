@@ -32,12 +32,14 @@ import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
 import com.example.ui.stats.ReadingStatsScreen
 import com.example.ui.stats.ReadingStatsViewModel
+import com.example.ui.stats.YearlyRecapScreen
 import com.example.ui.sync.NearbySyncDialog
 import com.example.ui.sync.NearbySyncViewModel
 
 object Routes {
     const val LIBRARY = "library"
     const val STATS = "stats"
+    const val YEARLY_RECAP = "yearly_recap"
     const val EXPLORE = "explore"
     const val GUIDES = "guides"
     const val READER = "reader/{bookUriB64}"
@@ -270,6 +272,7 @@ fun PanelFlowNavHost(
                         bottomContentPadding = 112.dp,
                         onSelectPeriod = statsViewModel::selectPeriod,
                         onSaveGoals = statsViewModel::saveGoals,
+                        onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
                         onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                         onClearStats = statsViewModel::clearAllStatistics
                     )
@@ -287,8 +290,20 @@ fun PanelFlowNavHost(
                 onBack = { navController.popBackStack() },
                 onSelectPeriod = statsViewModel::selectPeriod,
                 onSaveGoals = statsViewModel::saveGoals,
+                onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
                 onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                 onClearStats = statsViewModel::clearAllStatistics
+            )
+        }
+
+        composable(Routes.YEARLY_RECAP) {
+            val statsViewModel: ReadingStatsViewModel = viewModel()
+            val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+
+            YearlyRecapScreen(
+                state = statsState,
+                onBack = { navController.popBackStack() },
+                onStepYear = statsViewModel::stepRecapYear
             )
         }
 

@@ -3,4 +3,7 @@
     <cache-path
         name="app_updates"
         path="updates/" />
+    <cache-path
+        name="recap_shares"
+        path="recap_shares/" />
 </paths>

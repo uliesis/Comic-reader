@@ -1156,4 +1156,34 @@
     <string name="stats_goals_save">Save</string>
     <string name="stats_goals_decrease_cd">Decrease %1$s</string>
     <string name="stats_goals_increase_cd">Increase %1$s</string>
+
+    <!-- Reading Stats: Yearly Recap -->
+    <string name="stats_yearly_recap_button">Your year in PanelFlow</string>
+    <string name="recap_title">Your year in PanelFlow</string>
+    <string name="recap_prev_year_cd">Previous year</string>
+    <string name="recap_next_year_cd">Next year</string>
+    <string name="recap_empty_year">No data for this year yet</string>
+    <string name="recap_share_button">Share</string>
+    <string name="recap_share_chooser_title">Share your year in PanelFlow</string>
+    <string name="recap_card_finished_label">Finished comics</string>
+    <string name="recap_card_finished_desc">finished comics in %1$d</string>
+    <string name="recap_card_pages_label">Pages read</string>
+    <string name="recap_card_pages_desc">pages read in %1$d</string>
+    <string name="recap_card_minutes_label">Minutes read</string>
+    <string name="recap_card_minutes_desc">minutes reading in %1$d</string>
+    <string name="recap_card_top_series_label">Most read series</string>
+    <string name="recap_card_top_series_none">No series recorded</string>
+    <string name="recap_card_best_month_label">Best month</string>
+    <string name="recap_card_best_month_pages">%1$d pages read that month</string>
+    <string name="recap_card_best_day_label">Best day</string>
+    <string name="recap_card_best_day_pages">%1$d pages in a single day</string>
+    <string name="recap_card_streak_label">Longest streak</string>
+    <string name="recap_card_streak_desc_one">consecutive day in %1$d</string>
+    <string name="recap_card_streak_desc_many">consecutive days in %1$d</string>
+    <string name="recap_card_achievements_label">Achievements unlocked</string>
+    <string name="recap_card_achievements_desc_one">achievement unlocked in %1$d</string>
+    <string name="recap_card_achievements_desc_many">achievements unlocked in %1$d</string>
+    <string name="recap_card_achievements_none">None unlocked this year</string>
+    <string name="recap_swipe_hint">Swipe to explore</string>
+    <string name="recap_no_value">—</string>
 </resources>
