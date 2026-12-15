@@ -26,11 +26,15 @@ data class SpreadSlot(
     /** Page index rendered in the RIGHT slot of the horizontal book, or null if empty half. */
     val rightPageIndex: Int?,
     /** True when this slot is a single wide double-page image (width / height > 1.3). */
-    val isWideSinglePage: Boolean = false
+    val isWideSinglePage: Boolean = false,
+    /** True when this solo normal page is unpaired specifically because the next page is a wide double-page (> 1.3). */
+    val isPrecedingWideDoublePage: Boolean = false
 ) {
     val primaryPageIndex: Int get() = readingOrderPages.first()
     val secondaryPageIndex: Int? get() = readingOrderPages.getOrNull(1)
     val isPaired: Boolean get() = readingOrderPages.size == 2
+    val hasFillerOnLeft: Boolean get() = isPrecedingWideDoublePage && leftPageIndex == null && rightPageIndex != null
+    val hasFillerOnRight: Boolean get() = isPrecedingWideDoublePage && rightPageIndex == null && leftPageIndex != null
 }
 
 /**
@@ -111,14 +115,16 @@ object SpreadLayoutCalculator {
                 )
                 p += 2
             } else {
-                // Odd trailing page (or page right before a wide spread) stands alone on the leading side
+                // Odd trailing page (or page right before a wide double-page) stands alone on the leading side
+                val followedByWideDouble = (p + 1 < pageCount) && ((p + 1) in widePageIndices)
                 spreads.add(
                     SpreadSlot(
                         spreadIndex = spreads.size,
                         readingOrderPages = listOf(p),
                         leftPageIndex = if (isRtl) null else p,
                         rightPageIndex = if (isRtl) p else null,
-                        isWideSinglePage = false
+                        isWideSinglePage = false,
+                        isPrecedingWideDoublePage = followedByWideDouble
                     )
                 )
                 p += 1

@@ -53,6 +53,7 @@ data class ReaderPreferences(
     val libraryDefaultExpanded: Boolean = false,
     val fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
     val twoPageLandscapeEnabled: Boolean = true,
+    val alwaysShowInPairs: Boolean = true,
     val autoUpdateEnabled: Boolean = true,
     val autoUpdateWifiOnly: Boolean = false,
     val lastUpdateCheckAtMs: Long = 0L,
@@ -86,6 +87,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val LIBRARY_DEFAULT_EXPANDED = booleanPreferencesKey("library_default_expanded")
         val FULL_PAGE_FIT_MODE = stringPreferencesKey("full_page_fit_mode")
         val TWO_PAGE_LANDSCAPE_ENABLED = booleanPreferencesKey("two_page_landscape_enabled")
+        val ALWAYS_SHOW_IN_PAIRS = booleanPreferencesKey("always_show_in_pairs")
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
         val LAST_UPDATE_CHECK_AT_MS = longPreferencesKey("last_update_check_at_ms")
@@ -142,6 +144,7 @@ class ReaderPreferencesStore(private val context: Context) {
                 ?.let { runCatching { FullPageFitMode.valueOf(it) }.getOrNull() }
                 ?: FullPageFitMode.FIT_PAGE,
             twoPageLandscapeEnabled = prefs[Keys.TWO_PAGE_LANDSCAPE_ENABLED] ?: true,
+            alwaysShowInPairs = prefs[Keys.ALWAYS_SHOW_IN_PAIRS] ?: true,
             autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
             autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false,
             lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
@@ -226,6 +229,10 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setTwoPageLandscapeEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.TWO_PAGE_LANDSCAPE_ENABLED] = enabled }
+    }
+
+    suspend fun setAlwaysShowInPairs(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ALWAYS_SHOW_IN_PAIRS] = enabled }
     }
 
     suspend fun setAutoUpdateEnabled(enabled: Boolean) {

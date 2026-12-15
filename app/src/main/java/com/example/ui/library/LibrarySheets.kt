@@ -746,6 +746,7 @@ fun PreferencesBottomSheet(
     onDoubleTapZoomChange: (Float) -> Unit,
     onPageTurnAnimationChange: (PageTurnAnimation) -> Unit,
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
+    onAlwaysShowInPairsChange: (Boolean) -> Unit = {},
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onAppLanguageChange: (AppLanguage) -> Unit = {},
@@ -864,6 +865,14 @@ fun PreferencesBottomSheet(
                 PanelTransitionSelectorBlock(
                     animated = preferences.panelTransitionAnimated,
                     onSelectAnimated = onPanelTransitionAnimatedChange
+                )
+
+                PreferenceSwitchRow(
+                    title = stringResource(R.string.prefs_always_show_in_pairs_title),
+                    subtitle = stringResource(R.string.prefs_always_show_in_pairs_subtitle),
+                    checked = preferences.alwaysShowInPairs,
+                    onCheckedChange = onAlwaysShowInPairsChange,
+                    switchTestTag = "prefs_always_show_in_pairs_switch"
                 )
             }
 
@@ -1564,7 +1573,8 @@ private fun PreferenceSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    switchTestTag: String? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1579,7 +1589,11 @@ private fun PreferenceSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
+        )
     }
 }
 

@@ -385,6 +385,7 @@ fun ReaderScreen(
                     isFullPagePeek = state.isFullPagePeek,
                     fullPageFitMode = state.fullPageFitMode,
                     isTwoPageSpreadActive = state.isTwoPageSpreadActive,
+                    alwaysShowInPairs = state.alwaysShowInPairs,
                     activeSpread = state.activeSpread,
                     spreadSecondaryBitmap = state.spreadSecondaryBitmap,
                     prevSpread = state.adjacentPrevSpread,

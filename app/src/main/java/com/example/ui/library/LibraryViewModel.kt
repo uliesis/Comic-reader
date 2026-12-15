@@ -1504,6 +1504,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setPanelTransitionAnimated(animated) }
     }
 
+    fun setAlwaysShowInPairs(enabled: Boolean) {
+        viewModelScope.launch { repository.setAlwaysShowInPairs(enabled) }
+    }
+
     fun setEInkMode(enabled: Boolean) {
         viewModelScope.launch { repository.setEInkMode(enabled) }
     }

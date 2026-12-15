@@ -49,11 +49,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
@@ -112,6 +116,7 @@ fun ReaderViewport(
     isFullPagePeek: Boolean,
     fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
     isTwoPageSpreadActive: Boolean = false,
+    alwaysShowInPairs: Boolean = true,
     activeSpread: SpreadSlot? = null,
     spreadSecondaryBitmap: Bitmap? = null,
     prevSpread: SpreadSlot? = null,
@@ -160,6 +165,7 @@ fun ReaderViewport(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val fillerStoryContinuesText = stringResource(R.string.reader_filler_story_continues)
 
     // Manual zoom/pan state for Normal (Full Page) mode or Full Page peek
     var manualScale by remember { mutableFloatStateOf(1f) }
@@ -218,6 +224,8 @@ fun ReaderViewport(
         activeSpread,
         validSecondaryBitmap,
         isTwoPageSpreadActive,
+        alwaysShowInPairs,
+        readingMode,
         isLoading,
         pageTurnAnimation,
         eInkMode
@@ -232,7 +240,9 @@ fun ReaderViewport(
             activeSpread = activeSpread,
             currentPage = currentPage,
             primaryBitmap = bitmap,
-            secondaryBitmap = validSecondaryBitmap
+            secondaryBitmap = validSecondaryBitmap,
+            alwaysShowInPairs = alwaysShowInPairs,
+            readingMode = readingMode
         )
 
         val previousBmp = lastSettledBitmap
@@ -369,25 +379,35 @@ fun ReaderViewport(
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
 
-        // Landscape 2-page spread geometry (cover solo on right for Comic / left for Manga; wide double-page solo unsplit)
+        // Landscape 2-page spread geometry (cover solo on right for Comic / left for Manga; wide double-page solo unsplit;
+        // solo normal page preceding a wide double-page shows paper filler + speech bubble if alwaysShowInPairs=true,
+        // or centers solo on paper background if alwaysShowInPairs=false — strictly in Full Page horizontal 2-page mode)
         val currentBitmapIsWide = SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)
-        val showTwoPageSlots = isTwoPageSpreadActive && activeSpread != null
-        val isWideSpread = isTwoPageSpreadActive && (activeSpread?.isWideSinglePage == true || currentBitmapIsWide)
-        val isDualBitmapSpread = showTwoPageSlots && !isWideSpread
+        val spreadSlot = activeSpread
+        val showTwoPageSlots = isTwoPageSpreadActive && spreadSlot != null
+        val isWideSpread = isTwoPageSpreadActive && (spreadSlot?.isWideSinglePage == true || currentBitmapIsWide)
+        val applyPreDoublePairRule = showTwoPageSlots &&
+            !isWideSpread &&
+            readingMode == ReadingMode.FULL_PAGE &&
+            spreadSlot?.isPrecedingWideDoublePage == true
+        val showFillerOnLeft = applyPreDoublePairRule && alwaysShowInPairs && spreadSlot?.hasFillerOnLeft == true
+        val showFillerOnRight = applyPreDoublePairRule && alwaysShowInPairs && spreadSlot?.hasFillerOnRight == true
+        val isCenteredSoloPreDouble = applyPreDoublePairRule && !alwaysShowInPairs
+        val isDualBitmapSpread = showTwoPageSlots && !isWideSpread && !isCenteredSoloPreDouble
 
-        val leftSpreadImage = if (isDualBitmapSpread) {
+        val leftSpreadImage = if (isDualBitmapSpread && spreadSlot != null) {
             when {
-                activeSpread?.leftPageIndex == currentPage -> imageBitmap
-                activeSpread?.leftPageIndex != null -> secondaryImageBitmap
+                spreadSlot.leftPageIndex == currentPage -> imageBitmap
+                spreadSlot.leftPageIndex != null -> secondaryImageBitmap
                 else -> null
             }
         } else {
             null
         }
-        val rightSpreadImage = if (isDualBitmapSpread) {
+        val rightSpreadImage = if (isDualBitmapSpread && spreadSlot != null) {
             when {
-                activeSpread?.rightPageIndex == currentPage -> imageBitmap
-                activeSpread?.rightPageIndex != null -> secondaryImageBitmap
+                spreadSlot.rightPageIndex == currentPage -> imageBitmap
+                spreadSlot.rightPageIndex != null -> secondaryImageBitmap
                 else -> null
             }
         } else {
@@ -410,8 +430,8 @@ fun ReaderViewport(
             contentH = bmpH
         }
 
-        val baseScale = if (isWideSpread) {
-            // Double-page spreads always occupy both sides centered with ContentScale.Fit
+        val baseScale = if (isWideSpread || isCenteredSoloPreDouble) {
+            // Double-page spreads and solo pre-double pages (when alwaysShowInPairs=false) always center with ContentScale.Fit
             min(boxW / contentW, boxH / contentH)
         } else if (isNormalFullPageMode) {
             when (fullPageFitMode) {
@@ -445,6 +465,7 @@ fun ReaderViewport(
             isFullPagePeek,
             fullPageFitMode,
             isTwoPageSpreadActive,
+            alwaysShowInPairs,
             comicType,
             boxW,
             boxH
@@ -633,6 +654,7 @@ fun ReaderViewport(
         val latestPrevPageBitmap by rememberUpdatedState(prevPageBitmap)
         val latestNextPageBitmap by rememberUpdatedState(nextPageBitmap)
         val latestIsTwoPageSpreadActive by rememberUpdatedState(isTwoPageSpreadActive)
+        val latestAlwaysShowInPairs by rememberUpdatedState(alwaysShowInPairs)
         val latestActiveSpread by rememberUpdatedState(activeSpread)
         val latestSpreadSecondaryBitmap by rememberUpdatedState(validSecondaryBitmap)
         val latestPrevSpread by rememberUpdatedState(prevSpread)
@@ -944,12 +966,16 @@ fun ReaderViewport(
                                                         activeSpread = latestActiveSpread,
                                                         currentPage = latestCurrentPage,
                                                         primaryBitmap = curBmp,
-                                                        secondaryBitmap = latestSpreadSecondaryBitmap
+                                                        secondaryBitmap = latestSpreadSecondaryBitmap,
+                                                        alwaysShowInPairs = latestAlwaysShowInPairs,
+                                                        readingMode = latestReadingMode
                                                     )
                                                     val targetSpreadVisual = buildAdjacentSpreadCurlVisual(
                                                         spread = targetSpread,
                                                         primaryBitmap = if (requestedDelta > 0) latestNextSpreadPrimaryBitmap else latestPrevSpreadPrimaryBitmap,
-                                                        secondaryBitmap = if (requestedDelta > 0) latestNextSpreadSecondaryBitmap else latestPrevSpreadSecondaryBitmap
+                                                        secondaryBitmap = if (requestedDelta > 0) latestNextSpreadSecondaryBitmap else latestPrevSpreadSecondaryBitmap,
+                                                        alwaysShowInPairs = latestAlwaysShowInPairs,
+                                                        readingMode = latestReadingMode
                                                     )
                                                     if (requestedDelta > 0) {
                                                         curlTurningSpreadVisual = curSpreadVisual
@@ -1161,6 +1187,10 @@ fun ReaderViewport(
         Box(modifier = gestureModifier) {
             // Draw directly in 1:1 screen-pixel coordinates so Panel-by-Panel & Zoom NEVER stretch a pre-downscaled texture
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (isCenteredSoloPreDouble) {
+                    // When alwaysShowInPairs=false, the solo page preceding a double page sits centered over paper background (never black)
+                    drawRect(color = resolveFillerPaperColor(eInkMode))
+                }
                 val centerX = boxW * 0.5f
                 val centerY = boxH * 0.5f
                 val dstLeft = centerX + (baseLeft - centerX) * animScale + animTx
@@ -1176,7 +1206,20 @@ fun ReaderViewport(
                     if (isDualBitmapSpread) {
                         val halfW = dstW * 0.5f
                         val spineX = dstLeft + halfW
-                        leftSpreadImage?.let { leftImg ->
+                        val paperColorArgb = resolveFillerPaperColorArgb(eInkMode)
+                        val fillerDensity = this.density
+                        val fillerScaledDensity = this.density * this.fontScale
+                        val refImg = leftSpreadImage ?: rightSpreadImage ?: imageBitmap
+                        val refScale = min(
+                            halfW / refImg.width.toFloat().coerceAtLeast(1f),
+                            dstH / refImg.height.toFloat().coerceAtLeast(1f)
+                        )
+                        val refDrawW = refImg.width * refScale
+                        val refDrawH = refImg.height * refScale
+                        val refDrawTop = dstTop + (dstH - refDrawH) * 0.5f
+
+                        if (leftSpreadImage != null) {
+                            val leftImg = leftSpreadImage
                             val scaleL = min(halfW / leftImg.width.toFloat().coerceAtLeast(1f), dstH / leftImg.height.toFloat().coerceAtLeast(1f))
                             val drawW = leftImg.width * scaleL
                             val drawH = leftImg.height * scaleL
@@ -1191,8 +1234,25 @@ fun ReaderViewport(
                                 filterQuality = FilterQuality.High,
                                 colorFilter = activeColorFilter
                             )
+                        } else if (showFillerOnLeft) {
+                            drawIntoCanvas { canvas ->
+                                drawComicFillerPage(
+                                    canvas = canvas.nativeCanvas,
+                                    pageLeft = spineX - refDrawW,
+                                    pageTop = refDrawTop,
+                                    pageWidth = refDrawW,
+                                    pageHeight = refDrawH,
+                                    message = fillerStoryContinuesText,
+                                    paperColorArgb = paperColorArgb,
+                                    density = fillerDensity,
+                                    scaledDensity = fillerScaledDensity,
+                                    tailPointsLeft = true
+                                )
+                            }
                         }
-                        rightSpreadImage?.let { rightImg ->
+
+                        if (rightSpreadImage != null) {
+                            val rightImg = rightSpreadImage
                             val scaleR = min(halfW / rightImg.width.toFloat().coerceAtLeast(1f), dstH / rightImg.height.toFloat().coerceAtLeast(1f))
                             val drawW = rightImg.width * scaleR
                             val drawH = rightImg.height * scaleR
@@ -1207,8 +1267,26 @@ fun ReaderViewport(
                                 filterQuality = FilterQuality.High,
                                 colorFilter = activeColorFilter
                             )
+                        } else if (showFillerOnRight) {
+                            drawIntoCanvas { canvas ->
+                                drawComicFillerPage(
+                                    canvas = canvas.nativeCanvas,
+                                    pageLeft = spineX,
+                                    pageTop = refDrawTop,
+                                    pageWidth = refDrawW,
+                                    pageHeight = refDrawH,
+                                    message = fillerStoryContinuesText,
+                                    paperColorArgb = paperColorArgb,
+                                    density = fillerDensity,
+                                    scaledDensity = fillerScaledDensity,
+                                    tailPointsLeft = false
+                                )
+                            }
                         }
-                        if (leftSpreadImage != null && rightSpreadImage != null && !eInkMode) {
+
+                        val hasLeftContent = leftSpreadImage != null || showFillerOnLeft
+                        val hasRightContent = rightSpreadImage != null || showFillerOnRight
+                        if (hasLeftContent && hasRightContent && !eInkMode) {
                             val gutterW = 14.dp.toPx()
                             drawRect(
                                 brush = Brush.horizontalGradient(
@@ -1221,7 +1299,7 @@ fun ReaderViewport(
                             )
                         }
                     } else {
-                        // Single page OR wide double-page (rendered complete and centered across both sides without splitting)
+                        // Single page, centered pre-double solo page, OR wide double-page (rendered complete and centered without splitting)
                         drawImage(
                             image = imageBitmap,
                             srcOffset = IntOffset.Zero,
@@ -1339,7 +1417,9 @@ fun ReaderViewport(
                     activeSpread = activeSpread,
                     currentPage = currentPage,
                     primaryBitmap = bitmap,
-                    secondaryBitmap = validSecondaryBitmap
+                    secondaryBitmap = validSecondaryBitmap,
+                    alwaysShowInPairs = alwaysShowInPairs,
+                    readingMode = readingMode
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (curlIsSpreadMode) {
@@ -1353,7 +1433,9 @@ fun ReaderViewport(
                             backgroundColor = readerBackgroundColor,
                             turningVisual = curlTurningSpreadVisual,
                             underneathVisual = curlUnderneathSpreadVisual,
-                            liveVisual = liveSpreadVisual
+                            liveVisual = liveSpreadVisual,
+                            fillerMessage = fillerStoryContinuesText,
+                            eInkMode = eInkMode
                         )
                     } else {
                         drawPlayBooksSinglePageFlip(
@@ -1388,7 +1470,9 @@ private fun buildActiveSpreadCurlVisual(
     activeSpread: SpreadSlot?,
     currentPage: Int,
     primaryBitmap: Bitmap?,
-    secondaryBitmap: Bitmap?
+    secondaryBitmap: Bitmap?,
+    alwaysShowInPairs: Boolean = true,
+    readingMode: ReadingMode = ReadingMode.FULL_PAGE
 ): SpreadFlipVisual {
     val validPrimary = primaryBitmap?.takeIf { !it.isRecycled }
     val validSecondary = secondaryBitmap?.takeIf { !it.isRecycled }
@@ -1410,13 +1494,23 @@ private fun buildActiveSpreadCurlVisual(
         activeSpread.rightPageIndex != null -> validSecondary
         else -> null
     }
-    return SpreadFlipVisual(leftBmp, rightBmp, isWideSinglePage = false)
+    val applyPreDouble = readingMode == ReadingMode.FULL_PAGE && activeSpread.isPrecedingWideDoublePage
+    return SpreadFlipVisual(
+        leftBitmap = leftBmp,
+        rightBitmap = rightBmp,
+        isWideSinglePage = false,
+        fillerOnLeft = applyPreDouble && alwaysShowInPairs && activeSpread.hasFillerOnLeft,
+        fillerOnRight = applyPreDouble && alwaysShowInPairs && activeSpread.hasFillerOnRight,
+        isCenteredSoloPage = applyPreDouble && !alwaysShowInPairs
+    )
 }
 
 private fun buildAdjacentSpreadCurlVisual(
     spread: SpreadSlot?,
     primaryBitmap: Bitmap?,
-    secondaryBitmap: Bitmap?
+    secondaryBitmap: Bitmap?,
+    alwaysShowInPairs: Boolean = true,
+    readingMode: ReadingMode = ReadingMode.FULL_PAGE
 ): SpreadFlipVisual? {
     if (spread == null) return null
     val validPrimary = primaryBitmap?.takeIf { !it.isRecycled }
@@ -1437,7 +1531,15 @@ private fun buildAdjacentSpreadCurlVisual(
         spread.rightPageIndex == spread.secondaryPageIndex -> validSecondary
         else -> null
     }
-    val visual = SpreadFlipVisual(leftBmp, rightBmp, isWideSinglePage = false)
+    val applyPreDouble = readingMode == ReadingMode.FULL_PAGE && spread.isPrecedingWideDoublePage
+    val visual = SpreadFlipVisual(
+        leftBitmap = leftBmp,
+        rightBitmap = rightBmp,
+        isWideSinglePage = false,
+        fillerOnLeft = applyPreDouble && alwaysShowInPairs && spread.hasFillerOnLeft,
+        fillerOnRight = applyPreDouble && alwaysShowInPairs && spread.hasFillerOnRight,
+        isCenteredSoloPage = applyPreDouble && !alwaysShowInPairs
+    )
     return if (visual.hasValidBitmap()) visual else null
 }
 

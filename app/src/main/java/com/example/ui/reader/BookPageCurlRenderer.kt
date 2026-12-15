@@ -159,7 +159,10 @@ class BookFlipScratchBuffers {
 data class SpreadFlipVisual(
     val leftBitmap: Bitmap?,
     val rightBitmap: Bitmap?,
-    val isWideSinglePage: Boolean = false
+    val isWideSinglePage: Boolean = false,
+    val fillerOnLeft: Boolean = false,
+    val fillerOnRight: Boolean = false,
+    val isCenteredSoloPage: Boolean = false
 ) {
     val referenceBitmap: Bitmap?
         get() = leftBitmap?.takeIf { !it.isRecycled } ?: rightBitmap?.takeIf { !it.isRecycled }
@@ -170,7 +173,10 @@ data class SpreadFlipVisual(
         if (other == null) return false
         return leftBitmap === other.leftBitmap &&
             rightBitmap === other.rightBitmap &&
-            isWideSinglePage == other.isWideSinglePage
+            isWideSinglePage == other.isWideSinglePage &&
+            fillerOnLeft == other.fillerOnLeft &&
+            fillerOnRight == other.fillerOnRight &&
+            isCenteredSoloPage == other.isCenteredSoloPage
     }
 }
 
@@ -355,7 +361,11 @@ private fun drawSpreadHalfContent(
     halfHeight: Float,
     mirrored: Boolean = false,
     buffers: BookFlipScratchBuffers,
-    paint: Paint
+    paint: Paint,
+    fillerMessage: String = "",
+    paperColorArgb: Int = resolveFillerPaperColorArgb(eInkMode = false),
+    density: Float = 2f,
+    scaledDensity: Float = 2f
 ): Boolean {
     if (visual.isWideSinglePage) {
         val wideBmp = visual.referenceBitmap ?: return false
@@ -374,6 +384,69 @@ private fun drawSpreadHalfContent(
         } else {
             canvas.drawBitmap(wideBmp, buffers.srcRect, buffers.dstRect, paint)
         }
+        return true
+    }
+
+    if (visual.isCenteredSoloPage) {
+        val soloBmp = visual.referenceBitmap ?: return false
+        val prevPaperColor = buffers.paperBackingPaint.color
+        val prevPaperAlpha = buffers.paperBackingPaint.alpha
+        buffers.paperBackingPaint.color = paperColorArgb
+        buffers.paperBackingPaint.alpha = 255
+        canvas.drawRect(halfLeft, halfTop, halfLeft + halfWidth, halfTop + halfHeight, buffers.paperBackingPaint)
+        buffers.paperBackingPaint.color = prevPaperColor
+        buffers.paperBackingPaint.alpha = prevPaperAlpha
+
+        val bW = soloBmp.width.toFloat().coerceAtLeast(1f)
+        val bH = soloBmp.height.toFloat().coerceAtLeast(1f)
+        val scale = min(halfWidth / bW, halfHeight / bH)
+        val drawW = bW * scale
+        val drawH = bH * scale
+        val spineX = if (drawLeftHalf) halfLeft + halfWidth else halfLeft
+        val drawLeft = spineX - drawW * 0.5f
+        val drawTop = halfTop + (halfHeight - drawH) * 0.5f
+
+        canvas.save()
+        canvas.clipRect(halfLeft, halfTop, halfLeft + halfWidth, halfTop + halfHeight)
+        buffers.srcRect.set(0, 0, soloBmp.width, soloBmp.height)
+        buffers.dstRect.set(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+        if (mirrored) {
+            canvas.scale(-1f, 1f, halfLeft + halfWidth * 0.5f, halfTop)
+        }
+        canvas.drawBitmap(soloBmp, buffers.srcRect, buffers.dstRect, paint)
+        canvas.restore()
+        return true
+    }
+
+    if ((drawLeftHalf && visual.fillerOnLeft) || (!drawLeftHalf && visual.fillerOnRight)) {
+        val refBmp = visual.referenceBitmap
+        val fillerW: Float
+        val fillerH: Float
+        if (refBmp != null && !refBmp.isRecycled) {
+            val bW = refBmp.width.toFloat().coerceAtLeast(1f)
+            val bH = refBmp.height.toFloat().coerceAtLeast(1f)
+            val scale = min(halfWidth / bW, halfHeight / bH)
+            fillerW = bW * scale
+            fillerH = bH * scale
+        } else {
+            fillerW = halfWidth
+            fillerH = halfHeight
+        }
+        val fillerLeft = if (drawLeftHalf) halfLeft + halfWidth - fillerW else halfLeft
+        val fillerTop = halfTop + (halfHeight - fillerH) * 0.5f
+        drawComicFillerPage(
+            canvas = canvas,
+            pageLeft = fillerLeft,
+            pageTop = fillerTop,
+            pageWidth = fillerW,
+            pageHeight = fillerH,
+            message = fillerMessage,
+            paperColorArgb = paperColorArgb,
+            density = density,
+            scaledDensity = scaledDensity,
+            tailPointsLeft = drawLeftHalf,
+            mirrored = mirrored
+        )
         return true
     }
 
@@ -706,7 +779,9 @@ fun DrawScope.drawPlayBooksSpreadFlip(
     backgroundColor: Color,
     turningVisual: SpreadFlipVisual?,
     underneathVisual: SpreadFlipVisual?,
-    liveVisual: SpreadFlipVisual
+    liveVisual: SpreadFlipVisual,
+    fillerMessage: String = "",
+    eInkMode: Boolean = false
 ) {
     val validTurning = turningVisual?.takeIf { it.hasValidBitmap() }
     val validUnderneath = underneathVisual?.takeIf { it.hasValidBitmap() }
@@ -719,7 +794,18 @@ fun DrawScope.drawPlayBooksSpreadFlip(
     val refVisual = beforeSpread ?: afterSpread ?: validLive ?: return
     val metrics = computeSpreadMetrics(refVisual, boxW, boxH) ?: return
 
-    buffers.bgMaskPaint.color = backgroundColor.toArgb()
+    val paperColorArgb = resolveFillerPaperColorArgb(eInkMode)
+    val densityPx = this.density
+    val scaledDensityPx = this.density * this.fontScale
+    val activeBgArgb = if (
+        (progress < 0.5f && beforeSpread?.isCenteredSoloPage == true) ||
+        (progress >= 0.5f && afterSpread?.isCenteredSoloPage == true)
+    ) {
+        paperColorArgb
+    } else {
+        backgroundColor.toArgb()
+    }
+    buffers.bgMaskPaint.color = activeBgArgb
 
     val halfW = (metrics.width * 0.5f).coerceAtLeast(1f)
     val spineX = metrics.left + halfW
@@ -765,7 +851,11 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 halfWidth = halfW,
                 halfHeight = metrics.height,
                 buffers = buffers,
-                paint = buffers.pageBitmapPaint
+                paint = buffers.pageBitmapPaint,
+                fillerMessage = fillerMessage,
+                paperColorArgb = paperColorArgb,
+                density = densityPx,
+                scaledDensity = scaledDensityPx
             )
             native.restore()
         }
@@ -783,7 +873,11 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 halfWidth = halfW,
                 halfHeight = metrics.height,
                 buffers = buffers,
-                paint = buffers.pageBitmapPaint
+                paint = buffers.pageBitmapPaint,
+                fillerMessage = fillerMessage,
+                paperColorArgb = paperColorArgb,
+                density = densityPx,
+                scaledDensity = scaledDensityPx
             )
             native.restore()
         }
@@ -874,7 +968,11 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                         halfWidth = halfW,
                         halfHeight = metrics.height,
                         buffers = buffers,
-                        paint = buffers.pageBitmapPaint
+                        paint = buffers.pageBitmapPaint,
+                        fillerMessage = fillerMessage,
+                        paperColorArgb = paperColorArgb,
+                        density = densityPx,
+                        scaledDensity = scaledDensityPx
                     )
                 }
 
@@ -975,7 +1073,11 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                     halfWidth = halfW,
                     halfHeight = metrics.height,
                     buffers = buffers,
-                    paint = buffers.pageBitmapPaint
+                    paint = buffers.pageBitmapPaint,
+                    fillerMessage = fillerMessage,
+                    paperColorArgb = paperColorArgb,
+                    density = densityPx,
+                    scaledDensity = scaledDensityPx
                 )
                 buffers.pageBitmapPaint.alpha = 255
 
@@ -995,7 +1097,11 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                         halfHeight = metrics.height,
                         mirrored = true,
                         buffers = buffers,
-                        paint = buffers.backsideInkPaint
+                        paint = buffers.backsideInkPaint,
+                        fillerMessage = fillerMessage,
+                        paperColorArgb = paperColorArgb,
+                        density = densityPx,
+                        scaledDensity = scaledDensityPx
                     )
                 }
 

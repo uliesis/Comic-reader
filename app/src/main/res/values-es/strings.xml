@@ -178,6 +178,9 @@
     <string name="prefs_panel_transition_instant">Instantánea</string>
     <string name="prefs_double_tap_zoom_title">Nivel de zoom con doble toque</string>
     <string name="prefs_double_tap_zoom_subtitle">Solo aplica al hacer doble toque para acercar</string>
+    <string name="prefs_always_show_in_pairs_title">Mostrar siempre en pares</string>
+    <string name="prefs_always_show_in_pairs_subtitle">Llena el lado vacío antes de una página doble en horizontal de 2 páginas</string>
+    <string name="reader_filler_story_continues">¡La historia continúa en la siguiente página!</string>
 
     <string name="prefs_section_panel_mode">Modo guiado por viñetas</string>
     <string name="prefs_show_panel_guides_title">Mostrar guías de viñetas</string>

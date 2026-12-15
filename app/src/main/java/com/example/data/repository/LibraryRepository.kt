@@ -955,6 +955,7 @@ class LibraryRepository(context: Context) {
     suspend fun setLibraryDefaultExpanded(expanded: Boolean) = prefsStore.setLibraryDefaultExpanded(expanded)
     suspend fun setFullPageFitMode(mode: FullPageFitMode) = prefsStore.setFullPageFitMode(mode)
     suspend fun setTwoPageLandscapeEnabled(enabled: Boolean) = prefsStore.setTwoPageLandscapeEnabled(enabled)
+    suspend fun setAlwaysShowInPairs(enabled: Boolean) = prefsStore.setAlwaysShowInPairs(enabled)
     suspend fun setAutoUpdateEnabled(enabled: Boolean) = prefsStore.setAutoUpdateEnabled(enabled)
     suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) = prefsStore.setAutoUpdateWifiOnly(wifiOnly)
     suspend fun setLastUpdateCheckAtMs(timestampMs: Long) = prefsStore.setLastUpdateCheckAtMs(timestampMs)

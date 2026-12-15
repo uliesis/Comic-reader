@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.example.data.local.ReaderPreferences
 import com.example.model.ComicType
 import com.example.ui.reader.BookFlipScratchBuffers
 import com.example.ui.reader.PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER
@@ -19,10 +20,13 @@ import com.example.ui.reader.SpreadFlipVisual
 import com.example.ui.reader.SpreadLayoutCalculator
 import com.example.ui.reader.buildHinge3DMatrix
 import com.example.ui.reader.computeHingeLiftFactor
+import com.example.ui.reader.drawComicFillerPage
 import com.example.ui.reader.drawPlayBooksSinglePageFlip
 import com.example.ui.reader.drawPlayBooksSpreadFlip
+import com.example.ui.reader.resolveFillerPaperColorArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -743,5 +747,164 @@ class BookPageCurlTest {
         assertEquals(4, mangaSpreads[3].rightPageIndex)
         assertEquals(listOf(6), mangaSpreads[4].readingOrderPages)
         assertEquals((0 until 7).toList(), mangaSpreads.flatMap { it.readingOrderPages })
+    }
+
+    @Test
+    fun preDoubleFillerSlots_mirrorForComicAndManga_excludeTrailingOddAndNeverCountInPages() {
+        // Default preference is true
+        assertTrue(ReaderPreferences().alwaysShowInPairs)
+
+        // Comic (LTR): 8 pages (0..7) with wide double-page at 2
+        // Spreads: [0] cover, [1] pre-double (left=1, filler right), [2] wide, [3,4] pair, [5,6] pair, [7] trailing odd (NO filler)
+        val comicSpreads = SpreadLayoutCalculator.buildSpreads(
+            pageCount = 8,
+            comicType = ComicType.COMIC,
+            widePageIndices = setOf(2)
+        )
+        assertEquals(6, comicSpreads.size)
+        assertFalse(comicSpreads[0].isPrecedingWideDoublePage)
+        assertTrue(comicSpreads[1].isPrecedingWideDoublePage)
+        assertEquals(1, comicSpreads[1].leftPageIndex)
+        assertEquals(null, comicSpreads[1].rightPageIndex)
+        assertTrue(comicSpreads[1].hasFillerOnRight)
+        assertFalse(comicSpreads[1].hasFillerOnLeft)
+        assertEquals(listOf(1), comicSpreads[1].readingOrderPages)
+        assertTrue(comicSpreads[2].isWideSinglePage)
+        assertEquals(listOf(2), comicSpreads[2].readingOrderPages)
+        assertEquals(listOf(3, 4), comicSpreads[3].readingOrderPages)
+        assertFalse(comicSpreads[5].isPrecedingWideDoublePage)
+        assertFalse(comicSpreads[5].hasFillerOnLeft)
+        assertFalse(comicSpreads[5].hasFillerOnRight)
+        // Exact same real page count, filler never counted
+        assertEquals((0 until 8).toList(), comicSpreads.flatMap { it.readingOrderPages })
+
+        // Manga (RTL): mirrored! Page 1 sits on RIGHT, filler sits on LEFT
+        val mangaSpreads = SpreadLayoutCalculator.buildSpreads(
+            pageCount = 8,
+            comicType = ComicType.MANGA,
+            widePageIndices = setOf(2)
+        )
+        assertEquals(6, mangaSpreads.size)
+        assertTrue(mangaSpreads[1].isPrecedingWideDoublePage)
+        assertEquals(null, mangaSpreads[1].leftPageIndex)
+        assertEquals(1, mangaSpreads[1].rightPageIndex)
+        assertTrue(mangaSpreads[1].hasFillerOnLeft)
+        assertFalse(mangaSpreads[1].hasFillerOnRight)
+        assertEquals(listOf(1), mangaSpreads[1].readingOrderPages)
+        assertTrue(mangaSpreads[2].isWideSinglePage)
+        assertEquals(listOf(3, 4), mangaSpreads[3].readingOrderPages)
+        assertEquals(4, mangaSpreads[3].leftPageIndex)
+        assertEquals(3, mangaSpreads[3].rightPageIndex)
+        assertFalse(mangaSpreads[5].isPrecedingWideDoublePage)
+        assertEquals((0 until 8).toList(), mangaSpreads.flatMap { it.readingOrderPages })
+    }
+
+    @Test
+    fun drawComicFillerPage_andSpreadFlip_renderPaperSpeechBubbleAndCenteredSoloWithoutBlackGap() {
+        val paperWarm = resolveFillerPaperColorArgb(eInkMode = false)
+        val paperEInk = resolveFillerPaperColorArgb(eInkMode = true)
+        assertEquals(AndroidColor.WHITE, paperEInk)
+        assertNotEquals(AndroidColor.BLACK, paperWarm)
+
+        // 1. Direct comic filler page render: warm paper outside bubble, white interior + black border/text inside
+        val fillerOut = Bitmap.createBitmap(720, 1080, Bitmap.Config.ARGB_8888)
+        fillerOut.eraseColor(AndroidColor.BLACK)
+        val fillerCanvas = Canvas(fillerOut)
+        drawComicFillerPage(
+            canvas = fillerCanvas,
+            pageLeft = 0f,
+            pageTop = 0f,
+            pageWidth = 720f,
+            pageHeight = 1080f,
+            message = "¡La historia continúa en la siguiente página!",
+            paperColorArgb = paperWarm,
+            density = 2f,
+            scaledDensity = 2f,
+            tailPointsLeft = false
+        )
+        assertEquals("Corner of filler page must be paper color, not black", paperWarm, fillerOut.getPixel(20, 20))
+        var whiteBubblePixels = 0
+        var blackInkPixels = 0
+        for (y in 320..760 step 4) {
+            for (x in 120..600 step 4) {
+                val px = fillerOut.getPixel(x, y)
+                if (px == AndroidColor.WHITE) whiteBubblePixels++
+                if (AndroidColor.red(px) < 40 && AndroidColor.green(px) < 40 && AndroidColor.blue(px) < 40) {
+                    blackInkPixels++
+                }
+            }
+        }
+        assertTrue("Expected white speech bubble interior pixels, found $whiteBubblePixels", whiteBubblePixels > 500)
+        assertTrue("Expected black 3dp outline & bold 18sp text pixels, found $blackInkPixels", blackInkPixels > 100)
+
+        // 2. Spread flip with filler page (alwaysShowInPairs=true) vs centered solo page (alwaysShowInPairs=false)
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(210, 40, 40)) }
+        val wide = Bitmap.createBitmap(1200, 700, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(40, 90, 220)) }
+        val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
+        val drawScope = CanvasDrawScope()
+
+        // Comic LTR with filler on RIGHT at p = 0.05 (leaf starting to turn from right filler half)
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            drawPlayBooksSpreadFlip(
+                buffers = buffers,
+                boxW = 1920f,
+                boxH = 1080f,
+                progress = 0.05f,
+                movingRightToLeft = true,
+                turningOnLeftSide = true,
+                backgroundColor = Color.Black,
+                turningVisual = SpreadFlipVisual(leftBitmap = p1, rightBitmap = null, fillerOnRight = true),
+                underneathVisual = SpreadFlipVisual(leftBitmap = wide, rightBitmap = null, isWideSinglePage = true),
+                liveVisual = SpreadFlipVisual(leftBitmap = p1, rightBitmap = null, fillerOnRight = true),
+                fillerMessage = "The story continues on the next page!",
+                eInkMode = false
+            )
+        }
+        val rightFillerCornerPx = out.getPixel(1100, 120)
+        assertTrue(
+            "Expected light paper color on right filler half (not black), got r=${AndroidColor.red(rightFillerCornerPx)} g=${AndroidColor.green(rightFillerCornerPx)} b=${AndroidColor.blue(rightFillerCornerPx)}",
+            AndroidColor.red(rightFillerCornerPx) > 180 && AndroidColor.green(rightFillerCornerPx) > 180 && AndroidColor.blue(rightFillerCornerPx) > 180
+        )
+
+        // Centered solo page (alwaysShowInPairs=false) at p = 0.05: outer side background is paper color, NOT black!
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            drawPlayBooksSpreadFlip(
+                buffers = buffers,
+                boxW = 1920f,
+                boxH = 1080f,
+                progress = 0.05f,
+                movingRightToLeft = true,
+                turningOnLeftSide = true,
+                backgroundColor = Color.Black,
+                turningVisual = SpreadFlipVisual(leftBitmap = p1, rightBitmap = null, isCenteredSoloPage = true),
+                underneathVisual = SpreadFlipVisual(leftBitmap = wide, rightBitmap = null, isWideSinglePage = true),
+                liveVisual = SpreadFlipVisual(leftBitmap = p1, rightBitmap = null, isCenteredSoloPage = true),
+                fillerMessage = "",
+                eInkMode = false
+            )
+        }
+        val outerMarginPx = out.getPixel(40, 540)
+        assertEquals("Outer margin behind centered solo page must be paper color, not black", paperWarm, outerMarginPx)
+        val centerPagePx = out.getPixel(940, 540)
+        assertTrue("Expected centered solo page (RED) at center of screen", AndroidColor.red(centerPagePx) > AndroidColor.blue(centerPagePx) + 80)
+
+        fillerOut.recycle()
+        p1.recycle()
+        wide.recycle()
+        out.recycle()
     }
 }

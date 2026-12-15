@@ -86,6 +86,7 @@ data class ReaderUiState(
     val sharpenedBitmap: Bitmap? = null,
     val fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
     val twoPageLandscapeEnabled: Boolean = true,
+    val alwaysShowInPairs: Boolean = true,
     val isTwoPageSpreadActive: Boolean = false,
     val activeSpread: SpreadSlot? = null,
     val spreadSecondaryBitmap: Bitmap? = null,
@@ -165,7 +166,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
                         fullPageFitMode = prefs.fullPageFitMode,
-                        twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled
+                        twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
+                        alwaysShowInPairs = prefs.alwaysShowInPairs
                     )
                 }
                 if (wasLandscapeTwoPage != prefs.twoPageLandscapeEnabled && activeSession != null) {
@@ -654,6 +656,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         sharpenedBitmap = null,
                         fullPageFitMode = prefs.fullPageFitMode,
                         twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
+                        alwaysShowInPairs = prefs.alwaysShowInPairs,
                         endOfComicCard = EndOfComicCardState()
                     )
                 }
