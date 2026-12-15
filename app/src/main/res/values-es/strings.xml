@@ -1097,4 +1097,46 @@
     <string name="reader_fit_height_desc">Llena el alto de la pantalla con desplazamiento horizontal.</string>
     <string name="reader_two_page_landscape_title">Vista de 2 páginas en horizontal</string>
     <string name="reader_two_page_landscape_desc">Muestra dos páginas lado a lado al girar el teléfono en horizontal.</string>
+
+    <!-- Estadísticas: Día, Semana, Mes y Logros -->
+    <string name="stats_tab_day">Día</string>
+    <string name="stats_tab_week">Semana</string>
+    <string name="stats_tab_month">Mes</string>
+    <string name="stats_today_title">Hoy</string>
+    <string name="stats_period_minutes">Minutos</string>
+    <string name="stats_chart_last_7_days">Últimos 7 días</string>
+    <string name="stats_this_week_title">Esta semana</string>
+    <string name="stats_this_week_subtitle">Lun–Dom</string>
+    <string name="stats_chart_last_4_weeks">Últimas 4 semanas</string>
+    <string name="stats_week_compare_more_one">1 página más que la semana pasada</string>
+    <string name="stats_week_compare_more_many">%1$d páginas más que la semana pasada</string>
+    <string name="stats_week_compare_less_one">1 página menos que la semana pasada</string>
+    <string name="stats_week_compare_less_many">%1$d páginas menos que la semana pasada</string>
+    <string name="stats_week_compare_equal">Mismas páginas que la semana pasada</string>
+    <string name="stats_achievements_title">Logros</string>
+    <string name="stats_achievement_unlocked_on">Desbloqueado · %1$s</string>
+    <string name="stats_achievement_modal_title">¡Logro desbloqueado!</string>
+    <string name="stats_achievement_modal_button">¡Genial!</string>
+    <string name="stats_ach_first_comic_title">Primer cómic</string>
+    <string name="stats_ach_first_comic_desc">Termina 1 cómic</string>
+    <string name="stats_ach_first_comic_rem">Te falta terminar 1 cómic para Primer cómic</string>
+    <string name="stats_ach_streak_7_title">Racha de 7 días</string>
+    <string name="stats_ach_streak_7_desc">Lee 7 días seguidos</string>
+    <string name="stats_ach_streak_7_rem_one">Te falta 1 día para Racha de 7 días</string>
+    <string name="stats_ach_streak_7_rem_many">Te faltan %1$d días para Racha de 7 días</string>
+    <string name="stats_ach_pages_100_title">100 páginas</string>
+    <string name="stats_ach_pages_100_desc">Lee 100 páginas en total</string>
+    <string name="stats_ach_pages_100_rem_one">Te falta 1 página para 100 páginas</string>
+    <string name="stats_ach_pages_100_rem_many">Te faltan %1$d páginas para 100 páginas</string>
+    <string name="stats_ach_marathon_50_title">Maratón</string>
+    <string name="stats_ach_marathon_50_desc">Lee 50 páginas en un día</string>
+    <string name="stats_ach_marathon_50_rem_one">Te falta 1 página hoy para Maratón</string>
+    <string name="stats_ach_marathon_50_rem_many">Te faltan %1$d páginas hoy para Maratón</string>
+    <string name="stats_ach_night_reader_title">Lector nocturno</string>
+    <string name="stats_ach_night_reader_desc">Lee después de las 22:00</string>
+    <string name="stats_ach_night_reader_rem">Lee después de las 22:00 para Lector nocturno</string>
+    <string name="stats_ach_explorer_3_title">Explorador</string>
+    <string name="stats_ach_explorer_3_desc">Termina cómics de 3 series</string>
+    <string name="stats_ach_explorer_3_rem_one">Te falta 1 serie para Explorador</string>
+    <string name="stats_ach_explorer_3_rem_many">Te faltan %1$d series para Explorador</string>
 </resources>

@@ -9,6 +9,39 @@ import java.text.DateFormatSymbols
 import java.util.Calendar
 import java.util.Locale
 
+enum class StatsPeriodTab {
+    DAY,
+    WEEK,
+    MONTH
+}
+
+@Immutable
+data class DailyReadingPoint(
+    val dayKey: String,
+    val weekday: Int,
+    val pagesRead: Int,
+    val isToday: Boolean
+)
+
+@Immutable
+data class WeeklyReadingPoint(
+    val weekStartMs: Long,
+    val weekEndMs: Long,
+    val startDayKey: String,
+    val endDayKey: String,
+    val pagesRead: Int,
+    val isCurrentWeek: Boolean
+)
+
+@Immutable
+data class AchievementProgress(
+    val id: ReadingAchievementId,
+    val isUnlocked: Boolean,
+    val remainingCount: Int,
+    val unlockedAtMs: Long?,
+    val dialogShown: Boolean
+)
+
 @Immutable
 data class PeriodReadingTotals(
     val finishedComics: Int = 0,
@@ -44,7 +77,15 @@ data class ReadingStatsSummary(
     val topSeries: TopSeriesStats? = null,
     val lastSixMonths: List<MonthlyReadingPoint> = emptyList(),
     val historyItems: List<ReadingHistoryEntity> = emptyList(),
-    val hasAnyData: Boolean = false
+    val hasAnyData: Boolean = false,
+    val today: PeriodReadingTotals = PeriodReadingTotals(),
+    val lastSevenDays: List<DailyReadingPoint> = emptyList(),
+    val thisWeek: PeriodReadingTotals = PeriodReadingTotals(),
+    val previousWeekPages: Int = 0,
+    val lastFourWeeks: List<WeeklyReadingPoint> = emptyList(),
+    val maxDailyPages: Int = 0,
+    val hasNightReadingEvent: Boolean = false,
+    val distinctFinishedSeriesCount: Int = 0
 )
 
 object ReadingStatsCalculator {
@@ -59,6 +100,26 @@ object ReadingStatsCalculator {
         "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"
     )
 
+    private val englishShortWeekdays = mapOf(
+        Calendar.MONDAY to "Mon",
+        Calendar.TUESDAY to "Tue",
+        Calendar.WEDNESDAY to "Wed",
+        Calendar.THURSDAY to "Thu",
+        Calendar.FRIDAY to "Fri",
+        Calendar.SATURDAY to "Sat",
+        Calendar.SUNDAY to "Sun"
+    )
+
+    private val spanishShortWeekdays = mapOf(
+        Calendar.MONDAY to "Lun",
+        Calendar.TUESDAY to "Mar",
+        Calendar.WEDNESDAY to "Mié",
+        Calendar.THURSDAY to "Jue",
+        Calendar.FRIDAY to "Vie",
+        Calendar.SATURDAY to "Sáb",
+        Calendar.SUNDAY to "Dom"
+    )
+
     fun formatMonthLabel(yearMonth: String, language: AppLanguage = AppLanguage.ENGLISH): String {
         val monthPart = yearMonth.substringAfter('-', "").toIntOrNull() ?: return yearMonth
         val idx = (monthPart - 1).coerceIn(0, 11)
@@ -68,6 +129,24 @@ object ReadingStatsCalculator {
         }
         return table.getOrElse(idx) {
             DateFormatSymbols(language.locale).shortMonths.getOrNull(idx).orEmpty()
+        }
+    }
+
+    fun formatWeekdayShort(weekday: Int, language: AppLanguage = AppLanguage.ENGLISH): String {
+        val table = when (language) {
+            AppLanguage.SPANISH -> spanishShortWeekdays
+            AppLanguage.ENGLISH -> englishShortWeekdays
+        }
+        return table[weekday] ?: ""
+    }
+
+    fun formatWeekStartLabel(weekStartMs: Long, language: AppLanguage = AppLanguage.ENGLISH): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = weekStartMs }
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val monthIdx = cal.get(Calendar.MONTH).coerceIn(0, 11)
+        return when (language) {
+            AppLanguage.SPANISH -> "$day ${spanishShortMonths[monthIdx].lowercase(Locale.ROOT)}"
+            AppLanguage.ENGLISH -> "${englishShortMonths[monthIdx]} $day"
         }
     }
 
@@ -115,6 +194,22 @@ object ReadingStatsCalculator {
         }
     }
 
+    fun formatMinutes(ms: Long): String {
+        val safeMs = ms.coerceAtLeast(0L)
+        if (safeMs == 0L) return "0 min"
+        val totalSeconds = safeMs / 1000L
+        if (totalSeconds < 60L) return "< 1 min"
+        val totalMinutes = totalSeconds / 60L
+        return "$totalMinutes min"
+    }
+
+    fun isNightReadingTimestamp(timestampMs: Long?): Boolean {
+        if (timestampMs == null || timestampMs <= 0L) return false
+        val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return hour >= 22 || hour < 4
+    }
+
     fun computeSummary(
         history: List<ReadingHistoryEntity>,
         dailyStats: List<ReadingDailyStatsEntity>,
@@ -123,6 +218,32 @@ object ReadingStatsCalculator {
         val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
         val currentYear = String.format(Locale.US, "%04d", nowCal.get(Calendar.YEAR))
         val currentYearMonth = formatYearMonth(nowMs)
+        val todayKey = formatDayKey(nowMs)
+
+        val currentWeekStartCal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            val daysFromMonday = (get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
+            add(Calendar.DAY_OF_MONTH, -daysFromMonday)
+        }
+        val currentWeekDayKeys = HashSet<String>(7)
+        val prevWeekDayKeys = HashSet<String>(7)
+        run {
+            val c = currentWeekStartCal.clone() as Calendar
+            repeat(7) {
+                currentWeekDayKeys.add(formatDayKey(c.timeInMillis))
+                c.add(Calendar.DAY_OF_MONTH, 1)
+            }
+            val p = currentWeekStartCal.clone() as Calendar
+            p.add(Calendar.DAY_OF_MONTH, -7)
+            repeat(7) {
+                prevWeekDayKeys.add(formatDayKey(p.timeInMillis))
+                p.add(Calendar.DAY_OF_MONTH, 1)
+            }
+        }
 
         val totalFinishedComics = history.count { it.isFinished }
         val totalPagesRead = maxOf(
@@ -138,12 +259,23 @@ object ReadingStatsCalculator {
         var monthTimeMs = 0L
         var yearPages = 0
         var yearTimeMs = 0L
+        var todayPages = 0
+        var todayTimeMs = 0L
+        var weekPages = 0
+        var weekTimeMs = 0L
+        var previousWeekPages = 0
+        var maxDailyPages = 0
 
         val pagesByYearMonth = HashMap<String, Int>()
+        val pagesByDayKey = HashMap<String, Int>()
         val activeDays = HashSet<String>()
 
         for (day in dailyStats) {
             pagesByYearMonth[day.yearMonth] = (pagesByYearMonth[day.yearMonth] ?: 0) + day.pagesRead
+            pagesByDayKey[day.dayKey] = (pagesByDayKey[day.dayKey] ?: 0) + day.pagesRead
+            if (day.pagesRead > maxDailyPages) {
+                maxDailyPages = day.pagesRead
+            }
             if (day.yearMonth == currentYearMonth) {
                 monthPages += day.pagesRead
                 monthTimeMs += day.readingTimeMs
@@ -152,6 +284,16 @@ object ReadingStatsCalculator {
                 yearPages += day.pagesRead
                 yearTimeMs += day.readingTimeMs
             }
+            if (day.dayKey == todayKey) {
+                todayPages += day.pagesRead
+                todayTimeMs += day.readingTimeMs
+            }
+            if (day.dayKey in currentWeekDayKeys) {
+                weekPages += day.pagesRead
+                weekTimeMs += day.readingTimeMs
+            } else if (day.dayKey in prevWeekDayKeys) {
+                previousWeekPages += day.pagesRead
+            }
             if (day.pagesRead > 0 || day.readingTimeMs > 0L) {
                 activeDays.add(day.dayKey)
             }
@@ -159,21 +301,42 @@ object ReadingStatsCalculator {
 
         var monthFinished = 0
         var yearFinished = 0
+        var todayFinished = 0
+        var weekFinished = 0
+        var hasNightReadingEvent = false
         val finishedByYearMonth = HashMap<String, Int>()
+        val finishedSeriesKeys = HashSet<String>()
 
         for (item in history) {
             if (item.lastReadAt > 0L && (item.pagesRead > 0 || item.readingTimeMs > 0L)) {
                 activeDays.add(formatDayKey(item.lastReadAt))
+                if (!hasNightReadingEvent && isNightReadingTimestamp(item.lastReadAt)) {
+                    hasNightReadingEvent = true
+                }
             }
             if (!item.isFinished) continue
+            item.seriesName?.trim()?.takeIf { it.isNotEmpty() }?.let { series ->
+                val key = SeriesNameParser.normalizeSeriesKey(series).ifBlank { series.lowercase(Locale.ROOT) }
+                finishedSeriesKeys.add(key)
+            }
             val finTs = item.finishedAt ?: continue
+            if (!hasNightReadingEvent && isNightReadingTimestamp(finTs)) {
+                hasNightReadingEvent = true
+            }
             val finYm = formatYearMonth(finTs)
+            val finDay = formatDayKey(finTs)
             finishedByYearMonth[finYm] = (finishedByYearMonth[finYm] ?: 0) + 1
             if (finYm == currentYearMonth) {
                 monthFinished++
             }
             if (finYm.startsWith(currentYear)) {
                 yearFinished++
+            }
+            if (finDay == todayKey) {
+                todayFinished++
+            }
+            if (finDay in currentWeekDayKeys) {
+                weekFinished++
             }
         }
 
@@ -183,6 +346,15 @@ object ReadingStatsCalculator {
             nowMs = nowMs,
             pagesByYearMonth = pagesByYearMonth,
             finishedByYearMonth = finishedByYearMonth
+        )
+        val sevenDays = buildLastSevenDays(
+            nowMs = nowMs,
+            todayKey = todayKey,
+            pagesByDayKey = pagesByDayKey
+        )
+        val fourWeeks = buildLastFourWeeks(
+            currentWeekStartMs = currentWeekStartCal.timeInMillis,
+            pagesByDayKey = pagesByDayKey
         )
 
         val sortedHistory = history.sortedWith(
@@ -208,8 +380,128 @@ object ReadingStatsCalculator {
             topSeries = topSeries,
             lastSixMonths = sixMonths,
             historyItems = sortedHistory,
-            hasAnyData = history.isNotEmpty() || totalPagesRead > 0 || totalReadingTimeMs > 0L
+            hasAnyData = history.isNotEmpty() || totalPagesRead > 0 || totalReadingTimeMs > 0L,
+            today = PeriodReadingTotals(
+                finishedComics = todayFinished,
+                pagesRead = todayPages,
+                readingTimeMs = todayTimeMs
+            ),
+            lastSevenDays = sevenDays,
+            thisWeek = PeriodReadingTotals(
+                finishedComics = weekFinished,
+                pagesRead = weekPages,
+                readingTimeMs = weekTimeMs
+            ),
+            previousWeekPages = previousWeekPages,
+            lastFourWeeks = fourWeeks,
+            maxDailyPages = maxDailyPages,
+            hasNightReadingEvent = hasNightReadingEvent,
+            distinctFinishedSeriesCount = finishedSeriesKeys.size
         )
+    }
+
+    fun evaluateAchievements(
+        summary: ReadingStatsSummary,
+        persistedRecords: Map<ReadingAchievementId, AchievementRecord>
+    ): List<AchievementProgress> {
+        return ReadingAchievementId.entries.map { id ->
+            val record = persistedRecords[id] ?: AchievementRecord()
+            val conditionMet = when (id) {
+                ReadingAchievementId.FIRST_COMIC -> summary.totalFinishedComics >= 1
+                ReadingAchievementId.STREAK_7_DAYS -> summary.currentStreakDays >= 7
+                ReadingAchievementId.PAGES_100 -> summary.totalPagesRead >= 100
+                ReadingAchievementId.MARATHON_50 -> summary.maxDailyPages >= 50
+                ReadingAchievementId.NIGHT_READER -> summary.hasNightReadingEvent
+                ReadingAchievementId.EXPLORER_3_SERIES -> summary.distinctFinishedSeriesCount >= 3
+            }
+            val isUnlocked = record.isUnlocked || conditionMet
+            val remaining = if (isUnlocked) {
+                0
+            } else {
+                when (id) {
+                    ReadingAchievementId.FIRST_COMIC -> (1 - summary.totalFinishedComics).coerceAtLeast(1)
+                    ReadingAchievementId.STREAK_7_DAYS -> (7 - summary.currentStreakDays).coerceAtLeast(1)
+                    ReadingAchievementId.PAGES_100 -> (100 - summary.totalPagesRead).coerceAtLeast(1)
+                    ReadingAchievementId.MARATHON_50 -> (50 - summary.today.pagesRead).coerceAtLeast(1)
+                    ReadingAchievementId.NIGHT_READER -> 1
+                    ReadingAchievementId.EXPLORER_3_SERIES -> (3 - summary.distinctFinishedSeriesCount).coerceAtLeast(1)
+                }
+            }
+            AchievementProgress(
+                id = id,
+                isUnlocked = isUnlocked,
+                remainingCount = remaining,
+                unlockedAtMs = record.unlockedAtMs.takeIf { it > 0L },
+                dialogShown = record.dialogShown
+            )
+        }
+    }
+
+    private fun buildLastSevenDays(
+        nowMs: Long,
+        todayKey: String,
+        pagesByDayKey: Map<String, Int>
+    ): List<DailyReadingPoint> {
+        val result = ArrayList<DailyReadingPoint>(7)
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_MONTH, -6)
+        }
+        repeat(7) {
+            val key = formatDayKey(cal.timeInMillis)
+            result.add(
+                DailyReadingPoint(
+                    dayKey = key,
+                    weekday = cal.get(Calendar.DAY_OF_WEEK),
+                    pagesRead = pagesByDayKey[key] ?: 0,
+                    isToday = (key == todayKey)
+                )
+            )
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return result
+    }
+
+    private fun buildLastFourWeeks(
+        currentWeekStartMs: Long,
+        pagesByDayKey: Map<String, Int>
+    ): List<WeeklyReadingPoint> {
+        val result = ArrayList<WeeklyReadingPoint>(4)
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = currentWeekStartMs
+            add(Calendar.DAY_OF_MONTH, -21)
+        }
+        repeat(4) { idx ->
+            val weekStartMs = cal.timeInMillis
+            val startDayKey = formatDayKey(weekStartMs)
+            var weekPages = 0
+            var endMs = weekStartMs
+            repeat(7) { dayOffset ->
+                val dayKey = formatDayKey(cal.timeInMillis)
+                weekPages += pagesByDayKey[dayKey] ?: 0
+                endMs = cal.timeInMillis
+                if (dayOffset < 6) {
+                    cal.add(Calendar.DAY_OF_MONTH, 1)
+                }
+            }
+            val endDayKey = formatDayKey(endMs)
+            result.add(
+                WeeklyReadingPoint(
+                    weekStartMs = weekStartMs,
+                    weekEndMs = endMs,
+                    startDayKey = startDayKey,
+                    endDayKey = endDayKey,
+                    pagesRead = weekPages,
+                    isCurrentWeek = (idx == 3)
+                )
+            )
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return result
     }
 
     fun computeStreakDays(activeDayKeys: Set<String>, nowMs: Long = System.currentTimeMillis()): Int {

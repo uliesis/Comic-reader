@@ -268,6 +268,8 @@ fun PanelFlowNavHost(
                         state = statsState,
                         onBack = null,
                         bottomContentPadding = 112.dp,
+                        onSelectPeriod = statsViewModel::selectPeriod,
+                        onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                         onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
@@ -282,6 +284,8 @@ fun PanelFlowNavHost(
             ReadingStatsScreen(
                 state = statsState,
                 onBack = { navController.popBackStack() },
+                onSelectPeriod = statsViewModel::selectPeriod,
+                onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                 onClearStats = statsViewModel::clearAllStatistics
             )
         }

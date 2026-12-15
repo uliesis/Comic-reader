@@ -73,7 +73,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.library.MonthlyReadingPoint
 import com.example.data.library.PeriodReadingTotals
+import com.example.data.library.ReadingAchievementId
 import com.example.data.library.ReadingStatsCalculator
+import com.example.data.library.StatsPeriodTab
 import com.example.data.library.TopSeriesStats
 import com.example.data.local.ReadingHistoryEntity
 import com.example.ui.i18n.LocalAppLanguage
@@ -86,6 +88,8 @@ fun ReadingStatsScreen(
     state: ReadingStatsUiState,
     onBack: (() -> Unit)? = null,
     bottomContentPadding: Dp = 12.dp,
+    onSelectPeriod: (StatsPeriodTab) -> Unit = {},
+    onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
     onClearStats: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -146,7 +150,8 @@ fun ReadingStatsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp),
+                    .widthIn(max = 720.dp)
+                    .testTag("stats_lazy_column"),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -155,6 +160,16 @@ fun ReadingStatsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item(key = "period_selector") {
+                    StatsPeriodSelector(
+                        selectedPeriod = state.selectedPeriod,
+                        onSelectPeriod = onSelectPeriod,
+                        eInk = eInk,
+                        eInkInk = eInkInk,
+                        eInkPaper = eInkPaper
+                    )
+                }
+
                 if (!summary.hasAnyData) {
                     item(key = "empty_stats") {
                         EmptyStatsCard(
@@ -163,23 +178,109 @@ fun ReadingStatsScreen(
                             eInkPaper = eInkPaper
                         )
                     }
+                    if (state.achievements.isNotEmpty()) {
+                        item(key = "achievements_section") {
+                            AchievementsGridSection(
+                                achievements = state.achievements,
+                                dateFormatter = dateFormatter,
+                                eInk = eInk,
+                                eInkInk = eInkInk,
+                                eInkPaper = eInkPaper
+                            )
+                        }
+                    }
                 } else {
+                    when (state.selectedPeriod) {
+                        StatsPeriodTab.DAY -> {
+                            item(key = "today_summary") {
+                                TodaySummaryCard(
+                                    today = summary.today,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+                            item(key = "chart_7_days") {
+                                DailySevenDaysChartCard(
+                                    points = summary.lastSevenDays,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+                        }
+
+                        StatsPeriodTab.WEEK -> {
+                            item(key = "week_summary") {
+                                WeekSummaryCard(
+                                    thisWeek = summary.thisWeek,
+                                    previousWeekPages = summary.previousWeekPages,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+                            item(key = "chart_4_weeks") {
+                                WeeklyFourWeeksChartCard(
+                                    points = summary.lastFourWeeks,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+                        }
+
+                        StatsPeriodTab.MONTH -> {
+                            item(key = "period_comparison") {
+                                PeriodTotalsRow(
+                                    thisMonth = summary.thisMonth,
+                                    thisYear = summary.thisYear,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+
+                            item(key = "chart_pages") {
+                                MonthlyBarChartCard(
+                                    title = stringResource(R.string.stats_chart_pages_title),
+                                    subtitle = stringResource(R.string.stats_section_last_6_months),
+                                    points = summary.lastSixMonths,
+                                    valueSelector = { it.pagesRead },
+                                    barColor = if (eInk) eInkInk else colorScheme.primary,
+                                    gridColor = if (eInk) eInkInk else colorScheme.outlineVariant,
+                                    textColor = if (eInk) eInkInk else colorScheme.onSurface,
+                                    mutedTextColor = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+
+                            item(key = "chart_finished") {
+                                MonthlyBarChartCard(
+                                    title = stringResource(R.string.stats_chart_comics_title),
+                                    subtitle = stringResource(R.string.stats_section_last_6_months),
+                                    points = summary.lastSixMonths,
+                                    valueSelector = { it.finishedComics },
+                                    barColor = if (eInk) eInkInk else colorScheme.secondary,
+                                    gridColor = if (eInk) eInkInk else colorScheme.outlineVariant,
+                                    textColor = if (eInk) eInkInk else colorScheme.onSurface,
+                                    mutedTextColor = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                    eInk = eInk,
+                                    eInkInk = eInkInk,
+                                    eInkPaper = eInkPaper
+                                )
+                            }
+                        }
+                    }
+
                     item(key = "overview_grid") {
                         OverviewMetricsGrid(
                             finishedComics = summary.totalFinishedComics,
                             totalPages = summary.totalPagesRead,
                             totalTimeMs = summary.totalReadingTimeMs,
                             streakDays = summary.currentStreakDays,
-                            eInk = eInk,
-                            eInkInk = eInkInk,
-                            eInkPaper = eInkPaper
-                        )
-                    }
-
-                    item(key = "period_comparison") {
-                        PeriodTotalsRow(
-                            thisMonth = summary.thisMonth,
-                            thisYear = summary.thisYear,
                             eInk = eInk,
                             eInkInk = eInkInk,
                             eInkPaper = eInkPaper
@@ -197,36 +298,16 @@ fun ReadingStatsScreen(
                         }
                     }
 
-                    item(key = "chart_pages") {
-                        MonthlyBarChartCard(
-                            title = stringResource(R.string.stats_chart_pages_title),
-                            subtitle = stringResource(R.string.stats_section_last_6_months),
-                            points = summary.lastSixMonths,
-                            valueSelector = { it.pagesRead },
-                            barColor = if (eInk) eInkInk else colorScheme.primary,
-                            gridColor = if (eInk) eInkInk else colorScheme.outlineVariant,
-                            textColor = if (eInk) eInkInk else colorScheme.onSurface,
-                            mutedTextColor = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
-                            eInk = eInk,
-                            eInkInk = eInkInk,
-                            eInkPaper = eInkPaper
-                        )
-                    }
-
-                    item(key = "chart_finished") {
-                        MonthlyBarChartCard(
-                            title = stringResource(R.string.stats_chart_comics_title),
-                            subtitle = stringResource(R.string.stats_section_last_6_months),
-                            points = summary.lastSixMonths,
-                            valueSelector = { it.finishedComics },
-                            barColor = if (eInk) eInkInk else colorScheme.secondary,
-                            gridColor = if (eInk) eInkInk else colorScheme.outlineVariant,
-                            textColor = if (eInk) eInkInk else colorScheme.onSurface,
-                            mutedTextColor = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
-                            eInk = eInk,
-                            eInkInk = eInkInk,
-                            eInkPaper = eInkPaper
-                        )
+                    if (state.achievements.isNotEmpty()) {
+                        item(key = "achievements_section") {
+                            AchievementsGridSection(
+                                achievements = state.achievements,
+                                dateFormatter = dateFormatter,
+                                eInk = eInk,
+                                eInkInk = eInkInk,
+                                eInkPaper = eInkPaper
+                            )
+                        }
                     }
 
                     if (summary.historyItems.isNotEmpty()) {
@@ -333,6 +414,16 @@ fun ReadingStatsScreen(
                 }
             }
         )
+    } else {
+        state.pendingAchievementDialog?.let { unlockedAchievement ->
+            AchievementUnlockDialog(
+                achievement = unlockedAchievement,
+                eInk = eInk,
+                eInkInk = eInkInk,
+                eInkPaper = eInkPaper,
+                onDismiss = { onDismissAchievementDialog(unlockedAchievement.id) }
+            )
+        }
     }
 }
 

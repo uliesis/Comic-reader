@@ -1097,4 +1097,46 @@
     <string name="reader_fit_height_desc">Fills screen height with horizontal scrolling.</string>
     <string name="reader_two_page_landscape_title">2-page view in landscape</string>
     <string name="reader_two_page_landscape_desc">Show side-by-side spreads automatically when holding your device horizontally.</string>
+
+    <!-- Reading Stats: Day, Week, Month & Achievements -->
+    <string name="stats_tab_day">Day</string>
+    <string name="stats_tab_week">Week</string>
+    <string name="stats_tab_month">Month</string>
+    <string name="stats_today_title">Today</string>
+    <string name="stats_period_minutes">Minutes</string>
+    <string name="stats_chart_last_7_days">Last 7 days</string>
+    <string name="stats_this_week_title">This week</string>
+    <string name="stats_this_week_subtitle">Mon–Sun</string>
+    <string name="stats_chart_last_4_weeks">Last 4 weeks</string>
+    <string name="stats_week_compare_more_one">1 page more than last week</string>
+    <string name="stats_week_compare_more_many">%1$d pages more than last week</string>
+    <string name="stats_week_compare_less_one">1 page less than last week</string>
+    <string name="stats_week_compare_less_many">%1$d pages less than last week</string>
+    <string name="stats_week_compare_equal">Same pages as last week</string>
+    <string name="stats_achievements_title">Achievements</string>
+    <string name="stats_achievement_unlocked_on">Unlocked · %1$s</string>
+    <string name="stats_achievement_modal_title">Achievement unlocked!</string>
+    <string name="stats_achievement_modal_button">Awesome!</string>
+    <string name="stats_ach_first_comic_title">First comic</string>
+    <string name="stats_ach_first_comic_desc">Finish 1 comic</string>
+    <string name="stats_ach_first_comic_rem">Finish 1 comic to unlock First comic</string>
+    <string name="stats_ach_streak_7_title">7-day streak</string>
+    <string name="stats_ach_streak_7_desc">Read 7 consecutive days</string>
+    <string name="stats_ach_streak_7_rem_one">1 day left for 7-day streak</string>
+    <string name="stats_ach_streak_7_rem_many">%1$d days left for 7-day streak</string>
+    <string name="stats_ach_pages_100_title">100 pages</string>
+    <string name="stats_ach_pages_100_desc">Read 100 pages total</string>
+    <string name="stats_ach_pages_100_rem_one">1 page left for 100 pages</string>
+    <string name="stats_ach_pages_100_rem_many">%1$d pages left for 100 pages</string>
+    <string name="stats_ach_marathon_50_title">Marathon</string>
+    <string name="stats_ach_marathon_50_desc">Read 50 pages in one day</string>
+    <string name="stats_ach_marathon_50_rem_one">1 page today left for Marathon</string>
+    <string name="stats_ach_marathon_50_rem_many">%1$d pages today left for Marathon</string>
+    <string name="stats_ach_night_reader_title">Night reader</string>
+    <string name="stats_ach_night_reader_desc">Read after 22:00</string>
+    <string name="stats_ach_night_reader_rem">Read after 22:00 for Night reader</string>
+    <string name="stats_ach_explorer_3_title">Explorer</string>
+    <string name="stats_ach_explorer_3_desc">Finish comics from 3 series</string>
+    <string name="stats_ach_explorer_3_rem_one">1 series left for Explorer</string>
+    <string name="stats_ach_explorer_3_rem_many">%1$d series left for Explorer</string>
 </resources>

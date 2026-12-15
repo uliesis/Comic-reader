@@ -4,10 +4,16 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.library.AchievementProgress
+import com.example.data.library.AchievementRecord
+import com.example.data.library.ReadingAchievementId
 import com.example.data.library.ReadingStatsCalculator
 import com.example.data.library.ReadingStatsSummary
+import com.example.data.library.StatsAchievementsStore
+import com.example.data.library.StatsPeriodTab
 import com.example.data.repository.LibraryRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -17,7 +23,10 @@ import kotlinx.coroutines.launch
 
 @Immutable
 data class ReadingStatsUiState(
+    val selectedPeriod: StatsPeriodTab = StatsPeriodTab.DAY,
     val summary: ReadingStatsSummary = ReadingStatsSummary(),
+    val achievements: List<AchievementProgress> = emptyList(),
+    val pendingAchievementDialog: AchievementProgress? = null,
     val libraryBookUris: Set<String> = emptySet(),
     val eInkMode: Boolean = false
 )
@@ -25,6 +34,10 @@ data class ReadingStatsUiState(
 class ReadingStatsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val achievementsStore = StatsAchievementsStore(application)
+    private val selectedPeriodFlow = MutableStateFlow(StatsPeriodTab.DAY)
+
+    internal var currentTimeMsProvider: () -> Long = { System.currentTimeMillis() }
 
     init {
         viewModelScope.launch {
@@ -36,15 +49,52 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         repository.readingHistory,
         repository.readingDailyStats,
         repository.books,
-        repository.preferences
-    ) { history, dailyStats, books, prefs ->
+        repository.preferences,
+        selectedPeriodFlow,
+        achievementsStore.recordsFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val history = values[0] as List<com.example.data.local.ReadingHistoryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val dailyStats = values[1] as List<com.example.data.local.ReadingDailyStatsEntity>
+        @Suppress("UNCHECKED_CAST")
+        val books = values[2] as List<com.example.data.local.ComicBookEntity>
+        val prefs = values[3] as com.example.data.local.ReaderPreferences
+        val selectedPeriod = values[4] as StatsPeriodTab
+        @Suppress("UNCHECKED_CAST")
+        val persistedAchievements = values[5] as Map<ReadingAchievementId, AchievementRecord>
+
+        val nowMs = currentTimeMsProvider()
         val summary = ReadingStatsCalculator.computeSummary(
             history = history,
-            dailyStats = dailyStats
+            dailyStats = dailyStats,
+            nowMs = nowMs
         )
+        val achievements = ReadingStatsCalculator.evaluateAchievements(
+            summary = summary,
+            persistedRecords = persistedAchievements
+        )
+
+        val newlyUnlocked = achievements.filter { it.isUnlocked && it.unlockedAtMs == null }
+        if (newlyUnlocked.isNotEmpty()) {
+            viewModelScope.launch {
+                achievementsStore.unlockMissing(
+                    ids = newlyUnlocked.map { it.id },
+                    unlockedAtMs = nowMs
+                )
+            }
+        }
+
+        val pendingDialog = achievements.firstOrNull {
+            it.isUnlocked && it.unlockedAtMs != null && !it.dialogShown
+        }
+
         val liveUris = books.asSequence().map { it.documentUri }.toHashSet()
         ReadingStatsUiState(
+            selectedPeriod = selectedPeriod,
             summary = summary,
+            achievements = achievements,
+            pendingAchievementDialog = pendingDialog,
             libraryBookUris = liveUris,
             eInkMode = prefs.eInkMode
         )
@@ -56,9 +106,20 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             initialValue = ReadingStatsUiState()
         )
 
+    fun selectPeriod(period: StatsPeriodTab) {
+        selectedPeriodFlow.value = period
+    }
+
+    fun dismissAchievementDialog(id: ReadingAchievementId) {
+        viewModelScope.launch {
+            achievementsStore.markDialogShown(id)
+        }
+    }
+
     fun clearAllStatistics() {
         viewModelScope.launch {
             repository.clearAllReadingStats()
+            achievementsStore.clearAll()
         }
     }
 }
