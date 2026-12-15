@@ -12,9 +12,8 @@ import com.example.model.ReadingDirection
  *
  * Rules:
  * - Page 0 (cover) ALWAYS stands alone: right slot for Western Comic (LTR), left slot for Manga (RTL).
- * - A wide double-page image (width > height * 1.15f) ALWAYS occupies a full spread alone ([isWideSinglePage] = true).
- *   In Full Page 2-page mode it is rendered split across both left and right page slots;
- *   in Panel-by-Panel mode it is treated as a single full page without splitting.
+ * - A wide double-page image (width / height > 1.3f) ALWAYS occupies a full spread alone ([isWideSinglePage] = true),
+ *   rendered complete and centered with ContentScale.Fit across both sides without splitting in either Full Page or Panel-by-Panel mode.
  * - Normal pages pair sequentially in reading order: (1, 2), (3, 4), ...; any trailing odd page stands alone.
  */
 @Immutable
@@ -26,7 +25,7 @@ data class SpreadSlot(
     val leftPageIndex: Int?,
     /** Page index rendered in the RIGHT slot of the horizontal book, or null if empty half. */
     val rightPageIndex: Int?,
-    /** True when this slot is a single wide double-page image (aspect ratio > 1.15). */
+    /** True when this slot is a single wide double-page image (width / height > 1.3). */
     val isWideSinglePage: Boolean = false
 ) {
     val primaryPageIndex: Int get() = readingOrderPages.first()
@@ -53,11 +52,11 @@ data class SpreadPanelStep(
 
 object SpreadLayoutCalculator {
 
-    const val WIDE_SPREAD_ASPECT_THRESHOLD = 1.15f
+    const val WIDE_SPREAD_ASPECT_THRESHOLD = 1.3f
 
     fun isWideSpreadDimensions(width: Int, height: Int): Boolean {
         if (width <= 0 || height <= 0) return false
-        return width.toFloat() > height.toFloat() * WIDE_SPREAD_ASPECT_THRESHOLD
+        return width.toFloat() / height.toFloat() > WIDE_SPREAD_ASPECT_THRESHOLD
     }
 
     /**

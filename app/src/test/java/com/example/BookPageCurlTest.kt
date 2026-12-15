@@ -9,12 +9,20 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.example.model.ComicType
 import com.example.ui.reader.BookFlipScratchBuffers
+import com.example.ui.reader.PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER
+import com.example.ui.reader.PLAY_BOOKS_CAST_SHADOW_INTENSITY
+import com.example.ui.reader.PLAY_BOOKS_HINGE_LIFT_DP
+import com.example.ui.reader.PLAY_BOOKS_HINGE_SCALE_BOOST
 import com.example.ui.reader.SpreadFlipVisual
+import com.example.ui.reader.SpreadLayoutCalculator
 import com.example.ui.reader.buildHinge3DMatrix
+import com.example.ui.reader.computeHingeLiftFactor
 import com.example.ui.reader.drawPlayBooksSinglePageFlip
 import com.example.ui.reader.drawPlayBooksSpreadFlip
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -607,5 +615,133 @@ class BookPageCurlTest {
         live.recycle()
         wide.recycle()
         out.recycle()
+    }
+
+    @Test
+    fun hingeLiftFactorAndParameters_followSmoothEaseInOutCurveWithinSpec() {
+        assertTrue(PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER in 8.0f..12.0f)
+        assertTrue(PLAY_BOOKS_HINGE_LIFT_DP in 12.0f..20.0f)
+        assertTrue(PLAY_BOOKS_HINGE_SCALE_BOOST in 0.02f..0.04f)
+        assertTrue(PLAY_BOOKS_CAST_SHADOW_INTENSITY in 0.18f..0.25f)
+
+        assertEquals(0f, computeHingeLiftFactor(0f), 0.0001f)
+        assertEquals(1f, computeHingeLiftFactor(90f), 0.0001f)
+        assertEquals(0f, computeHingeLiftFactor(180f), 0.0001f)
+        assertEquals(0.5f, computeHingeLiftFactor(45f), 0.0001f)
+        assertEquals(0.5f, computeHingeLiftFactor(135f), 0.0001f)
+
+        // Symmetric forward and backward across 90 degrees
+        for (deg in listOf(10f, 25f, 45f, 70f, 85f)) {
+            assertEquals(computeHingeLiftFactor(deg), computeHingeLiftFactor(180f - deg), 0.0001f)
+        }
+        // Monotonic rise 0 -> 90 and monotonic fall 90 -> 180
+        var prev = -1f
+        for (deg in 0..90 step 5) {
+            val v = computeHingeLiftFactor(deg.toFloat())
+            assertTrue("Expected monotonic rise at $deg deg", v >= prev)
+            prev = v
+        }
+        for (deg in 95..180 step 5) {
+            val v = computeHingeLiftFactor(deg.toFloat())
+            assertTrue("Expected monotonic fall at $deg deg", v <= prev)
+            prev = v
+        }
+    }
+
+    @Test
+    fun buildHinge3DMatrix_appliesZLiftAndSubtleScaleWhileKeepingHingeAxisLocked() {
+        val buffers = BookFlipScratchBuffers()
+
+        // Identity at 0 deg with zero lift and 1.0 scale
+        val restMat = buildHinge3DMatrix(
+            buffers = buffers,
+            hingeX = 960f,
+            centerY = 540f,
+            rotateYDeg = 0f,
+            leafWidth = 720f,
+            leafHeight = 1080f,
+            translationZPx = 0f,
+            liftScale = 1f
+        )
+        val restPts = floatArrayOf(960f, 0f, 1680f, 1080f)
+        restMat.mapPoints(restPts)
+        assertEquals(960f, restPts[0], 0.01f)
+        assertEquals(0f, restPts[1], 0.01f)
+        assertEquals(1680f, restPts[2], 0.01f)
+        assertEquals(1080f, restPts[3], 0.01f)
+
+        // Lifted at 45 deg: hinge X stays anchored on 960 while top/bottom lift outward smoothly due to Z lift + scale
+        val liftedMat = buildHinge3DMatrix(
+            buffers = buffers,
+            hingeX = 960f,
+            centerY = 540f,
+            rotateYDeg = 45f,
+            leafWidth = 720f,
+            leafHeight = 1080f,
+            translationZPx = 32f,
+            liftScale = 1.03f
+        )
+        val liftedPts = floatArrayOf(
+            960f, 0f,     // hinge top
+            960f, 1080f,  // hinge bottom
+            1680f, 0f,    // outer top
+            1680f, 1080f  // outer bottom
+        )
+        liftedMat.mapPoints(liftedPts)
+        assertEquals(960f, liftedPts[0], 0.5f)
+        assertEquals(960f, liftedPts[2], 0.5f)
+        assertTrue("Lifted hinge top should rise slightly above 0 due to Z lift + 1.03 scale, got ${liftedPts[1]}", liftedPts[1] < -10f)
+        assertTrue("Lifted hinge bottom should extend slightly below 1080, got ${liftedPts[3]}", liftedPts[3] > 1090f)
+        assertTrue("Outer edge should lift even further toward viewer than hinge, top=${liftedPts[5]} vs hinge=${liftedPts[1]}", liftedPts[5] < liftedPts[1] - 10f)
+    }
+
+    @Test
+    fun wideDoublePage_detectsStrict130AspectAndStandsSoloWithoutSkippingOrDuplicatingPages() {
+        assertEquals(1.3f, SpreadLayoutCalculator.WIDE_SPREAD_ASPECT_THRESHOLD, 0.0001f)
+        assertFalse("1.30 exactly is not strictly greater than 1.3", SpreadLayoutCalculator.isWideSpreadDimensions(1300, 1000))
+        assertFalse("Normal portrait page is not wide", SpreadLayoutCalculator.isWideSpreadDimensions(800, 1200))
+        assertFalse("Slightly wide 1.2 ratio is not a double page", SpreadLayoutCalculator.isWideSpreadDimensions(1200, 1000))
+        assertTrue("1.301 ratio triggers double page", SpreadLayoutCalculator.isWideSpreadDimensions(1301, 1000))
+        assertTrue("Standard 2:1 double page triggers double page", SpreadLayoutCalculator.isWideSpreadDimensions(2400, 1200))
+
+        // Comic LTR: 7 pages (0..6) with wide double-page at index 2
+        // Expected spreads: [0] cover, [1] solo before double, [2] wide solo, [3,4] normal pair resumed, [5,6] normal pair
+        val comicSpreads = SpreadLayoutCalculator.buildSpreads(
+            pageCount = 7,
+            comicType = ComicType.COMIC,
+            widePageIndices = setOf(2)
+        )
+        assertEquals(5, comicSpreads.size)
+        assertEquals(listOf(0), comicSpreads[0].readingOrderPages)
+        assertEquals(listOf(1), comicSpreads[1].readingOrderPages)
+        assertFalse(comicSpreads[1].isWideSinglePage)
+        assertEquals(listOf(2), comicSpreads[2].readingOrderPages)
+        assertTrue(comicSpreads[2].isWideSinglePage)
+        assertEquals(listOf(3, 4), comicSpreads[3].readingOrderPages)
+        assertEquals(3, comicSpreads[3].leftPageIndex)
+        assertEquals(4, comicSpreads[3].rightPageIndex)
+        assertEquals(listOf(5, 6), comicSpreads[4].readingOrderPages)
+        // Every page 0..6 appears exactly once in reading order
+        assertEquals((0 until 7).toList(), comicSpreads.flatMap { it.readingOrderPages })
+
+        // Manga RTL: 7 pages (0..6) with wide double-page at index 3
+        // Expected spreads: [0] cover, [1,2] pair (2|1), [3] wide solo, [4,5] normal pair resumed (5|4), [6] trailing solo
+        val mangaSpreads = SpreadLayoutCalculator.buildSpreads(
+            pageCount = 7,
+            comicType = ComicType.MANGA,
+            widePageIndices = setOf(3)
+        )
+        assertEquals(5, mangaSpreads.size)
+        assertEquals(listOf(0), mangaSpreads[0].readingOrderPages)
+        assertEquals(listOf(1, 2), mangaSpreads[1].readingOrderPages)
+        assertEquals(2, mangaSpreads[1].leftPageIndex)
+        assertEquals(1, mangaSpreads[1].rightPageIndex)
+        assertEquals(listOf(3), mangaSpreads[2].readingOrderPages)
+        assertTrue(mangaSpreads[2].isWideSinglePage)
+        assertEquals(listOf(4, 5), mangaSpreads[3].readingOrderPages)
+        assertEquals(5, mangaSpreads[3].leftPageIndex)
+        assertEquals(4, mangaSpreads[3].rightPageIndex)
+        assertEquals(listOf(6), mangaSpreads[4].readingOrderPages)
+        assertEquals((0 until 7).toList(), mangaSpreads.flatMap { it.readingOrderPages })
     }
 }

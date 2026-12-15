@@ -446,13 +446,28 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        // Check any already-cached neighbor pages so adjacent spreads already reflect wide double pages
+        for (probeIdx in (primaryPage - 2)..(primaryPage + 2)) {
+            if (probeIdx in 0 until session.pageCount) {
+                val cachedProbe = repository.getCachedPageBitmap(session, probeIdx)
+                if (cachedProbe != null && !cachedProbe.isRecycled) {
+                    if (SpreadLayoutCalculator.isWideSpreadDimensions(cachedProbe.width, cachedProbe.height)) {
+                        widePageIndices.add(probeIdx)
+                    } else {
+                        widePageIndices.remove(probeIdx)
+                    }
+                }
+            }
+        }
+
         val allSpreads = SpreadLayoutCalculator.buildSpreads(
             pageCount = session.pageCount,
             comicType = snapshot.comicType,
             widePageIndices = widePageIndices
         )
-        val prevSpread = allSpreads.getOrNull(spread.spreadIndex - 1)
-        val nextSpread = allSpreads.getOrNull(spread.spreadIndex + 1)
+        val resolvedSpread = allSpreads.firstOrNull { primaryPage in it.readingOrderPages } ?: spread
+        val prevSpread = allSpreads.getOrNull(resolvedSpread.spreadIndex - 1)
+        val nextSpread = allSpreads.getOrNull(resolvedSpread.spreadIndex + 1)
         val prevSpreadPriBmp = prevSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
         val prevSpreadSecBmp = prevSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
         val nextSpreadPriBmp = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
@@ -465,8 +480,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val keepNextSec = if (cur.adjacentNextSpread == nextSpread) cur.adjacentNextSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
             cur.copy(
                 isTwoPageSpreadActive = true,
-                activeSpread = spread,
-                spreadSecondaryBitmap = secBmp,
+                activeSpread = resolvedSpread,
+                spreadSecondaryBitmap = if (resolvedSpread.isPaired) secBmp else null,
                 adjacentPrevSpread = prevSpread,
                 adjacentPrevSpreadPrimaryBitmap = prevSpreadPriBmp ?: keepPrevPri,
                 adjacentPrevSpreadSecondaryBitmap = prevSpreadSecBmp ?: keepPrevSec,
@@ -735,6 +750,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 targetHeight = viewportHeightPx,
                 highRes = needHighRes
             )
+            if (SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)) {
+                widePageIndices.add(safePage)
+            } else {
+                widePageIndices.remove(safePage)
+            }
+
             val refreshedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
             val refreshedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
 
@@ -746,12 +767,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false,
                     endOfComicCard = EndOfComicCardState()
                 )
-            }
-
-            if (SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)) {
-                widePageIndices.add(safePage)
-            } else {
-                widePageIndices.remove(safePage)
             }
 
             trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
@@ -984,14 +999,72 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         highRes = useHighRes
                     )
                     if (_uiState.value.currentPage == currentPage) {
+                        val isTargetWide = SpreadLayoutCalculator.isWideSpreadDimensions(decoded.width, decoded.height)
+                        val wideChanged = if (isTargetWide) {
+                            widePageIndices.add(targetPage)
+                        } else {
+                            widePageIndices.remove(targetPage)
+                        }
+
+                        val latestTwoPage = isLandscapeTwoPageActiveNow(_uiState.value.twoPageLandscapeEnabled)
+                        val refreshedSpreads = if (latestTwoPage && wideChanged) {
+                            SpreadLayoutCalculator.buildSpreads(
+                                pageCount = session.pageCount,
+                                comicType = _uiState.value.comicType,
+                                widePageIndices = widePageIndices
+                            )
+                        } else {
+                            allSpreads
+                        }
+                        val resolvedCurSpread = if (latestTwoPage) {
+                            refreshedSpreads.firstOrNull { currentPage in it.readingOrderPages }
+                        } else {
+                            null
+                        }
+                        val resolvedPrevSpread = resolvedCurSpread?.let { refreshedSpreads.getOrNull(it.spreadIndex - 1) }
+                        val resolvedNextSpread = resolvedCurSpread?.let { refreshedSpreads.getOrNull(it.spreadIndex + 1) }
+
                         _uiState.update { cur ->
+                            val nextPrevPri = if (wideChanged) {
+                                resolvedPrevSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                            } else if (targetPage == resolvedPrevSpread?.primaryPageIndex) {
+                                decoded
+                            } else {
+                                cur.adjacentPrevSpreadPrimaryBitmap
+                            }
+                            val nextPrevSec = if (wideChanged) {
+                                resolvedPrevSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                            } else if (targetPage == resolvedPrevSpread?.secondaryPageIndex) {
+                                decoded
+                            } else {
+                                cur.adjacentPrevSpreadSecondaryBitmap
+                            }
+                            val nextNextPri = if (wideChanged) {
+                                resolvedNextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                            } else if (targetPage == resolvedNextSpread?.primaryPageIndex) {
+                                decoded
+                            } else {
+                                cur.adjacentNextSpreadPrimaryBitmap
+                            }
+                            val nextNextSec = if (wideChanged) {
+                                resolvedNextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                            } else if (targetPage == resolvedNextSpread?.secondaryPageIndex) {
+                                decoded
+                            } else {
+                                cur.adjacentNextSpreadSecondaryBitmap
+                            }
+
                             cur.copy(
+                                activeSpread = if (latestTwoPage && wideChanged && resolvedCurSpread != null) resolvedCurSpread else cur.activeSpread,
+                                spreadSecondaryBitmap = if (latestTwoPage && wideChanged && resolvedCurSpread != null && !resolvedCurSpread.isPaired) null else cur.spreadSecondaryBitmap,
                                 adjacentNextBitmap = if (targetPage == currentPage + 1) decoded else cur.adjacentNextBitmap,
                                 adjacentPrevBitmap = if (targetPage == currentPage - 1) decoded else cur.adjacentPrevBitmap,
-                                adjacentPrevSpreadPrimaryBitmap = if (targetPage == prevSpread?.primaryPageIndex) decoded else cur.adjacentPrevSpreadPrimaryBitmap,
-                                adjacentPrevSpreadSecondaryBitmap = if (targetPage == prevSpread?.secondaryPageIndex) decoded else cur.adjacentPrevSpreadSecondaryBitmap,
-                                adjacentNextSpreadPrimaryBitmap = if (targetPage == nextSpread?.primaryPageIndex) decoded else cur.adjacentNextSpreadPrimaryBitmap,
-                                adjacentNextSpreadSecondaryBitmap = if (targetPage == nextSpread?.secondaryPageIndex) decoded else cur.adjacentNextSpreadSecondaryBitmap
+                                adjacentPrevSpread = if (latestTwoPage) resolvedPrevSpread else cur.adjacentPrevSpread,
+                                adjacentPrevSpreadPrimaryBitmap = if (latestTwoPage) nextPrevPri else cur.adjacentPrevSpreadPrimaryBitmap,
+                                adjacentPrevSpreadSecondaryBitmap = if (latestTwoPage) nextPrevSec else cur.adjacentPrevSpreadSecondaryBitmap,
+                                adjacentNextSpread = if (latestTwoPage) resolvedNextSpread else cur.adjacentNextSpread,
+                                adjacentNextSpreadPrimaryBitmap = if (latestTwoPage) nextNextPri else cur.adjacentNextSpreadPrimaryBitmap,
+                                adjacentNextSpreadSecondaryBitmap = if (latestTwoPage) nextNextSec else cur.adjacentNextSpreadSecondaryBitmap
                             )
                         }
                     }

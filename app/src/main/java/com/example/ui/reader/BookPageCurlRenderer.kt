@@ -30,17 +30,32 @@ import kotlin.math.sin
 // Play Books-Style 3D Flat Hinged Page Flip Constants
 // -----------------------------------------------------------------------------
 
-/** Soft 3D camera perspective distance multiplier relative to rotating leaf width. */
-const val PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER = 4.8f
+/** Soft 3D camera perspective distance multiplier relative to rotating leaf width (8..12x). */
+const val PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER = 10.0f
+
+/** Peak Z lift at rotationY = 90 degrees in dp (12..20 dp), returning smoothly to 0 at 0 and 180 deg. */
+const val PLAY_BOOKS_HINGE_LIFT_DP = 16f
+
+/** Peak subtle scale boost at rotationY = 90 degrees (1.0 -> 1.03 -> 1.0, within 1.02..1.04). */
+const val PLAY_BOOKS_HINGE_SCALE_BOOST = 0.03f
 
 /** Attenuated mirrored ink alpha for single-page backside / unpreloaded fallback (0f..1f). */
 const val PLAY_BOOKS_BACKSIDE_INK_ALPHA = 0.62f
 
 /** Maximum directional shading intensity on the rotating leaf at 90 degrees (0f..1f). */
-const val PLAY_BOOKS_LEAF_SHADE_INTENSITY = 0.24f
+const val PLAY_BOOKS_LEAF_SHADE_INTENSITY = 0.22f
 
-/** Maximum cast shadow intensity on the stationary page underneath (0f..1f). */
-const val PLAY_BOOKS_CAST_SHADOW_INTENSITY = 0.34f
+/** Maximum cast shadow alpha on the stationary page underneath at 90 degrees (0.18..0.25). */
+const val PLAY_BOOKS_CAST_SHADOW_INTENSITY = 0.22f
+
+/**
+ * Smooth easeInOut bell curve peaking at 1.0 at rotationY = 90 degrees and easing to 0.0 at 0 and 180 degrees.
+ * Symmetric for forward and backward turns with zero discontinuity across 90 degrees.
+ */
+internal fun computeHingeLiftFactor(angleDeg: Float): Float {
+    val t = (1f - abs(angleDeg.coerceIn(0f, 180f) - 90f) / 90f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
 
 /**
  * Reusable scratch buffers, camera, matrices, and paints for Play Books-style
@@ -190,11 +205,12 @@ private fun updateLinearShaderTransform(
 }
 
 /**
- * Builds a 3D perspective rotation matrix around a vertical hinge line `(hingeX, centerY)`.
+ * Builds a flat 3D perspective rotation matrix around a vertical hinge line `(hingeX, centerY)`
+ * with smooth Z-lift (`translationZPx`) and subtle scale (`liftScale`) peaking at 90 degrees.
  *
- * `rotateYDeg > 0` lifts points to the right of `hingeX` toward the viewer (`-Z`) so the outer
- * edge grows slightly taller in perspective as it swings off the page.
+ * `rotateYDeg > 0` lifts points to the right of `hingeX` toward the viewer (`-Z`).
  * `rotateYDeg < 0` lifts points to the left of `hingeX` toward the viewer (`-Z`).
+ * The leaf remains strictly flat (projective homography preserves collinearity with zero curvature).
  */
 internal fun buildHinge3DMatrix(
     buffers: BookFlipScratchBuffers,
@@ -202,28 +218,32 @@ internal fun buildHinge3DMatrix(
     centerY: Float,
     rotateYDeg: Float,
     leafWidth: Float,
-    leafHeight: Float
+    leafHeight: Float,
+    translationZPx: Float = 0f,
+    liftScale: Float = 1f
 ): Matrix {
     val cameraDepthPx = max(leafWidth * PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER, leafHeight * 2.4f)
         .coerceAtLeast(900f)
     val rad = Math.toRadians(rotateYDeg.toDouble())
     val cosT = cos(rad).toFloat()
     val sinT = sin(rad).toFloat()
+    val s = liftScale.coerceIn(1f, 1.06f)
+    val clampedLiftZ = translationZPx.coerceIn(0f, cameraDepthPx * 0.25f)
 
-    // Exact 3D projective homography for rotating the z=0 plane around the Y axis at (0, 0)
-    // with camera at (0, 0, -cameraDepthPx):
-    //   x' = (x * cosT) / (1 - (sinT / D) * x)
-    //   y' = y / (1 - (sinT / D) * x)
+    // Exact 3D projective homography for a flat rigid plane scaled by s, rotated by rotateYDeg
+    // around the spine (0, 0), and translated toward the camera by clampedLiftZ along -Z:
+    //   x' = (s * cosT * x) / ((1 - liftZ / D) - (s * sinT / D) * x)
+    //   y' = (s * y)        / ((1 - liftZ / D) - (s * sinT / D) * x)
     val m = buffers.matrixValues
-    m[0] = cosT
+    m[0] = s * cosT
     m[1] = 0f
     m[2] = 0f
     m[3] = 0f
-    m[4] = 1f
+    m[4] = s
     m[5] = 0f
-    m[6] = -sinT / cameraDepthPx
+    m[6] = -(s * sinT) / cameraDepthPx
     m[7] = 0f
-    m[8] = 1f
+    m[8] = (1f - clampedLiftZ / cameraDepthPx).coerceAtLeast(0.5f)
 
     buffers.leafMatrix.setValues(m)
     buffers.leafMatrix.preTranslate(-hingeX, -centerY)
@@ -446,6 +466,9 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
 
     val rad = Math.toRadians(angleDeg.toDouble())
     val sinA = sin(rad).toFloat().coerceIn(0f, 1f)
+    val liftFactor = computeHingeLiftFactor(angleDeg)
+    val liftZPx = PLAY_BOOKS_HINGE_LIFT_DP.dp.toPx() * liftFactor
+    val liftScale = 1f + PLAY_BOOKS_HINGE_SCALE_BOOST * liftFactor
 
     // Stationary page sitting underneath on [metrics.left, metrics.right]
     val stationaryUnderneath = if (isAdvancing) afterBitmap else beforeBitmap
@@ -482,24 +505,25 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
                 centerY = metrics.centerY,
                 rotateYDeg = rotateYDeg,
                 leafWidth = metrics.width,
-                leafHeight = metrics.height
+                leafHeight = metrics.height,
+                translationZPx = liftZPx,
+                liftScale = liftScale
             )
 
-            // Probe projected outer edge X for moving drop shadow on the stationary page underneath
+            // Probe projected outer edge X for moving black gradient shadow anchored at the spine
             val outerRawX = if (hingeOnLeft) metrics.right else metrics.left
             buffers.probePoints[0] = outerRawX
             buffers.probePoints[1] = metrics.centerY
             mat.mapPoints(buffers.probePoints)
             val projectedOuterX = buffers.probePoints[0].coerceIn(metrics.left, metrics.right)
 
-            // 3. Soft moving shadow cast onto the uncovered portion of the stationary page underneath
-            if (sinA > 0.01f) {
-                val shadowSpan = (metrics.width * (0.20f + 0.16f * sinA)).coerceAtLeast(24.dp.toPx())
-                val shadowStartX = projectedOuterX
+            // 3. Soft black gradient shadow anchored at spine and following the rotating leaf (alpha 0 -> 0.22 -> 0)
+            if (liftFactor > 0.005f) {
+                val shadowTail = (metrics.width * (0.22f + 0.14f * liftFactor)).coerceAtLeast(24.dp.toPx())
                 val shadowEndX = if (hingeOnLeft) {
-                    (projectedOuterX + shadowSpan).coerceAtMost(metrics.right + 16f)
+                    (projectedOuterX + shadowTail).coerceAtMost(metrics.right + 16f)
                 } else {
-                    (projectedOuterX - shadowSpan).coerceAtLeast(metrics.left - 16f)
+                    (projectedOuterX - shadowTail).coerceAtLeast(metrics.left - 16f)
                 }
                 native.save()
                 buffers.clipRect.set(metrics.left, metrics.top, metrics.right, metrics.bottom)
@@ -507,12 +531,12 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
                 updateLinearShaderTransform(
                     shader = buffers.castShadowShader,
                     matrix = buffers.shaderMatrix,
-                    startX = shadowStartX,
+                    startX = hingeX,
                     startY = metrics.top,
                     endX = shadowEndX,
                     endY = metrics.top
                 )
-                buffers.castShadowPaint.alpha = (255f * (0.25f + 0.75f * sinA)).roundToInt().coerceIn(0, 255)
+                buffers.castShadowPaint.alpha = (255f * liftFactor).roundToInt().coerceIn(0, 255)
                 native.drawRect(metrics.left, metrics.top, metrics.right, metrics.bottom, buffers.castShadowPaint)
                 native.restore()
             }
@@ -591,16 +615,18 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
                     centerY = metrics.centerY,
                     rotateYDeg = rotateYDeg,
                     leafWidth = metrics.width,
-                    leafHeight = metrics.height
+                    leafHeight = metrics.height,
+                    translationZPx = liftZPx,
+                    liftScale = liftScale
                 )
 
                 val backLeft = if (hingeOnLeft) hingeX - metrics.width else hingeX
                 val backRight = backLeft + metrics.width
                 val outerRawX = if (hingeOnLeft) backLeft else backRight
 
-                // Soft cast shadow along the spine onto the stationary page while backside lowers
-                if (sinA > 0.02f) {
-                    val spineShadowW = (metrics.width * 0.14f * sinA).coerceAtLeast(10.dp.toPx())
+                // Soft black gradient shadow anchored at the spine easing back to 0 as leaf lands at 180 deg
+                if (liftFactor > 0.005f) {
+                    val spineShadowW = (metrics.width * (0.16f + 0.14f * liftFactor)).coerceAtLeast(16.dp.toPx())
                     val sEnd = if (hingeOnLeft) hingeX + spineShadowW else hingeX - spineShadowW
                     native.save()
                     buffers.clipRect.set(metrics.left, metrics.top, metrics.right, metrics.bottom)
@@ -613,7 +639,7 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
                         endX = sEnd,
                         endY = metrics.top
                     )
-                    buffers.castShadowPaint.alpha = (255f * 0.45f * sinA).roundToInt().coerceIn(0, 255)
+                    buffers.castShadowPaint.alpha = (255f * liftFactor).roundToInt().coerceIn(0, 255)
                     native.drawRect(metrics.left, metrics.top, metrics.right, metrics.bottom, buffers.castShadowPaint)
                     native.restore()
                 }
@@ -703,6 +729,9 @@ fun DrawScope.drawPlayBooksSpreadFlip(
     val angleDeg = (180f * p).coerceIn(0f, 180f)
     val rad = Math.toRadians(angleDeg.toDouble())
     val sinA = sin(rad).toFloat().coerceIn(0f, 1f)
+    val liftFactor = computeHingeLiftFactor(angleDeg)
+    val liftZPx = PLAY_BOOKS_HINGE_LIFT_DP.dp.toPx() * liftFactor
+    val liftScale = 1f + PLAY_BOOKS_HINGE_SCALE_BOOST * liftFactor
 
     // When movingRightToLeft:
     //   - Leaf starts on RIGHT half (0..90 deg) and lands on LEFT half (90..180 deg)
@@ -792,7 +821,9 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 centerY = metrics.centerY,
                 rotateYDeg = rotateYDeg,
                 leafWidth = halfW,
-                leafHeight = metrics.height
+                leafHeight = metrics.height,
+                translationZPx = liftZPx,
+                liftScale = liftScale
             )
 
             buffers.probePoints[0] = outerRawX
@@ -800,14 +831,13 @@ fun DrawScope.drawPlayBooksSpreadFlip(
             mat.mapPoints(buffers.probePoints)
             val projectedOuterX = buffers.probePoints[0].coerceIn(leafLeft, leafRight)
 
-            // 3. Soft moving shadow cast onto the uncovered starting half underneath
-            if (sinA > 0.01f) {
-                val shadowReach = (halfW * (0.24f + 0.22f * sinA)).coerceAtLeast(22.dp.toPx())
-                val shadowStartX = projectedOuterX
+            // 3. Soft black gradient shadow anchored at the center spine following the lifting leaf (alpha 0 -> 0.22 -> 0)
+            if (liftFactor > 0.005f) {
+                val shadowTail = (halfW * (0.24f + 0.18f * liftFactor)).coerceAtLeast(22.dp.toPx())
                 val shadowEndX = if (leafOnRight) {
-                    (projectedOuterX + shadowReach).coerceAtMost(metrics.right + 12f)
+                    (projectedOuterX + shadowTail).coerceAtMost(metrics.right + 12f)
                 } else {
-                    (projectedOuterX - shadowReach).coerceAtLeast(metrics.left - 12f)
+                    (projectedOuterX - shadowTail).coerceAtLeast(metrics.left - 12f)
                 }
                 native.save()
                 buffers.clipRect.set(leafLeft, metrics.top, leafRight, metrics.bottom)
@@ -815,12 +845,12 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 updateLinearShaderTransform(
                     shader = buffers.castShadowShader,
                     matrix = buffers.shaderMatrix,
-                    startX = shadowStartX,
+                    startX = spineX,
                     startY = metrics.top,
                     endX = shadowEndX,
                     endY = metrics.top
                 )
-                buffers.castShadowPaint.alpha = (255f * (0.20f + 0.80f * sinA)).roundToInt().coerceIn(0, 255)
+                buffers.castShadowPaint.alpha = (255f * liftFactor).roundToInt().coerceIn(0, 255)
                 native.drawRect(leafLeft, metrics.top, leafRight, metrics.bottom, buffers.castShadowPaint)
                 native.restore()
             }
@@ -890,7 +920,9 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 centerY = metrics.centerY,
                 rotateYDeg = rotateYDeg,
                 leafWidth = halfW,
-                leafHeight = metrics.height
+                leafHeight = metrics.height,
+                translationZPx = liftZPx,
+                liftScale = liftScale
             )
 
             buffers.probePoints[0] = outerRawX
@@ -898,14 +930,13 @@ fun DrawScope.drawPlayBooksSpreadFlip(
             mat.mapPoints(buffers.probePoints)
             val projectedOuterX = buffers.probePoints[0].coerceIn(leafLeft, leafRight)
 
-            // 3. Soft moving shadow swept across the stationary opposite page ahead of the descending leaf
-            if (sinA > 0.01f) {
-                val shadowReach = (halfW * (0.24f + 0.22f * sinA)).coerceAtLeast(22.dp.toPx())
-                val shadowStartX = projectedOuterX
+            // 3. Soft black gradient shadow anchored at the center spine sweeping ahead of the descending leaf (alpha 0.22 -> 0)
+            if (liftFactor > 0.005f) {
+                val shadowTail = (halfW * (0.24f + 0.18f * liftFactor)).coerceAtLeast(22.dp.toPx())
                 val shadowEndX = if (landingOnLeft) {
-                    (projectedOuterX - shadowReach).coerceAtLeast(metrics.left - 12f)
+                    (projectedOuterX - shadowTail).coerceAtLeast(metrics.left - 12f)
                 } else {
-                    (projectedOuterX + shadowReach).coerceAtMost(metrics.right + 12f)
+                    (projectedOuterX + shadowTail).coerceAtMost(metrics.right + 12f)
                 }
                 native.save()
                 buffers.clipRect.set(leafLeft, metrics.top, leafRight, metrics.bottom)
@@ -913,12 +944,12 @@ fun DrawScope.drawPlayBooksSpreadFlip(
                 updateLinearShaderTransform(
                     shader = buffers.castShadowShader,
                     matrix = buffers.shaderMatrix,
-                    startX = shadowStartX,
+                    startX = spineX,
                     startY = metrics.top,
                     endX = shadowEndX,
                     endY = metrics.top
                 )
-                buffers.castShadowPaint.alpha = (255f * (0.18f + 0.82f * sinA)).roundToInt().coerceIn(0, 255)
+                buffers.castShadowPaint.alpha = (255f * liftFactor).roundToInt().coerceIn(0, 255)
                 native.drawRect(leafLeft, metrics.top, leafRight, metrics.bottom, buffers.castShadowPaint)
                 native.restore()
             }

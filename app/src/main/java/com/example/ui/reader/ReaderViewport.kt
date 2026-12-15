@@ -369,9 +369,10 @@ fun ReaderViewport(
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
 
-        // Landscape 2-page spread geometry (cover solo on right for Comic / left for Manga; wide double-page solo)
+        // Landscape 2-page spread geometry (cover solo on right for Comic / left for Manga; wide double-page solo unsplit)
+        val currentBitmapIsWide = SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)
         val showTwoPageSlots = isTwoPageSpreadActive && activeSpread != null
-        val isWideSpread = showTwoPageSlots && activeSpread?.isWideSinglePage == true
+        val isWideSpread = isTwoPageSpreadActive && (activeSpread?.isWideSinglePage == true || currentBitmapIsWide)
         val isDualBitmapSpread = showTwoPageSlots && !isWideSpread
 
         val leftSpreadImage = if (isDualBitmapSpread) {
@@ -409,7 +410,10 @@ fun ReaderViewport(
             contentH = bmpH
         }
 
-        val baseScale = if (isNormalFullPageMode) {
+        val baseScale = if (isWideSpread) {
+            // Double-page spreads always occupy both sides centered with ContentScale.Fit
+            min(boxW / contentW, boxH / contentH)
+        } else if (isNormalFullPageMode) {
             when (fullPageFitMode) {
                 FullPageFitMode.FIT_PAGE -> min(boxW / contentW, boxH / contentH)
                 FullPageFitMode.FIT_WIDTH -> boxW / contentW
@@ -1216,44 +1220,8 @@ fun ReaderViewport(
                                 size = Size(gutterW, dstH)
                             )
                         }
-                    } else if (isWideSpread && isNormalFullPageMode) {
-                        // Split wide double-page artwork across left and right halves in Full Page 2-page mode
-                        val halfSrcW = (imageBitmap.width / 2).coerceAtLeast(1)
-                        val rightSrcW = (imageBitmap.width - halfSrcW).coerceAtLeast(1)
-                        val halfDstW = dstW * 0.5f
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(halfSrcW, imageBitmap.height),
-                            dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
-                            dstSize = IntSize(halfDstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                            filterQuality = FilterQuality.High,
-                            colorFilter = activeColorFilter
-                        )
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset(halfSrcW, 0),
-                            srcSize = IntSize(rightSrcW, imageBitmap.height),
-                            dstOffset = IntOffset((dstLeft + halfDstW).roundToInt(), dstTop.roundToInt()),
-                            dstSize = IntSize((dstW - halfDstW).roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                            filterQuality = FilterQuality.High,
-                            colorFilter = activeColorFilter
-                        )
-                        if (!eInkMode) {
-                            val spineX = dstLeft + halfDstW
-                            val gutterW = 10.dp.toPx()
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f), Color.Transparent),
-                                    startX = spineX - gutterW * 0.5f,
-                                    endX = spineX + gutterW * 0.5f
-                                ),
-                                topLeft = Offset(spineX - gutterW * 0.5f, dstTop),
-                                size = Size(gutterW, dstH)
-                            )
-                        }
                     } else {
-                        // Single page OR wide double-page in Panel-by-Panel mode (treated as one single unsplit page)
+                        // Single page OR wide double-page (rendered complete and centered across both sides without splitting)
                         drawImage(
                             image = imageBitmap,
                             srcOffset = IntOffset.Zero,
@@ -1427,7 +1395,9 @@ private fun buildActiveSpreadCurlVisual(
     if (!isTwoPageSpreadActive || activeSpread == null) {
         return SpreadFlipVisual(validPrimary, null, isWideSinglePage = false)
     }
-    if (activeSpread.isWideSinglePage) {
+    if (activeSpread.isWideSinglePage ||
+        (validPrimary != null && SpreadLayoutCalculator.isWideSpreadDimensions(validPrimary.width, validPrimary.height))
+    ) {
         return SpreadFlipVisual(validPrimary, null, isWideSinglePage = true)
     }
     val leftBmp = when {
@@ -1451,7 +1421,9 @@ private fun buildAdjacentSpreadCurlVisual(
     if (spread == null) return null
     val validPrimary = primaryBitmap?.takeIf { !it.isRecycled }
     val validSecondary = secondaryBitmap?.takeIf { !it.isRecycled }
-    if (spread.isWideSinglePage) {
+    if (spread.isWideSinglePage ||
+        (validPrimary != null && SpreadLayoutCalculator.isWideSpreadDimensions(validPrimary.width, validPrimary.height))
+    ) {
         val bmp = validPrimary ?: validSecondary ?: return null
         return SpreadFlipVisual(bmp, null, isWideSinglePage = true)
     }
