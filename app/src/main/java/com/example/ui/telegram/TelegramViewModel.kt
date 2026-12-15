@@ -13,17 +13,22 @@ import com.example.data.telegram.TelegramRawMessage
 import com.example.data.telegram.TelegramSeriesGroup
 import com.example.data.telegram.TelegramGatewayResult
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.Normalizer
+import java.util.Locale
 
 enum class TelegramErrorKind {
     NONE,
     NO_INTERNET,
     INVALID_CODE,
     INVALID_PASSWORD,
+    INVALID_API_ID,
+    INVALID_API_HASH,
     INVALID_CREDENTIALS,
     GENERIC
 }
@@ -41,6 +46,10 @@ data class TelegramUiState(
     val errorDetail: String? = null,
     val groups: List<TelegramGroupInfo> = emptyList(),
     val isLoadingGroups: Boolean = false,
+    val isGroupPickerOpen: Boolean = false,
+    val groupSearchQuery: String = "",
+    val groupSearchResults: List<TelegramGroupInfo>? = null,
+    val isSearchingGroups: Boolean = false,
     val selectedChatId: Long? = null,
     val selectedChatTitle: String? = null,
     val seriesGroups: List<TelegramSeriesGroup> = emptyList(),
@@ -66,6 +75,7 @@ class TelegramViewModel @JvmOverloads constructor(
     private var gatewayInstance: TelegramClientGateway? = null
     private var gatewayObserverJob: Job? = null
     private var historyLoadJob: Job? = null
+    private var groupSearchJob: Job? = null
 
     private val rawMessagesById = LinkedHashMap<Long, TelegramRawMessage>()
     private var oldestFetchedMessageId: Long = 0L
@@ -101,8 +111,16 @@ class TelegramViewModel @JvmOverloads constructor(
             launch {
                 created.authState.collect { auth ->
                     _uiState.update { cur ->
+                        val effectiveAuth = if (
+                            auth is TelegramAuthState.Connecting &&
+                            cur.authState is TelegramAuthState.Connected
+                        ) {
+                            cur.authState
+                        } else {
+                            auth
+                        }
                         cur.copy(
-                            authState = auth,
+                            authState = effectiveAuth,
                             isSubmittingCode = false,
                             authCodeInput = if (auth is TelegramAuthState.Connected) "" else cur.authCodeInput,
                             passwordInput = if (auth is TelegramAuthState.Connected) "" else cur.passwordInput
@@ -111,6 +129,10 @@ class TelegramViewModel @JvmOverloads constructor(
                     if (auth is TelegramAuthState.Connected) {
                         store.saveSessionAuthorized(auth.userName)
                         loadPrivateGroupsInternal(autoSelectIfUnset = true)
+                        val activeQuery = _uiState.value.groupSearchQuery.trim()
+                        if (_uiState.value.isGroupPickerOpen && activeQuery.isNotEmpty()) {
+                            runLiveGroupSearch(activeQuery, debounceMs = 0L)
+                        }
                     }
                 }
             }
@@ -132,8 +154,7 @@ class TelegramViewModel @JvmOverloads constructor(
     }
 
     fun onApiIdChange(value: String) {
-        val filtered = value.filter { it.isDigit() }
-        _uiState.update { it.copy(apiIdInput = filtered, errorKind = TelegramErrorKind.NONE, errorDetail = null) }
+        _uiState.update { it.copy(apiIdInput = value, errorKind = TelegramErrorKind.NONE, errorDetail = null) }
     }
 
     fun onApiHashChange(value: String) {
@@ -158,11 +179,43 @@ class TelegramViewModel @JvmOverloads constructor(
 
     fun connect() {
         val state = _uiState.value
-        val apiIdInt = state.apiIdInput.trim().toIntOrNull()
-        val apiHash = state.apiHashInput.trim()
-        val phone = state.phoneNumberInput.trim()
+        val rawApiId = state.apiIdInput
+        if (rawApiId.isEmpty() || !rawApiId.all { it.isDigit() }) {
+            _uiState.update {
+                it.copy(
+                    errorKind = TelegramErrorKind.INVALID_API_ID,
+                    errorDetail = null
+                )
+            }
+            return
+        }
+        val apiIdInt = rawApiId.toIntOrNull()
+        if (apiIdInt == null || apiIdInt <= 0) {
+            _uiState.update {
+                it.copy(
+                    errorKind = TelegramErrorKind.INVALID_API_ID,
+                    errorDetail = null
+                )
+            }
+            return
+        }
 
-        if (apiIdInt == null || apiIdInt <= 0 || apiHash.isEmpty() || phone.isEmpty()) {
+        val apiHash = state.apiHashInput.trim()
+        if (apiHash != state.apiHashInput) {
+            _uiState.update { it.copy(apiHashInput = apiHash) }
+        }
+        if (apiHash.length != 32 || apiHash.any { it.isWhitespace() }) {
+            _uiState.update {
+                it.copy(
+                    errorKind = TelegramErrorKind.INVALID_API_HASH,
+                    errorDetail = null
+                )
+            }
+            return
+        }
+
+        val phone = state.phoneNumberInput.trim()
+        if (phone.isEmpty()) {
             _uiState.update {
                 it.copy(
                     errorKind = TelegramErrorKind.INVALID_CREDENTIALS,
@@ -172,8 +225,8 @@ class TelegramViewModel @JvmOverloads constructor(
             return
         }
 
-        // Persist encrypted credentials immediately so invalid codes never wipe them
-        store.saveCredentials(state.apiIdInput.trim(), apiHash, phone)
+        // Persist trimmed & encrypted credentials immediately so invalid codes never wipe them
+        store.saveCredentials(rawApiId.trim(), apiHash, phone)
 
         val gw = getOrCreateGateway()
         if (!gw.isNetworkAvailable()) {
@@ -332,6 +385,10 @@ class TelegramViewModel @JvmOverloads constructor(
                     isSubmittingCode = false,
                     groups = emptyList(),
                     isLoadingGroups = false,
+                    isGroupPickerOpen = false,
+                    groupSearchQuery = "",
+                    groupSearchResults = null,
+                    isSearchingGroups = false,
                     selectedChatId = null,
                     selectedChatTitle = null,
                     seriesGroups = emptyList(),
@@ -373,6 +430,171 @@ class TelegramViewModel @JvmOverloads constructor(
                 val chatId = _uiState.value.selectedChatId
                 if (chatId != null && hasInitializedHistoryForChatId != chatId) {
                     loadInitialHistory(chatId)
+                }
+            }
+        }
+    }
+
+    fun openGroupPicker() {
+        groupSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isGroupPickerOpen = true,
+                groupSearchQuery = "",
+                groupSearchResults = null,
+                isSearchingGroups = false,
+                errorKind = TelegramErrorKind.NONE,
+                errorDetail = null
+            )
+        }
+        val gw = getOrCreateGateway()
+        if (!gw.isNetworkAvailable()) {
+            _uiState.update { it.copy(errorKind = TelegramErrorKind.NO_INTERNET, errorDetail = null) }
+            return
+        }
+        viewModelScope.launch {
+            if (gw.authState.value !is TelegramAuthState.Connected) {
+                val saved = store.readCredentials()
+                val apiIdInt = saved.apiId.toIntOrNull()
+                if (saved.isSessionAuthorized && apiIdInt != null && saved.apiHash.isNotBlank()) {
+                    _uiState.update { it.copy(isLoadingGroups = true) }
+                    gw.resumeExistingSession(apiIdInt, saved.apiHash, store.getOrCreateDatabaseEncryptionKey())
+                }
+                return@launch
+            }
+            loadPrivateGroupsInternal(autoSelectIfUnset = false)
+        }
+    }
+
+    fun closeGroupPicker() {
+        groupSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isGroupPickerOpen = false,
+                groupSearchQuery = "",
+                groupSearchResults = null,
+                isSearchingGroups = false
+            )
+        }
+    }
+
+    fun onGroupSearchQueryChange(query: String) {
+        _uiState.update {
+            it.copy(
+                groupSearchQuery = query,
+                errorKind = TelegramErrorKind.NONE,
+                errorDetail = null
+            )
+        }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            groupSearchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    groupSearchResults = null,
+                    isSearchingGroups = false
+                )
+            }
+            return
+        }
+        runLiveGroupSearch(trimmed, debounceMs = GROUP_SEARCH_DEBOUNCE_MS)
+    }
+
+    fun selectGroupFromPicker(group: TelegramGroupInfo) {
+        selectGroup(group)
+        closeGroupPicker()
+    }
+
+    private fun runLiveGroupSearch(trimmedQuery: String, debounceMs: Long) {
+        val gw = getOrCreateGateway()
+        if (!gw.isNetworkAvailable()) {
+            _uiState.update {
+                it.copy(
+                    isSearchingGroups = false,
+                    errorKind = TelegramErrorKind.NO_INTERNET,
+                    errorDetail = null
+                )
+            }
+            return
+        }
+        groupSearchJob?.cancel()
+        groupSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingGroups = true) }
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            if (gw.authState.value !is TelegramAuthState.Connected) {
+                val saved = store.readCredentials()
+                val apiIdInt = saved.apiId.toIntOrNull()
+                if (saved.isSessionAuthorized && apiIdInt != null && saved.apiHash.isNotBlank()) {
+                    gw.resumeExistingSession(apiIdInt, saved.apiHash, store.getOrCreateDatabaseEncryptionKey())
+                }
+                return@launch
+            }
+
+            val normalizedQuery = normalizeGroupSearchKey(trimmedQuery)
+            val localMatches = _uiState.value.groups.filter {
+                normalizeGroupSearchKey(it.title).contains(normalizedQuery)
+            }
+
+            when (val res = gw.searchGroups(trimmedQuery)) {
+                is TelegramGatewayResult.Success -> {
+                    val mergedById = LinkedHashMap<Long, TelegramGroupInfo>()
+                    for (g in localMatches) {
+                        mergedById[g.chatId] = g
+                    }
+                    for (g in res.data) {
+                        mergedById[g.chatId] = g
+                    }
+                    val sorted = mergedById.values.sortedWith(
+                        compareBy<TelegramGroupInfo> { normalizeGroupSearchKey(it.title) }
+                            .thenBy { it.title.lowercase(Locale.ROOT) }
+                            .thenBy { it.chatId }
+                    )
+                    // Also cache any newly discovered chats into the loaded groups list
+                    val allById = LinkedHashMap<Long, TelegramGroupInfo>()
+                    for (g in _uiState.value.groups) allById[g.chatId] = g
+                    for (g in res.data) allById[g.chatId] = g
+                    val updatedAll = allById.values.sortedWith(
+                        compareBy<TelegramGroupInfo> { normalizeGroupSearchKey(it.title) }
+                            .thenBy { it.title.lowercase(Locale.ROOT) }
+                            .thenBy { it.chatId }
+                    )
+                    _uiState.update {
+                        it.copy(
+                            groups = updatedAll,
+                            groupSearchResults = sorted,
+                            isSearchingGroups = false
+                        )
+                    }
+                }
+                TelegramGatewayResult.NoInternet -> {
+                    _uiState.update {
+                        it.copy(
+                            groupSearchResults = localMatches,
+                            isSearchingGroups = false,
+                            errorKind = TelegramErrorKind.NO_INTERNET,
+                            errorDetail = null
+                        )
+                    }
+                }
+                is TelegramGatewayResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            groupSearchResults = localMatches,
+                            isSearchingGroups = false,
+                            errorKind = TelegramErrorKind.GENERIC,
+                            errorDetail = res.message.takeIf { m -> m.isNotBlank() }
+                        )
+                    }
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            groupSearchResults = localMatches,
+                            isSearchingGroups = false
+                        )
+                    }
                 }
             }
         }
@@ -532,14 +754,18 @@ class TelegramViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(isLoadingGroups = true) }
         when (val res = gw.loadPrivateGroups()) {
             is TelegramGatewayResult.Success -> {
-                val groups = res.data
+                val groups = res.data.sortedWith(
+                    compareBy<TelegramGroupInfo> { normalizeGroupSearchKey(it.title) }
+                        .thenBy { it.title.lowercase(Locale.ROOT) }
+                        .thenBy { it.chatId }
+                )
                 val currentSelectedId = _uiState.value.selectedChatId
                 val matchingCurrent = groups.firstOrNull { it.chatId == currentSelectedId }
                 val defaultPick = when {
                     matchingCurrent != null -> matchingCurrent
                     autoSelectIfUnset -> groups.firstOrNull {
-                        it.title.equals(TdLibClientGateway.DEFAULT_GROUP_NAME, ignoreCase = true)
-                    } ?: groups.firstOrNull()
+                        normalizeGroupSearchKey(it.title) == normalizeGroupSearchKey(TdLibClientGateway.DEFAULT_GROUP_NAME)
+                    }
                     else -> null
                 }
                 if (defaultPick != null) {
@@ -645,5 +871,12 @@ class TelegramViewModel @JvmOverloads constructor(
 
     companion object {
         const val HISTORY_BATCH_SIZE = 50
+        private const val GROUP_SEARCH_DEBOUNCE_MS = 200L
+        private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+        internal fun normalizeGroupSearchKey(value: String): String {
+            val decomposed = Normalizer.normalize(value, Normalizer.Form.NFD)
+            return DIACRITICS_REGEX.replace(decomposed, "").lowercase(Locale.ROOT).trim()
+        }
     }
 }

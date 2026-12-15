@@ -1124,6 +1124,8 @@
     <string name="telegram_error_no_internet">Sin conexión, revisa tu internet</string>
     <string name="telegram_error_invalid_code">Código incorrecto, inténtalo de nuevo</string>
     <string name="telegram_error_invalid_password">Contraseña incorrecta, inténtalo de nuevo</string>
+    <string name="telegram_error_invalid_api_id">El api_id debe ser solo números, sin espacios</string>
+    <string name="telegram_error_invalid_api_hash">El api_hash está incompleto, cópialo de nuevo de my.telegram.org</string>
     <string name="telegram_error_invalid_credentials">Ingresa un api_id numérico, un api_hash y un número de teléfono válidos.</string>
     <string name="telegram_error_generic">Error de Telegram: %1$s</string>
     <string name="telegram_error_generic_fallback">No se pudo completar la solicitud de Telegram.</string>
@@ -1154,4 +1156,14 @@
     <string name="telegram_files_retry">Reintentar</string>
     <string name="telegram_group_picker_title">Elegir grupo privado</string>
     <string name="telegram_group_picker_close">Cerrar</string>
+    <string name="telegram_choose_group_button">Elegir grupo</string>
+    <string name="telegram_group_none">Ninguno</string>
+    <string name="telegram_group_search_placeholder">Buscar grupo o canal...</string>
+    <string name="telegram_group_search_clear">Limpiar búsqueda</string>
+    <string name="telegram_groups_count">%1$d grupos y canales</string>
+    <string name="telegram_groups_count_single">1 grupo o canal</string>
+    <string name="telegram_group_members_single">1 miembro</string>
+    <string name="telegram_groups_searching">Buscando en Telegram…</string>
+    <string name="telegram_group_not_found">No se encontró \'%1$s\'. Revisa que el grupo exista en tu cuenta de Telegram y que no esté archivado</string>
+    <string name="telegram_group_picker_cancel">Cancelar</string>
 </resources>

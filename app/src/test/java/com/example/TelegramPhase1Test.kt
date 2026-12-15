@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.example.ui.telegram.TelegramFloatingGroupPickerDialog
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.telegram.EncryptedTelegramStore
 import com.example.data.telegram.TelegramAuthState
@@ -294,19 +295,78 @@ class TelegramPhase1Test {
         assertEquals(1, viewModel.uiState.value.seriesGroups.size)
         assertEquals(2, viewModel.uiState.value.seriesGroups.first().files.size)
 
-        // Disconnect logs out and resets state
+        // Disconnect logs out and resets state while keeping api_id & api_hash saved
         viewModel.disconnect()
         Shadows.shadowOf(app.mainLooper).idle()
         assertEquals(TelegramAuthState.Disconnected, viewModel.uiState.value.authState)
         assertTrue(fakeGateway.disconnectCalled)
         assertNull(viewModel.uiState.value.selectedChatId)
+        assertEquals("123456", viewModel.uiState.value.apiIdInput)
+        assertEquals("0123456789abcdef0123456789abcdef", viewModel.uiState.value.apiHashInput)
+        assertEquals("123456", store.readCredentials().apiId)
+        assertEquals("0123456789abcdef0123456789abcdef", store.readCredentials().apiHash)
+
+        // Reconnecting after disconnect reaches WaitingCode cleanly without error
+        viewModel.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(viewModel.uiState.value.authState is TelegramAuthState.WaitingCode)
+        assertEquals(TelegramErrorKind.NONE, viewModel.uiState.value.errorKind)
     }
 
     @Test
-    fun `telegram settings section renders disconnected and connected states with group selector`() {
-        var openFilesClicks = 0
-        var selectedGroup: TelegramGroupInfo? = null
+    fun `connect validates api_id digits without spaces and 32-char trimmed api_hash before calling TDLib`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences(EncryptedTelegramStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val store = EncryptedTelegramStore(app)
+        val fakeGateway = FakeTelegramGateway()
+        var gatewayCreatedCount = 0
 
+        val viewModel = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = {
+                gatewayCreatedCount++
+                fakeGateway
+            }
+        )
+
+        // 1. api_id with space -> INVALID_API_ID, TDLib never created
+        viewModel.onApiIdChange("123 456")
+        viewModel.onApiHashChange("0123456789abcdef0123456789abcdef")
+        viewModel.onPhoneNumberChange("+525511223344")
+        viewModel.connect()
+        assertEquals(TelegramErrorKind.INVALID_API_ID, viewModel.uiState.value.errorKind)
+        assertEquals(0, gatewayCreatedCount)
+
+        // 2. api_id with letters -> INVALID_API_ID, TDLib never created
+        viewModel.onApiIdChange("1234ab")
+        viewModel.connect()
+        assertEquals(TelegramErrorKind.INVALID_API_ID, viewModel.uiState.value.errorKind)
+        assertEquals(0, gatewayCreatedCount)
+
+        // 3. Incomplete api_hash (< 32 chars) -> INVALID_API_HASH, TDLib never created
+        viewModel.onApiIdChange("123456")
+        viewModel.onApiHashChange("short_hash_123")
+        viewModel.connect()
+        assertEquals(TelegramErrorKind.INVALID_API_HASH, viewModel.uiState.value.errorKind)
+        assertEquals(0, gatewayCreatedCount)
+
+        // 4. Valid api_id + 32-char api_hash with outer whitespace -> trimmed & reaches WaitingCode
+        viewModel.onApiHashChange("  0123456789abcdef0123456789abcdef  ")
+        viewModel.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(1, gatewayCreatedCount)
+        assertEquals("0123456789abcdef0123456789abcdef", viewModel.uiState.value.apiHashInput)
+        assertEquals(TelegramErrorKind.NONE, viewModel.uiState.value.errorKind)
+        assertTrue(viewModel.uiState.value.authState is TelegramAuthState.WaitingCode)
+    }
+
+    @Test
+    fun `telegram settings section stays compact when connected and opens floating group picker`() {
+        var openPickerClicks = 0
+        var openFilesClicks = 0
+
+        // Connected WITHOUT a selected group: must show None and hide "View Telegram files"
         composeRule.setContent {
             MaterialTheme {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -314,14 +374,14 @@ class TelegramPhase1Test {
                         state = TelegramUiState(
                             authState = TelegramAuthState.Connected("Maria"),
                             groups = listOf(
-                                TelegramGroupInfo(-1001L, "Random Chat", 4, false),
-                                TelegramGroupInfo(-1002L, "Comics", 12, false)
+                                TelegramGroupInfo(-1001L, "Emojis Ari", 4, false),
+                                TelegramGroupInfo(-1002L, "Comics", 1, false)
                             ),
-                            selectedChatId = -1002L,
-                            selectedChatTitle = "Comics"
+                            selectedChatId = null,
+                            selectedChatTitle = null
                         ),
                         actions = TelegramSettingsActions(
-                            onSelectGroup = { selectedGroup = it },
+                            onOpenGroupPicker = { openPickerClicks++ },
                             onOpenTelegramFiles = { openFilesClicks++ }
                         ),
                         eInkMode = false,
@@ -333,15 +393,120 @@ class TelegramPhase1Test {
 
         composeRule.onNodeWithTag("settings_telegram_section").assertIsDisplayed()
         composeRule.onNodeWithTag("telegram_connection_status").assertIsDisplayed()
-        composeRule.onNodeWithTag("telegram_my_org_link").assertIsDisplayed()
-        composeRule.onNodeWithTag("telegram_group_item_-1002").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("telegram_group_item_-1001").performScrollTo().performClick()
-        assertNotNull(selectedGroup)
-        assertEquals(-1001L, selectedGroup?.chatId)
-
-        composeRule.onNodeWithTag("telegram_view_files_button").performScrollTo().performClick()
-        assertEquals(1, openFilesClicks)
+        composeRule.onNodeWithTag("telegram_selected_group_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_choose_group_button").performClick()
+        assertEquals(1, openPickerClicks)
+        // Inline group list & refresh button must NOT exist in Settings
+        composeRule.onNodeWithTag("telegram_groups_list").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_refresh_groups_button").assertDoesNotExist()
+        // View files button hidden until a group is selected
+        composeRule.onNodeWithTag("telegram_view_files_button").assertDoesNotExist()
         composeRule.onNodeWithTag("telegram_disconnect_button").performScrollTo().assertIsDisplayed()
+        assertEquals(0, openFilesClicks)
+    }
+
+    @Test
+    fun `floating group picker searches live via Telegram selects 1-member Comics group and handles not-found without closing`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences(EncryptedTelegramStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val store = EncryptedTelegramStore(app)
+        val fakeGateway = FakeTelegramGateway().apply {
+            // Simulate GetChats returning only 3 unrelated groups while SearchChats finds 1-member "Comics"
+            initialGroups = listOf(
+                TelegramGroupInfo(-2001L, "Paso a paso", 8, false),
+                TelegramGroupInfo(-2002L, "Emojis Ari", 4, false),
+                TelegramGroupInfo(-2003L, "Emojis Chavis", 3, false)
+            )
+            serverOnlySearchGroups = listOf(
+                TelegramGroupInfo(-2099L, "Comics", 1, false)
+            )
+        }
+        val viewModel = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = { fakeGateway }
+        )
+
+        // Connect first
+        viewModel.onApiIdChange("123456")
+        viewModel.onApiHashChange("0123456789abcdef0123456789abcdef")
+        viewModel.onPhoneNumberChange("+525511223344")
+        viewModel.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        viewModel.onAuthCodeChange("54321")
+        viewModel.submitAuthCode()
+        Shadows.shadowOf(app.mainLooper).idle()
+
+        // Comics wasn't in initialGroups -> no random group should be auto-selected
+        assertNull(viewModel.uiState.value.selectedChatId)
+        // Groups must be sorted A-Z
+        assertEquals(
+            listOf("Emojis Ari", "Emojis Chavis", "Paso a paso"),
+            viewModel.uiState.value.groups.map { it.title }
+        )
+
+        // Open floating group picker
+        viewModel.openGroupPicker()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(viewModel.uiState.value.isGroupPickerOpen)
+
+        // Search with accent ("Cómics") -> real Telegram search finds 1-member "Comics"
+        viewModel.onGroupSearchQueryChange("Cómics")
+        Shadows.shadowOf(app.mainLooper).idleFor(java.time.Duration.ofMillis(300))
+        assertEquals(1, fakeGateway.searchCallCount)
+        val results = viewModel.uiState.value.groupSearchResults
+        assertNotNull(results)
+        assertEquals(1, results?.size)
+        assertEquals("Comics", results?.first()?.title)
+        assertEquals(1, results?.first()?.memberCount)
+
+        // Searching something missing returns empty list and keeps modal open
+        viewModel.onGroupSearchQueryChange("Inexistente")
+        Shadows.shadowOf(app.mainLooper).idleFor(java.time.Duration.ofMillis(300))
+        assertTrue(viewModel.uiState.value.isGroupPickerOpen)
+        assertEquals(0, viewModel.uiState.value.groupSearchResults?.size)
+
+        // Selecting Comics saves chat_id, updates title, and closes modal
+        viewModel.selectGroupFromPicker(TelegramGroupInfo(-2099L, "Comics", 1, false))
+        assertFalse(viewModel.uiState.value.isGroupPickerOpen)
+        assertEquals(-2099L, viewModel.uiState.value.selectedChatId)
+        assertEquals("Comics", viewModel.uiState.value.selectedChatTitle)
+    }
+
+    @Test
+    fun `floating group picker modal UI shows count search 1-member Comics not-found text and Cancel`() {
+        var picked: TelegramGroupInfo? = null
+        var cancelled = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                TelegramFloatingGroupPickerDialog(
+                    state = TelegramUiState(
+                        authState = TelegramAuthState.Connected("Maria"),
+                        isGroupPickerOpen = true,
+                        groupSearchQuery = "",
+                        groups = listOf(
+                            TelegramGroupInfo(-2099L, "Comics", 1, false),
+                            TelegramGroupInfo(-2002L, "Emojis Ari", 4, false)
+                        )
+                    ),
+                    eInkMode = false,
+                    onSearchQueryChange = {},
+                    onSelectGroup = { picked = it },
+                    onDismiss = { cancelled++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_group_picker_modal").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_group_picker_count").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_group_search_input").assertIsDisplayed()
+        composeRule.onNodeWithText("Comics").assertIsDisplayed()
+        composeRule.onNodeWithText("1 member").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_group_item_-2099").performClick()
+        assertEquals(-2099L, picked?.chatId)
+        composeRule.onNodeWithTag("telegram_picker_cancel_button").performClick()
+        assertEquals(1, cancelled)
     }
 
     @Test
@@ -427,6 +592,12 @@ class TelegramPhase1Test {
         var online: Boolean = true
         var nextCodeResult: TelegramGatewayResult<Unit> = TelegramGatewayResult.Success(Unit)
         var disconnectCalled: Boolean = false
+        var searchCallCount: Int = 0
+        var initialGroups: List<TelegramGroupInfo> = listOf(
+            TelegramGroupInfo(-1001L, "Family", 5, false),
+            TelegramGroupInfo(-1002L, "Comics", 14, false)
+        )
+        var serverOnlySearchGroups: List<TelegramGroupInfo> = emptyList()
 
         override fun isNetworkAvailable(): Boolean = online
 
@@ -473,12 +644,18 @@ class TelegramPhase1Test {
 
         override suspend fun loadPrivateGroups(): TelegramGatewayResult<List<TelegramGroupInfo>> {
             if (!online) return TelegramGatewayResult.NoInternet
-            return TelegramGatewayResult.Success(
-                listOf(
-                    TelegramGroupInfo(-1001L, "Family", 5, false),
-                    TelegramGroupInfo(-1002L, "Comics", 14, false)
-                )
-            )
+            return TelegramGatewayResult.Success(initialGroups)
+        }
+
+        override suspend fun searchGroups(query: String): TelegramGatewayResult<List<TelegramGroupInfo>> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            searchCallCount++
+            val norm = TelegramViewModel.normalizeGroupSearchKey(query)
+            val combined = (initialGroups + serverOnlySearchGroups).distinctBy { it.chatId }
+            val matches = combined.filter {
+                TelegramViewModel.normalizeGroupSearchKey(it.title).contains(norm)
+            }
+            return TelegramGatewayResult.Success(matches)
         }
 
         override suspend fun loadChatHistoryBatch(

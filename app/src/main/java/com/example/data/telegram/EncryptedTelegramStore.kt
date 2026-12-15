@@ -103,9 +103,9 @@ class EncryptedTelegramStore(
 
     fun readCredentials(): TelegramStoredCredentials = synchronized(lock) {
         TelegramStoredCredentials(
-            apiId = readEncrypted(KEY_API_ID).orEmpty(),
-            apiHash = readEncrypted(KEY_API_HASH).orEmpty(),
-            phoneNumber = readEncrypted(KEY_PHONE_NUMBER).orEmpty(),
+            apiId = readEncrypted(KEY_API_ID)?.trim().orEmpty(),
+            apiHash = readEncrypted(KEY_API_HASH)?.trim().orEmpty(),
+            phoneNumber = readEncrypted(KEY_PHONE_NUMBER)?.trim().orEmpty(),
             selectedChatId = readEncrypted(KEY_SELECTED_CHAT_ID)?.toLongOrNull(),
             selectedChatTitle = readEncrypted(KEY_SELECTED_CHAT_TITLE),
             connectedUserName = readEncrypted(KEY_CONNECTED_USER_NAME),

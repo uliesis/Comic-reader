@@ -107,6 +107,10 @@ fun PanelFlowNavHost(
             onDisconnect = telegramViewModel::disconnect,
             onRefreshGroups = telegramViewModel::refreshPrivateGroups,
             onSelectGroup = telegramViewModel::selectGroup,
+            onOpenGroupPicker = telegramViewModel::openGroupPicker,
+            onCloseGroupPicker = telegramViewModel::closeGroupPicker,
+            onGroupSearchQueryChange = telegramViewModel::onGroupSearchQueryChange,
+            onSelectGroupFromPicker = telegramViewModel::selectGroupFromPicker,
             onOpenTelegramFiles = { navController.navigate(Routes.TELEGRAM) }
         )
     }

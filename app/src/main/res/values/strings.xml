@@ -1124,6 +1124,8 @@
     <string name="telegram_error_no_internet">No connection, check your internet</string>
     <string name="telegram_error_invalid_code">Incorrect code, please try again</string>
     <string name="telegram_error_invalid_password">Incorrect password, please try again</string>
+    <string name="telegram_error_invalid_api_id">api_id must contain only numbers, without spaces</string>
+    <string name="telegram_error_invalid_api_hash">api_hash is incomplete, copy it again from my.telegram.org</string>
     <string name="telegram_error_invalid_credentials">Enter a valid numeric api_id, api_hash, and phone number.</string>
     <string name="telegram_error_generic">Telegram error: %1$s</string>
     <string name="telegram_error_generic_fallback">Could not complete the Telegram request.</string>
@@ -1154,4 +1156,14 @@
     <string name="telegram_files_retry">Retry</string>
     <string name="telegram_group_picker_title">Choose a private group</string>
     <string name="telegram_group_picker_close">Close</string>
+    <string name="telegram_choose_group_button">Choose group</string>
+    <string name="telegram_group_none">None</string>
+    <string name="telegram_group_search_placeholder">Search group or channel...</string>
+    <string name="telegram_group_search_clear">Clear search</string>
+    <string name="telegram_groups_count">%1$d groups and channels</string>
+    <string name="telegram_groups_count_single">1 group or channel</string>
+    <string name="telegram_group_members_single">1 member</string>
+    <string name="telegram_groups_searching">Searching in Telegram…</string>
+    <string name="telegram_group_not_found">Could not find \'%1$s\'. Check that the group exists in your Telegram account and is not archived</string>
+    <string name="telegram_group_picker_cancel">Cancel</string>
 </resources>
