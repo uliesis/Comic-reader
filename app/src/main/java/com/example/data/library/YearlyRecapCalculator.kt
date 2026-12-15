@@ -47,6 +47,19 @@ data class YearlyRecapData(
     val unlockedAchievements: List<ReadingAchievementId> = emptyList()
 )
 
+@Immutable
+data class MonthlyRecapData(
+    val yearMonth: String,
+    val hasData: Boolean = false,
+    val finishedComics: Int = 0,
+    val pagesRead: Int = 0,
+    val minutesRead: Int = 0,
+    val topSeries: YearlyTopSeries? = null,
+    val bestDay: YearlyBestDay? = null,
+    val longestStreakDays: Int = 0,
+    val unlockedAchievements: List<ReadingAchievementId> = emptyList()
+)
+
 object YearlyRecapCalculator {
 
     private val englishFullMonths = arrayOf(
@@ -63,11 +76,25 @@ object YearlyRecapCalculator {
         return Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.YEAR)
     }
 
+    fun currentYearMonth(nowMs: Long = System.currentTimeMillis()): String {
+        return ReadingStatsCalculator.formatYearMonth(nowMs)
+    }
+
     fun formatFullMonthName(monthNumber: Int, language: AppLanguage): String {
         val idx = (monthNumber - 1).coerceIn(0, 11)
         return when (language) {
             AppLanguage.SPANISH -> spanishFullMonths[idx]
             AppLanguage.ENGLISH -> englishFullMonths[idx]
+        }
+    }
+
+    fun formatFullMonthYear(yearMonth: String, language: AppLanguage): String {
+        val parsed = parseYearMonth(yearMonth) ?: return yearMonth
+        val (year, month) = parsed
+        val monthName = formatFullMonthName(month, language)
+        return when (language) {
+            AppLanguage.SPANISH -> "${monthName.lowercase(Locale.ROOT)} $year"
+            AppLanguage.ENGLISH -> "$monthName $year"
         }
     }
 
@@ -96,6 +123,33 @@ object YearlyRecapCalculator {
         }
         years.add(currentYear(nowMs))
         return years.sorted()
+    }
+
+    fun computeSelectableMonths(
+        history: List<ReadingHistoryEntity>,
+        dailyStats: List<ReadingDailyStatsEntity>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val months = HashSet<String>()
+        for (day in dailyStats) {
+            if (day.pagesRead > 0 || day.readingTimeMs > 0L) {
+                parseYearMonthFromKey(day.yearMonth)?.let { months.add(it) }
+                parseYearMonthFromKey(day.dayKey)?.let { months.add(it) }
+            }
+        }
+        for (item in history) {
+            val hasActivity = item.isFinished || item.pagesRead > 0 || item.readingTimeMs > 0L
+            if (!hasActivity) continue
+            if (item.lastReadAt > 0L) {
+                months.add(yearMonthOfTimestamp(item.lastReadAt))
+            }
+            val finTs = item.finishedAt
+            if (item.isFinished && finTs != null && finTs > 0L) {
+                months.add(yearMonthOfTimestamp(finTs))
+            }
+        }
+        months.add(currentYearMonth(nowMs))
+        return months.sorted()
     }
 
     fun computeRecapForYear(
@@ -153,9 +207,13 @@ object YearlyRecapCalculator {
         }
 
         val bestMonth = computeBestMonth(year, dailyForYear, historyForYear)
-        val bestDay = computeBestDay(year, dailyForYear, historyForYear)
-        val longestStreak = computeLongestStreakInYear(year, dailyForYear, historyForYear)
-        val topSeries = computeTopSeriesForYear(historyForYear, books)
+        val bestDay = computeBestDayForPrefix(yearPrefix, dailyForYear, historyForYear) {
+            yearOfTimestamp(it) == year
+        }
+        val longestStreak = computeLongestStreakForPrefix(yearPrefix, dailyForYear, historyForYear) {
+            yearOfTimestamp(it) == year
+        }
+        val topSeries = computeTopSeriesForPeriod(historyForYear, books)
 
         return YearlyRecapData(
             year = year,
@@ -168,6 +226,81 @@ object YearlyRecapCalculator {
             bestDay = bestDay,
             longestStreakDays = longestStreak,
             unlockedAchievements = unlockedInYear
+        )
+    }
+
+    fun computeRecapForMonth(
+        yearMonth: String,
+        history: List<ReadingHistoryEntity>,
+        dailyStats: List<ReadingDailyStatsEntity>,
+        books: List<ComicBookEntity>,
+        persistedAchievements: Map<ReadingAchievementId, AchievementRecord>
+    ): MonthlyRecapData {
+        val monthPrefix = "$yearMonth-"
+        val dailyForMonth = dailyStats.filter {
+            (it.yearMonth == yearMonth || it.dayKey.startsWith(monthPrefix)) &&
+                (it.pagesRead > 0 || it.readingTimeMs > 0L)
+        }
+
+        val historyForMonth = history.filter { item ->
+            val finishedInMonth = item.isFinished && item.finishedAt != null &&
+                item.finishedAt > 0L && yearMonthOfTimestamp(item.finishedAt) == yearMonth
+            val readInMonth = item.lastReadAt > 0L && yearMonthOfTimestamp(item.lastReadAt) == yearMonth &&
+                (item.pagesRead > 0 || item.readingTimeMs > 0L || item.isFinished)
+            finishedInMonth || readInMonth
+        }
+
+        val unlockedInMonth = ReadingAchievementId.entries.filter { id ->
+            val ts = persistedAchievements[id]?.unlockedAtMs ?: 0L
+            ts > 0L && yearMonthOfTimestamp(ts) == yearMonth
+        }
+
+        val finishedComics = history.count { item ->
+            item.isFinished && item.finishedAt != null &&
+                item.finishedAt > 0L && yearMonthOfTimestamp(item.finishedAt) == yearMonth
+        }
+
+        val dailyPagesSum = dailyForMonth.sumOf { it.pagesRead }
+        val dailyTimeSum = dailyForMonth.sumOf { it.readingTimeMs }
+        val historyPagesSum = historyForMonth.sumOf { it.pagesRead }
+        val historyTimeSum = historyForMonth.sumOf { it.readingTimeMs }
+
+        val pagesRead = if (dailyForMonth.isNotEmpty() || dailyPagesSum > 0) dailyPagesSum else historyPagesSum
+        val readingTimeMs = if (dailyForMonth.isNotEmpty() || dailyTimeSum > 0L) dailyTimeSum else historyTimeSum
+        val minutesRead = (readingTimeMs.coerceAtLeast(0L) / 60_000L).toInt()
+
+        val hasData = dailyForMonth.isNotEmpty() ||
+            historyForMonth.isNotEmpty() ||
+            finishedComics > 0 ||
+            pagesRead > 0 ||
+            readingTimeMs > 0L
+
+        if (!hasData) {
+            return MonthlyRecapData(
+                yearMonth = yearMonth,
+                hasData = false,
+                unlockedAchievements = unlockedInMonth
+            )
+        }
+
+        val bestDay = computeBestDayForPrefix(monthPrefix, dailyForMonth, historyForMonth) {
+            yearMonthOfTimestamp(it) == yearMonth
+        }
+        val longestStreak = computeLongestStreakForPrefix(monthPrefix, dailyForMonth, historyForMonth) {
+            yearMonthOfTimestamp(it) == yearMonth
+        }
+        val topSeries = computeTopSeriesForPeriod(historyForMonth, books)
+
+        return MonthlyRecapData(
+            yearMonth = yearMonth,
+            hasData = true,
+            finishedComics = finishedComics,
+            pagesRead = pagesRead,
+            minutesRead = minutesRead,
+            topSeries = topSeries,
+            bestDay = bestDay,
+            longestStreakDays = longestStreak,
+            unlockedAchievements = unlockedInMonth
         )
     }
 
@@ -207,26 +340,26 @@ object YearlyRecapCalculator {
         )
     }
 
-    private fun computeBestDay(
-        year: Int,
-        dailyForYear: List<ReadingDailyStatsEntity>,
-        historyForYear: List<ReadingHistoryEntity>
+    private fun computeBestDayForPrefix(
+        periodPrefix: String,
+        dailyForPeriod: List<ReadingDailyStatsEntity>,
+        historyForPeriod: List<ReadingHistoryEntity>,
+        timestampMatchesPeriod: (Long) -> Boolean
     ): YearlyBestDay? {
         val pagesByDay = HashMap<String, Int>()
-        if (dailyForYear.isNotEmpty()) {
-            for (day in dailyForYear) {
-                if (day.pagesRead > 0) {
+        if (dailyForPeriod.isNotEmpty()) {
+            for (day in dailyForPeriod) {
+                if (day.pagesRead > 0 && day.dayKey.startsWith(periodPrefix)) {
                     pagesByDay[day.dayKey] = (pagesByDay[day.dayKey] ?: 0) + day.pagesRead
                 }
             }
         } else {
-            val yearPrefix = String.format(Locale.US, "%04d-", year)
-            for (item in historyForYear) {
-                val ts = item.lastReadAt.takeIf { it > 0L && yearOfTimestamp(it) == year }
-                    ?: item.finishedAt?.takeIf { it > 0L && yearOfTimestamp(it) == year }
+            for (item in historyForPeriod) {
+                val ts = item.lastReadAt.takeIf { it > 0L && timestampMatchesPeriod(it) }
+                    ?: item.finishedAt?.takeIf { it > 0L && timestampMatchesPeriod(it) }
                     ?: continue
                 val dk = ReadingStatsCalculator.formatDayKey(ts)
-                if (dk.startsWith(yearPrefix) && item.pagesRead > 0) {
+                if (dk.startsWith(periodPrefix) && item.pagesRead > 0) {
                     pagesByDay[dk] = (pagesByDay[dk] ?: 0) + item.pagesRead
                 }
             }
@@ -244,24 +377,24 @@ object YearlyRecapCalculator {
         )
     }
 
-    private fun computeLongestStreakInYear(
-        year: Int,
-        dailyForYear: List<ReadingDailyStatsEntity>,
-        historyForYear: List<ReadingHistoryEntity>
+    private fun computeLongestStreakForPrefix(
+        periodPrefix: String,
+        dailyForPeriod: List<ReadingDailyStatsEntity>,
+        historyForPeriod: List<ReadingHistoryEntity>,
+        timestampMatchesPeriod: (Long) -> Boolean
     ): Int {
-        val yearPrefix = String.format(Locale.US, "%04d-", year)
         val activeDays = HashSet<String>()
-        for (day in dailyForYear) {
-            if ((day.pagesRead > 0 || day.readingTimeMs > 0L) && day.dayKey.startsWith(yearPrefix)) {
+        for (day in dailyForPeriod) {
+            if ((day.pagesRead > 0 || day.readingTimeMs > 0L) && day.dayKey.startsWith(periodPrefix)) {
                 activeDays.add(day.dayKey)
             }
         }
-        for (item in historyForYear) {
-            if (item.lastReadAt > 0L && yearOfTimestamp(item.lastReadAt) == year) {
+        for (item in historyForPeriod) {
+            if (item.lastReadAt > 0L && timestampMatchesPeriod(item.lastReadAt)) {
                 activeDays.add(ReadingStatsCalculator.formatDayKey(item.lastReadAt))
             }
             val finTs = item.finishedAt
-            if (item.isFinished && finTs != null && finTs > 0L && yearOfTimestamp(finTs) == year) {
+            if (item.isFinished && finTs != null && finTs > 0L && timestampMatchesPeriod(finTs)) {
                 activeDays.add(ReadingStatsCalculator.formatDayKey(finTs))
             }
         }
@@ -293,8 +426,8 @@ object YearlyRecapCalculator {
         return bestStreak
     }
 
-    private fun computeTopSeriesForYear(
-        historyForYear: List<ReadingHistoryEntity>,
+    private fun computeTopSeriesForPeriod(
+        historyForPeriod: List<ReadingHistoryEntity>,
         books: List<ComicBookEntity>
     ): YearlyTopSeries? {
         data class Acc(
@@ -308,7 +441,7 @@ object YearlyRecapCalculator {
         )
 
         val grouped = LinkedHashMap<String, Acc>()
-        for (item in historyForYear) {
+        for (item in historyForPeriod) {
             val series = item.seriesName?.trim()?.takeIf { it.isNotEmpty() } ?: continue
             val key = SeriesNameParser.normalizeSeriesKey(series).ifBlank { series.lowercase(Locale.ROOT) }
             val acc = grouped.getOrPut(key) { Acc(normalizedKey = key, displayName = series) }
@@ -361,9 +494,28 @@ object YearlyRecapCalculator {
         return Calendar.getInstance().apply { timeInMillis = tsMs }.get(Calendar.YEAR)
     }
 
+    private fun yearMonthOfTimestamp(tsMs: Long): String {
+        return ReadingStatsCalculator.formatYearMonth(tsMs)
+    }
+
     private fun parseYearFromPrefix(key: String): Int? {
         if (key.length < 4) return null
         return key.substring(0, 4).toIntOrNull()?.takeIf { it in 1970..2200 }
+    }
+
+    private fun parseYearMonth(yearMonth: String): Pair<Int, Int>? {
+        val parts = yearMonth.split('-')
+        if (parts.size < 2) return null
+        val y = parts[0].toIntOrNull()?.takeIf { it in 1970..2200 } ?: return null
+        val m = parts[1].toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+        return y to m
+    }
+
+    private fun parseYearMonthFromKey(key: String): String? {
+        if (key.length < 7) return null
+        val candidate = key.substring(0, 7)
+        val parsed = parseYearMonth(candidate) ?: return null
+        return String.format(Locale.US, "%04d-%02d", parsed.first, parsed.second)
     }
 
     private fun parseDayKeyToNoonMs(dayKey: String): Long? {

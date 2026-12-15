@@ -410,12 +410,14 @@ class StatsPeriodsAndAchievementsTest {
         assertEquals(StatsPeriodTab.WEEK, currentPeriod)
         composeRule.onNodeWithTag("stats_week_card").assertIsDisplayed()
         composeRule.onNodeWithText("12 páginas más que la semana pasada").assertIsDisplayed()
+        composeRule.onNodeWithTag("stats_lazy_column").performScrollToKey("chart_4_weeks")
         composeRule.onNodeWithTag("stats_chart_4_weeks").assertIsDisplayed()
 
         // Switch to Month -> monthly charts appear
+        composeRule.onNodeWithTag("stats_lazy_column").performScrollToKey("period_selector")
         composeRule.onNodeWithTag("stats_tab_month").performClick()
         assertEquals(StatsPeriodTab.MONTH, currentPeriod)
-        composeRule.onNodeWithText("Este mes").assertIsDisplayed()
+        composeRule.onNodeWithText("Este mes").performScrollTo().assertIsDisplayed()
 
         // Scroll LazyColumn to Achievements and verify all 6 achievement cards exist
         composeRule.onNodeWithTag("stats_lazy_column").performScrollToKey("achievements_section")

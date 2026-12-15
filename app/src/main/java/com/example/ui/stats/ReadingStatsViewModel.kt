@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.library.AchievementProgress
 import com.example.data.library.AchievementRecord
+import com.example.data.library.MonthlyRecapData
 import com.example.data.library.ReadingAchievementId
 import com.example.data.library.ReadingGoals
 import com.example.data.library.ReadingStatsCalculator
@@ -36,7 +37,10 @@ data class ReadingStatsUiState(
     val eInkMode: Boolean = false,
     val recapAvailableYears: List<Int> = listOf(YearlyRecapCalculator.currentYear()),
     val selectedRecapYear: Int = YearlyRecapCalculator.currentYear(),
-    val yearlyRecap: YearlyRecapData = YearlyRecapData(year = YearlyRecapCalculator.currentYear())
+    val yearlyRecap: YearlyRecapData = YearlyRecapData(year = YearlyRecapCalculator.currentYear()),
+    val recapAvailableMonths: List<String> = listOf(YearlyRecapCalculator.currentYearMonth()),
+    val selectedRecapYearMonth: String = YearlyRecapCalculator.currentYearMonth(),
+    val monthlyRecap: MonthlyRecapData = MonthlyRecapData(yearMonth = YearlyRecapCalculator.currentYearMonth())
 )
 
 class ReadingStatsViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,6 +50,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
     private val goalsStore = StatsGoalsStore(application)
     private val selectedPeriodFlow = MutableStateFlow(StatsPeriodTab.DAY)
     private val selectedRecapYearFlow = MutableStateFlow<Int?>(null)
+    private val selectedRecapYearMonthFlow = MutableStateFlow<String?>(null)
 
     internal var currentTimeMsProvider: () -> Long = { System.currentTimeMillis() }
 
@@ -63,7 +68,8 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         selectedPeriodFlow,
         achievementsStore.recordsFlow,
         goalsStore.goalsFlow,
-        selectedRecapYearFlow
+        selectedRecapYearFlow,
+        selectedRecapYearMonthFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val history = values[0] as List<com.example.data.local.ReadingHistoryEntity>
@@ -77,6 +83,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         val persistedAchievements = values[5] as Map<ReadingAchievementId, AchievementRecord>
         val goals = values[6] as ReadingGoals
         val requestedRecapYear = values[7] as Int?
+        val requestedRecapMonth = values[8] as String?
 
         val nowMs = currentTimeMsProvider()
         val summary = ReadingStatsCalculator.computeSummary(
@@ -118,6 +125,21 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             persistedAchievements = persistedAchievements
         )
 
+        val currentYm = YearlyRecapCalculator.currentYearMonth(nowMs)
+        val availableMonths = YearlyRecapCalculator.computeSelectableMonths(
+            history = history,
+            dailyStats = dailyStats,
+            nowMs = nowMs
+        )
+        val effectiveRecapMonth = requestedRecapMonth?.takeIf { it in availableMonths } ?: currentYm
+        val monthlyRecap = YearlyRecapCalculator.computeRecapForMonth(
+            yearMonth = effectiveRecapMonth,
+            history = history,
+            dailyStats = dailyStats,
+            books = books,
+            persistedAchievements = persistedAchievements
+        )
+
         val liveUris = books.asSequence().map { it.documentUri }.toHashSet()
         ReadingStatsUiState(
             selectedPeriod = selectedPeriod,
@@ -129,7 +151,10 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             eInkMode = prefs.eInkMode,
             recapAvailableYears = availableYears,
             selectedRecapYear = effectiveRecapYear,
-            yearlyRecap = yearlyRecap
+            yearlyRecap = yearlyRecap,
+            recapAvailableMonths = availableMonths,
+            selectedRecapYearMonth = effectiveRecapMonth,
+            monthlyRecap = monthlyRecap
         )
     }
         .flowOn(Dispatchers.Default)
@@ -154,6 +179,20 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         if (idx >= 0) {
             val targetIdx = (idx + delta).coerceIn(0, years.lastIndex)
             selectedRecapYearFlow.value = years[targetIdx]
+        }
+    }
+
+    fun selectRecapMonth(yearMonth: String) {
+        selectedRecapYearMonthFlow.value = yearMonth
+    }
+
+    fun stepRecapMonth(delta: Int) {
+        val current = uiState.value
+        val months = current.recapAvailableMonths
+        val idx = months.indexOf(current.selectedRecapYearMonth)
+        if (idx >= 0) {
+            val targetIdx = (idx + delta).coerceIn(0, months.lastIndex)
+            selectedRecapYearMonthFlow.value = months[targetIdx]
         }
     }
 

@@ -30,6 +30,7 @@ import com.example.ui.library.PreferencesBottomSheet
 import com.example.data.sync.NearbySyncPhase
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
+import com.example.ui.stats.MonthlyRecapScreen
 import com.example.ui.stats.ReadingStatsScreen
 import com.example.ui.stats.ReadingStatsViewModel
 import com.example.ui.stats.YearlyRecapScreen
@@ -40,6 +41,7 @@ object Routes {
     const val LIBRARY = "library"
     const val STATS = "stats"
     const val YEARLY_RECAP = "yearly_recap"
+    const val MONTHLY_RECAP = "monthly_recap"
     const val EXPLORE = "explore"
     const val GUIDES = "guides"
     const val READER = "reader/{bookUriB64}"
@@ -273,6 +275,7 @@ fun PanelFlowNavHost(
                         onSelectPeriod = statsViewModel::selectPeriod,
                         onSaveGoals = statsViewModel::saveGoals,
                         onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
+                        onOpenMonthlyRecap = { navController.navigate(Routes.MONTHLY_RECAP) },
                         onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                         onClearStats = statsViewModel::clearAllStatistics
                     )
@@ -291,6 +294,7 @@ fun PanelFlowNavHost(
                 onSelectPeriod = statsViewModel::selectPeriod,
                 onSaveGoals = statsViewModel::saveGoals,
                 onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
+                onOpenMonthlyRecap = { navController.navigate(Routes.MONTHLY_RECAP) },
                 onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
                 onClearStats = statsViewModel::clearAllStatistics
             )
@@ -304,6 +308,17 @@ fun PanelFlowNavHost(
                 state = statsState,
                 onBack = { navController.popBackStack() },
                 onStepYear = statsViewModel::stepRecapYear
+            )
+        }
+
+        composable(Routes.MONTHLY_RECAP) {
+            val statsViewModel: ReadingStatsViewModel = viewModel()
+            val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+
+            MonthlyRecapScreen(
+                state = statsState,
+                onBack = { navController.popBackStack() },
+                onStepMonth = statsViewModel::stepRecapMonth
             )
         }
 

@@ -48,7 +48,9 @@ data class RecapShareCardPayload(
     val supportingLines: List<String> = emptyList(),
     val coverPath: String? = null,
     val palette: RecapSharePalette,
-    val eInkMode: Boolean
+    val eInkMode: Boolean,
+    val periodBadgeText: String = year.toString(),
+    val filePeriodTag: String = year.toString()
 )
 
 object YearlyRecapShareRenderer {
@@ -106,25 +108,29 @@ object YearlyRecapShareRenderer {
         }
         nativeCanvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardBorderPaint)
 
-        // 3. Year pill at top of card
-        val yearText = payload.year.toString()
+        // 3. Period pill at top of card (year or month + year)
+        val badgeText = payload.periodBadgeText.ifBlank { payload.year.toString() }
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (eInk) p.onBackground.toArgb() else p.accent.copy(alpha = 0.16f).toArgb()
             style = Paint.Style.FILL
         }
-        val pillRect = RectF(IMAGE_WIDTH / 2f - 120f, 232f, IMAGE_WIDTH / 2f + 120f, 316f)
-        nativeCanvas.drawRoundRect(pillRect, 42f, 42f, pillPaint)
-
         val yearTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (eInk) p.cardSurface.toArgb() else p.accent.toArgb()
-            textSize = 46f
+            textSize = if (badgeText.length > 8) 38f else 46f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
+        val maxPillHalfW = cardRect.width() / 2f - 48f
+        val pillHalfW = (yearTextPaint.measureText(badgeText) / 2f + 48f)
+            .coerceIn(120f, maxPillHalfW.coerceAtLeast(120f))
+        val pillRect = RectF(IMAGE_WIDTH / 2f - pillHalfW, 232f, IMAGE_WIDTH / 2f + pillHalfW, 316f)
+        nativeCanvas.drawRoundRect(pillRect, 42f, 42f, pillPaint)
+
+        val textBaselineY = pillRect.centerY() - (yearTextPaint.descent() + yearTextPaint.ascent()) / 2f
         nativeCanvas.drawText(
-            yearText,
+            badgeText,
             IMAGE_WIDTH / 2f,
-            pillRect.centerY() + 16f,
+            textBaselineY,
             yearTextPaint
         )
 
@@ -412,6 +418,20 @@ object YearlyRecapShareRenderer {
         year: Int,
         cardIndex: Int
     ): Uri {
+        return saveBitmapToCacheAndGetUri(
+            context = context,
+            bitmap = bitmap,
+            periodTag = year.toString(),
+            cardIndex = cardIndex
+        )
+    }
+
+    fun saveBitmapToCacheAndGetUri(
+        context: Context,
+        bitmap: Bitmap,
+        periodTag: String,
+        cardIndex: Int
+    ): Uri {
         val shareDir = File(context.cacheDir, SHARE_DIR_NAME)
         if (!shareDir.exists()) {
             shareDir.mkdirs()
@@ -422,15 +442,22 @@ object YearlyRecapShareRenderer {
                 runCatching { old.delete() }
             }
         }
-        val outFile = File(shareDir, "panelflow_recap_${year}_card_${cardIndex + 1}.png")
+        val safeTag = periodTag.ifBlank { "recap" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val outFile = File(shareDir, "panelflow_recap_${safeTag}_card_${cardIndex + 1}.png")
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
         }
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            outFile
-        )
+        val authority = "${context.packageName}.fileprovider"
+        return try {
+            FileProvider.getUriForFile(context, authority, outFile)
+        } catch (e: IllegalArgumentException) {
+            runCatching {
+                val field = FileProvider::class.java.getDeclaredField("sCache")
+                field.isAccessible = true
+                (field.get(null) as? MutableMap<*, *>)?.remove(authority)
+            }
+            FileProvider.getUriForFile(context, authority, outFile)
+        }
     }
 
     fun buildShareChooserIntent(
@@ -460,7 +487,7 @@ object YearlyRecapShareRenderer {
                     saveBitmapToCacheAndGetUri(
                         context = context,
                         bitmap = bmp,
-                        year = payload.year,
+                        periodTag = payload.filePeriodTag.ifBlank { payload.year.toString() },
                         cardIndex = payload.cardIndex
                     )
                 } finally {

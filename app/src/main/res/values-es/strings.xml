@@ -1186,4 +1186,20 @@
     <string name="recap_card_achievements_none">Ninguno desbloqueado este año</string>
     <string name="recap_swipe_hint">Desliza para ver más</string>
     <string name="recap_no_value">—</string>
+
+    <!-- Estadísticas: Tu mes en PanelFlow -->
+    <string name="stats_monthly_recap_button">Tu mes en PanelFlow</string>
+    <string name="monthly_recap_title">Tu mes en PanelFlow</string>
+    <string name="monthly_recap_prev_cd">Mes anterior</string>
+    <string name="monthly_recap_next_cd">Mes siguiente</string>
+    <string name="monthly_recap_empty">Aún no hay datos de este mes</string>
+    <string name="monthly_recap_share_chooser_title">Compartir tu mes en PanelFlow</string>
+    <string name="monthly_recap_card_finished_desc">cómics terminados en %1$s</string>
+    <string name="monthly_recap_card_pages_desc">páginas leídas en %1$s</string>
+    <string name="monthly_recap_card_minutes_desc">minutos leyendo en %1$s</string>
+    <string name="monthly_recap_card_streak_desc_one">día seguido en %1$s</string>
+    <string name="monthly_recap_card_streak_desc_many">días seguidos en %1$s</string>
+    <string name="monthly_recap_card_achievements_desc_one">logro desbloqueado en %1$s</string>
+    <string name="monthly_recap_card_achievements_desc_many">logros desbloqueados en %1$s</string>
+    <string name="monthly_recap_card_achievements_none">Ninguno desbloqueado este mes</string>
 </resources>

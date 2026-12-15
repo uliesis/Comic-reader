@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LocalFireDepartment
@@ -93,6 +94,7 @@ fun ReadingStatsScreen(
     onSelectPeriod: (StatsPeriodTab) -> Unit = {},
     onSaveGoals: (ReadingGoals) -> Unit = {},
     onOpenYearlyRecap: () -> Unit = {},
+    onOpenMonthlyRecap: () -> Unit = {},
     onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
     onClearStats: () -> Unit
 ) {
@@ -197,6 +199,33 @@ fun ReadingStatsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.stats_yearly_recap_button),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                item(key = "monthly_recap_entry") {
+                    OutlinedButton(
+                        onClick = onOpenMonthlyRecap,
+                        border = BorderStroke(1.dp, if (eInk) eInkInk else colorScheme.primary),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (eInk) eInkPaper else colorScheme.primaryContainer.copy(alpha = 0.4f),
+                            contentColor = if (eInk) eInkInk else colorScheme.primary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("stats_monthly_recap_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.stats_monthly_recap_button),
                             fontWeight = FontWeight.Bold
                         )
                     }

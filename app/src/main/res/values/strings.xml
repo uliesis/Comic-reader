@@ -1186,4 +1186,20 @@
     <string name="recap_card_achievements_none">None unlocked this year</string>
     <string name="recap_swipe_hint">Swipe to explore</string>
     <string name="recap_no_value">—</string>
+
+    <!-- Reading Stats: Monthly Recap -->
+    <string name="stats_monthly_recap_button">Your month in PanelFlow</string>
+    <string name="monthly_recap_title">Your month in PanelFlow</string>
+    <string name="monthly_recap_prev_cd">Previous month</string>
+    <string name="monthly_recap_next_cd">Next month</string>
+    <string name="monthly_recap_empty">No data for this month yet</string>
+    <string name="monthly_recap_share_chooser_title">Share your month in PanelFlow</string>
+    <string name="monthly_recap_card_finished_desc">finished comics in %1$s</string>
+    <string name="monthly_recap_card_pages_desc">pages read in %1$s</string>
+    <string name="monthly_recap_card_minutes_desc">minutes reading in %1$s</string>
+    <string name="monthly_recap_card_streak_desc_one">consecutive day in %1$s</string>
+    <string name="monthly_recap_card_streak_desc_many">consecutive days in %1$s</string>
+    <string name="monthly_recap_card_achievements_desc_one">achievement unlocked in %1$s</string>
+    <string name="monthly_recap_card_achievements_desc_many">achievements unlocked in %1$s</string>
+    <string name="monthly_recap_card_achievements_none">None unlocked this month</string>
 </resources>
