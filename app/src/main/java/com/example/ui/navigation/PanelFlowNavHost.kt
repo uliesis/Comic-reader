@@ -34,12 +34,16 @@ import com.example.ui.stats.ReadingStatsScreen
 import com.example.ui.stats.ReadingStatsViewModel
 import com.example.ui.sync.NearbySyncDialog
 import com.example.ui.sync.NearbySyncViewModel
+import com.example.ui.telegram.TelegramFilesScreen
+import com.example.ui.telegram.TelegramSettingsActions
+import com.example.ui.telegram.TelegramViewModel
 
 object Routes {
     const val LIBRARY = "library"
     const val STATS = "stats"
     const val EXPLORE = "explore"
     const val GUIDES = "guides"
+    const val TELEGRAM = "telegram"
     const val READER = "reader/{bookUriB64}"
     const val COMIC_DETAIL = "comic_detail?docUriB64={docUriB64}&colId={colId}&stepId={stepId}"
 
@@ -88,6 +92,24 @@ fun PanelFlowNavHost(
     val nearbySyncViewModel: NearbySyncViewModel = viewModel()
     val nearbySyncState by nearbySyncViewModel.syncState.collectAsStateWithLifecycle()
     val nearbyLinkedFolders by nearbySyncViewModel.linkedFolders.collectAsStateWithLifecycle()
+    val telegramViewModel: TelegramViewModel = viewModel()
+    val telegramState by telegramViewModel.uiState.collectAsStateWithLifecycle()
+    val telegramSettingsActions = remember(telegramViewModel, navController) {
+        TelegramSettingsActions(
+            onApiIdChange = telegramViewModel::onApiIdChange,
+            onApiHashChange = telegramViewModel::onApiHashChange,
+            onPhoneNumberChange = telegramViewModel::onPhoneNumberChange,
+            onAuthCodeChange = telegramViewModel::onAuthCodeChange,
+            onPasswordChange = telegramViewModel::onPasswordChange,
+            onConnect = telegramViewModel::connect,
+            onSubmitAuthCode = telegramViewModel::submitAuthCode,
+            onSubmitPassword = telegramViewModel::submitPassword,
+            onDisconnect = telegramViewModel::disconnect,
+            onRefreshGroups = telegramViewModel::refreshPrivateGroups,
+            onSelectGroup = telegramViewModel::selectGroup,
+            onOpenTelegramFiles = { navController.navigate(Routes.TELEGRAM) }
+        )
+    }
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
     var lastAutoOpenedSyncUri by remember { mutableStateOf<String?>(null) }
 
@@ -271,6 +293,8 @@ fun PanelFlowNavHost(
                         onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
+                telegramState = telegramState,
+                telegramActions = telegramSettingsActions,
                 onClearStatus = libraryViewModel::clearStatusMessage
             )
         }
@@ -356,7 +380,9 @@ fun PanelFlowNavHost(
                     onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
                     onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
                     onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
-                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive
+                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive,
+                    telegramState = telegramState,
+                    telegramActions = telegramSettingsActions
                 )
             }
         }
@@ -505,9 +531,30 @@ fun PanelFlowNavHost(
                     onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
                     onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
                     onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
-                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive
+                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive,
+                    telegramState = telegramState,
+                    telegramActions = telegramSettingsActions
                 )
             }
+        }
+
+        composable(Routes.TELEGRAM) {
+            LaunchedEffect(Unit) {
+                telegramViewModel.onEnterTelegramFilesScreen()
+            }
+
+            TelegramFilesScreen(
+                state = telegramState,
+                eInkMode = libraryState.preferences.eInkMode,
+                onBack = { navController.popBackStack() },
+                onRefresh = telegramViewModel::refreshHistory,
+                onLoadMore = telegramViewModel::loadMoreHistory,
+                onSelectGroup = { group ->
+                    telegramViewModel.selectGroup(group)
+                    telegramViewModel.onEnterTelegramFilesScreen()
+                },
+                onRefreshGroups = telegramViewModel::refreshPrivateGroups
+            )
         }
 
         composable(

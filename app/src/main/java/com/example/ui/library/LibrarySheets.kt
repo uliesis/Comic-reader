@@ -98,6 +98,9 @@ import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.update.GitHubReleaseInfo
+import com.example.ui.telegram.TelegramSettingsActions
+import com.example.ui.telegram.TelegramSettingsSection
+import com.example.ui.telegram.TelegramUiState
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
@@ -760,7 +763,9 @@ fun PreferencesBottomSheet(
     onSaveComicVineApiKey: (String) -> Unit = {},
     onClearComicVineApiKey: () -> Unit = {},
     onSendBackupToOtherDevice: () -> Unit = {},
-    onReceiveBackupFromOtherDevice: () -> Unit = {}
+    onReceiveBackupFromOtherDevice: () -> Unit = {},
+    telegramState: TelegramUiState? = null,
+    telegramActions: TelegramSettingsActions? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showResetSeriesConfirm by remember { mutableStateOf(false) }
@@ -1024,6 +1029,17 @@ fun PreferencesBottomSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (telegramState != null && telegramActions != null) {
+                TelegramSettingsSection(
+                    state = telegramState,
+                    actions = telegramActions,
+                    eInkMode = preferences.eInkMode,
+                    onDismissSheet = onDismiss
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
 
             Column(
                 modifier = Modifier

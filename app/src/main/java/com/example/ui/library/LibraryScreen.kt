@@ -300,6 +300,8 @@ fun LibraryScreen(
     onDismissLibraryComicVineDialogs: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     statsContent: @Composable () -> Unit = {},
+    telegramState: com.example.ui.telegram.TelegramUiState? = null,
+    telegramActions: com.example.ui.telegram.TelegramSettingsActions? = null,
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -812,7 +814,9 @@ fun LibraryScreen(
             onSaveComicVineApiKey = onSaveComicVineApiKey,
             onClearComicVineApiKey = onClearComicVineApiKey,
             onSendBackupToOtherDevice = onSendBackupToOtherDevice,
-            onReceiveBackupFromOtherDevice = onReceiveBackupFromOtherDevice
+            onReceiveBackupFromOtherDevice = onReceiveBackupFromOtherDevice,
+            telegramState = telegramState,
+            telegramActions = telegramActions
         )
     }
 

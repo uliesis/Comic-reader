@@ -25,3 +25,7 @@
 -keepclasseswithmembers class com.example.data.archive.Rar5NativeReader {
     native <methods>;
 }
+
+-keep class org.drinkless.tdlib.** { *; }
+-keepclassmembers class org.drinkless.tdlib.** { *; }
+-dontwarn org.drinkless.tdlib.**

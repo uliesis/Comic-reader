@@ -1,0 +1,531 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.telegram.EncryptedTelegramStore
+import com.example.data.telegram.TelegramAuthState
+import com.example.data.telegram.TelegramClientGateway
+import com.example.data.telegram.TelegramComicFile
+import com.example.data.telegram.TelegramComicFormat
+import com.example.data.telegram.TelegramGatewayResult
+import com.example.data.telegram.TelegramGroupInfo
+import com.example.data.telegram.TelegramHistoryBatch
+import com.example.data.telegram.TelegramMessageGrouper
+import com.example.data.telegram.TelegramRawMessage
+import com.example.data.telegram.TelegramSeriesGroup
+import com.example.ui.telegram.TelegramErrorKind
+import com.example.ui.telegram.TelegramFilesScreen
+import com.example.ui.telegram.TelegramSettingsActions
+import com.example.ui.telegram.TelegramSettingsSection
+import com.example.ui.telegram.TelegramUiState
+import com.example.ui.telegram.TelegramViewModel
+import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class TelegramPhase1Test {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `grouper normalizes hashtags groups real format sorts numerically and places unassigned last`() {
+        assertEquals(
+            "nightofthelivingdead",
+            TelegramMessageGrouper.normalizeHashtag("#NightOfTheLivingDead")
+        )
+        assertEquals(
+            "elcaballerooscuro",
+            TelegramMessageGrouper.normalizeHashtag("#Él Caballero Oscuro")
+        )
+
+        val messages = listOf(
+            // Orphan CBZ before any hashtag -> must go into "Sin serie" at the end
+            TelegramRawMessage(
+                messageId = 10L,
+                dateSec = 1000,
+                text = null,
+                documentFileName = "Loose One-Shot.pdf",
+                documentMimeType = "application/pdf",
+                documentSizeBytes = 2_097_152L,
+                documentFileId = 101
+            ),
+            // Plain text message without hashtag and without file -> ignored
+            TelegramRawMessage(
+                messageId = 15L,
+                dateSec = 1050,
+                text = "Hola a todos, subiendo nuevos cómics hoy!"
+            ),
+            // Real header message format from Comics group
+            TelegramRawMessage(
+                messageId = 20L,
+                dateSec = 1100,
+                text = "Avatar, John Russo, Mike Wolfer, Tomas Aira, 5/5, #NightOfTheLivingDead, Una noche de muertos vivientes."
+            ),
+            // Non-comic file (image/video/zip) -> ignored
+            TelegramRawMessage(
+                messageId = 21L,
+                dateSec = 1105,
+                text = null,
+                documentFileName = "cover.jpg",
+                documentMimeType = "image/jpeg",
+                documentSizeBytes = 120_000L,
+                documentFileId = 102
+            ),
+            // Out-of-order issue numbers (10, 02, 01, 03) to verify numeric sorting
+            TelegramRawMessage(
+                messageId = 22L,
+                dateSec = 1110,
+                text = null,
+                documentFileName = "Night of the living dead 10.cbz",
+                documentMimeType = "application/vnd.comicbook+zip",
+                documentSizeBytes = 6_658_457L,
+                documentFileId = 103
+            ),
+            TelegramRawMessage(
+                messageId = 23L,
+                dateSec = 1120,
+                text = null,
+                documentFileName = "Night of the living dead 02.cbz",
+                documentMimeType = "application/vnd.comicbook+zip",
+                documentSizeBytes = 6_396_314L,
+                documentFileId = 104
+            ),
+            TelegramRawMessage(
+                messageId = 24L,
+                dateSec = 1130,
+                text = null,
+                documentFileName = "Night of the living dead 01.cbz",
+                documentMimeType = "application/vnd.comicbook+zip",
+                documentSizeBytes = 6_186_598L,
+                documentFileId = 105
+            ),
+            TelegramRawMessage(
+                messageId = 25L,
+                dateSec = 1140,
+                text = null,
+                documentFileName = "Night of the living dead 03.cbr",
+                documentMimeType = "application/vnd.comicbook-rar",
+                documentSizeBytes = 6_658_458L,
+                documentFileId = 106
+            ),
+            // Duplicate messageId (simulating overlapping batch) -> must be deduplicated
+            TelegramRawMessage(
+                messageId = 24L,
+                dateSec = 1130,
+                text = null,
+                documentFileName = "Night of the living dead 01.cbz",
+                documentMimeType = "application/vnd.comicbook+zip",
+                documentSizeBytes = 6_186_598L,
+                documentFileId = 105
+            )
+        )
+
+        val groups = TelegramMessageGrouper.groupMessages(messages)
+        assertEquals(2, groups.size)
+
+        val series = groups[0]
+        assertFalse(series.isUnassigned)
+        assertEquals("#NightOfTheLivingDead", series.displayHashtag)
+        assertEquals("nightofthelivingdead", series.normalizedTag)
+        assertTrue(series.authors.contains("John Russo"))
+        assertTrue(series.synopsis.contains("muertos vivientes"))
+        assertEquals(4, series.files.size)
+        assertEquals(
+            listOf(
+                "Night of the living dead 01",
+                "Night of the living dead 02",
+                "Night of the living dead 03",
+                "Night of the living dead 10"
+            ),
+            series.files.map { it.displayName }
+        )
+        assertEquals(TelegramComicFormat.CBZ, series.files[0].format)
+        assertEquals(TelegramComicFormat.CBR, series.files[2].format)
+
+        // Verify 2-decimal MiB formatting in Spanish and English locales
+        assertEquals("5,90 MiB", series.files[0].formattedSizeMiB(Locale.forLanguageTag("es-ES")))
+        assertEquals("5.90 MiB", series.files[0].formattedSizeMiB(Locale.US))
+
+        // Verify unassigned group is placed at the very end
+        val unassigned = groups[1]
+        assertTrue(unassigned.isUnassigned)
+        assertEquals(1, unassigned.files.size)
+        assertEquals("Loose One-Shot", unassigned.files[0].displayName)
+        assertEquals(TelegramComicFormat.PDF, unassigned.files[0].format)
+    }
+
+    @Test
+    fun `encrypted telegram store round-trips secrets without storing plaintext in preferences`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val store = EncryptedTelegramStore(app)
+        app.getSharedPreferences(EncryptedTelegramStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+
+        store.saveCredentials(
+            apiId = "24681357",
+            apiHash = "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            phoneNumber = "+525512345678"
+        )
+        store.saveSelectedChat(chatId = -100999888777L, chatTitle = "Comics")
+        store.saveSessionAuthorized("Diego")
+        val dbKey1 = store.getOrCreateDatabaseEncryptionKey()
+        val dbKey2 = store.getOrCreateDatabaseEncryptionKey()
+
+        assertEquals(32, dbKey1.size)
+        assertTrue(dbKey1.contentEquals(dbKey2))
+
+        val loaded = store.readCredentials()
+        assertEquals("24681357", loaded.apiId)
+        assertEquals("a1b2c3d4e5f60718293a4b5c6d7e8f90", loaded.apiHash)
+        assertEquals("+525512345678", loaded.phoneNumber)
+        assertEquals(-100999888777L, loaded.selectedChatId)
+        assertEquals("Comics", loaded.selectedChatTitle)
+        assertEquals("Diego", loaded.connectedUserName)
+        assertTrue(loaded.isSessionAuthorized)
+
+        // Raw SharedPreferences MUST NOT contain plaintext secrets
+        val rawPrefs = app.getSharedPreferences(
+            EncryptedTelegramStore.PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val rawDump = rawPrefs.all.values.joinToString("\n") { it.toString() }
+        assertFalse(rawDump.contains("24681357"))
+        assertFalse(rawDump.contains("a1b2c3d4e5f60718293a4b5c6d7e8f90"))
+        assertFalse(rawDump.contains("+525512345678"))
+
+        // Clear session data wipes auth status and selected chat
+        store.clearSessionData()
+        val afterClear = store.readCredentials()
+        assertFalse(afterClear.isSessionAuthorized)
+        assertNull(afterClear.connectedUserName)
+        assertNull(afterClear.selectedChatId)
+    }
+
+    @Test
+    fun `viewmodel loads tdlib lazily handles offline and invalid code and selects Comics group by default`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences(EncryptedTelegramStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val store = EncryptedTelegramStore(app)
+        val fakeGateway = FakeTelegramGateway()
+        var gatewayCreatedCount = 0
+
+        val viewModel = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = {
+                gatewayCreatedCount++
+                fakeGateway
+            }
+        )
+
+        // CRITICAL: TDLib gateway MUST NOT be created on startup / ViewModel init
+        assertEquals(0, gatewayCreatedCount)
+
+        viewModel.onApiIdChange("123456")
+        viewModel.onApiHashChange("0123456789abcdef0123456789abcdef")
+        viewModel.onPhoneNumberChange("+525511223344")
+
+        // Offline attempt reports NO_INTERNET without crashing
+        fakeGateway.online = false
+        viewModel.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(1, gatewayCreatedCount)
+        assertEquals(TelegramErrorKind.NO_INTERNET, viewModel.uiState.value.errorKind)
+
+        // Online connect moves to WaitingCode
+        fakeGateway.online = true
+        viewModel.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(viewModel.uiState.value.authState is TelegramAuthState.WaitingCode)
+
+        // Wrong code reports INVALID_CODE and preserves api_id, api_hash, and phoneNumber
+        fakeGateway.nextCodeResult = TelegramGatewayResult.InvalidCode
+        viewModel.onAuthCodeChange("00000")
+        viewModel.submitAuthCode()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(TelegramErrorKind.INVALID_CODE, viewModel.uiState.value.errorKind)
+        assertEquals("123456", viewModel.uiState.value.apiIdInput)
+        assertEquals("0123456789abcdef0123456789abcdef", viewModel.uiState.value.apiHashInput)
+        assertEquals("+525511223344", viewModel.uiState.value.phoneNumberInput)
+
+        // Valid code connects and auto-selects "Comics" group
+        fakeGateway.nextCodeResult = TelegramGatewayResult.Success(Unit)
+        viewModel.onAuthCodeChange("54321")
+        viewModel.submitAuthCode()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(TelegramAuthState.Connected("Alice Reader"), viewModel.uiState.value.authState)
+        assertEquals(-1002L, viewModel.uiState.value.selectedChatId)
+        assertEquals("Comics", viewModel.uiState.value.selectedChatTitle)
+
+        // Entering Telegram files screen loads first batch and refresh does not duplicate items
+        viewModel.onEnterTelegramFilesScreen()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(1, viewModel.uiState.value.seriesGroups.size)
+        assertEquals(2, viewModel.uiState.value.seriesGroups.first().files.size)
+
+        viewModel.refreshHistory()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(1, viewModel.uiState.value.seriesGroups.size)
+        assertEquals(2, viewModel.uiState.value.seriesGroups.first().files.size)
+
+        // Disconnect logs out and resets state
+        viewModel.disconnect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(TelegramAuthState.Disconnected, viewModel.uiState.value.authState)
+        assertTrue(fakeGateway.disconnectCalled)
+        assertNull(viewModel.uiState.value.selectedChatId)
+    }
+
+    @Test
+    fun `telegram settings section renders disconnected and connected states with group selector`() {
+        var openFilesClicks = 0
+        var selectedGroup: TelegramGroupInfo? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    TelegramSettingsSection(
+                        state = TelegramUiState(
+                            authState = TelegramAuthState.Connected("Maria"),
+                            groups = listOf(
+                                TelegramGroupInfo(-1001L, "Random Chat", 4, false),
+                                TelegramGroupInfo(-1002L, "Comics", 12, false)
+                            ),
+                            selectedChatId = -1002L,
+                            selectedChatTitle = "Comics"
+                        ),
+                        actions = TelegramSettingsActions(
+                            onSelectGroup = { selectedGroup = it },
+                            onOpenTelegramFiles = { openFilesClicks++ }
+                        ),
+                        eInkMode = false,
+                        onDismissSheet = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_telegram_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_connection_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_my_org_link").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_group_item_-1002").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_group_item_-1001").performScrollTo().performClick()
+        assertNotNull(selectedGroup)
+        assertEquals(-1001L, selectedGroup?.chatId)
+
+        composeRule.onNodeWithTag("telegram_view_files_button").performScrollTo().performClick()
+        assertEquals(1, openFilesClicks)
+        composeRule.onNodeWithTag("telegram_disconnect_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `telegram files screen renders grouped series unassigned section and disabled download button in E-Ink mode`() {
+        val state = TelegramUiState(
+            authState = TelegramAuthState.Connected("Maria"),
+            selectedChatId = -1002L,
+            selectedChatTitle = "Comics",
+            hasMoreHistory = false,
+            seriesGroups = listOf(
+                TelegramSeriesGroup(
+                    normalizedTag = "nightofthelivingdead",
+                    displayHashtag = "#NightOfTheLivingDead",
+                    title = "Avatar",
+                    authors = "John Russo, Mike Wolfer, Tomas Aira",
+                    synopsis = "Classic zombie horror miniseries.",
+                    headerMessageId = 20L,
+                    files = listOf(
+                        TelegramComicFile(
+                            messageId = 24L,
+                            fileId = 105,
+                            displayName = "Night of the living dead 01",
+                            originalFileName = "Night of the living dead 01.cbz",
+                            sizeBytes = 6_186_598L,
+                            format = TelegramComicFormat.CBZ,
+                            messageDateSec = 1130,
+                            issueNumber = 1.0
+                        )
+                    )
+                ),
+                TelegramSeriesGroup(
+                    normalizedTag = "__unassigned__",
+                    displayHashtag = "",
+                    title = "",
+                    authors = "",
+                    synopsis = "",
+                    headerMessageId = -1L,
+                    files = listOf(
+                        TelegramComicFile(
+                            messageId = 10L,
+                            fileId = 101,
+                            displayName = "Standalone Issue",
+                            originalFileName = "Standalone Issue.pdf",
+                            sizeBytes = 2_097_152L,
+                            format = TelegramComicFormat.PDF,
+                            messageDateSec = 1000,
+                            issueNumber = null
+                        )
+                    ),
+                    isUnassigned = true
+                )
+            )
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                TelegramFilesScreen(
+                    state = state,
+                    eInkMode = true,
+                    onBack = {},
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onSelectGroup = {},
+                    onRefreshGroups = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_files_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("#NightOfTheLivingDead").assertIsDisplayed()
+        composeRule.onNodeWithText("Night of the living dead 01").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_download_disabled_24").assertIsNotEnabled()
+        composeRule.onNodeWithTag("telegram_series_unassigned").assertIsDisplayed()
+    }
+
+    private class FakeTelegramGateway : TelegramClientGateway {
+        private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Disconnected)
+        override val authState: StateFlow<TelegramAuthState> = _authState
+
+        private val _lastAuthError = MutableStateFlow<TelegramGatewayResult.Failure?>(null)
+        override val lastAuthError: StateFlow<TelegramGatewayResult.Failure?> = _lastAuthError
+
+        var online: Boolean = true
+        var nextCodeResult: TelegramGatewayResult<Unit> = TelegramGatewayResult.Success(Unit)
+        var disconnectCalled: Boolean = false
+
+        override fun isNetworkAvailable(): Boolean = online
+
+        override suspend fun connect(
+            apiId: Int,
+            apiHash: String,
+            phoneNumber: String,
+            dbEncryptionKey: ByteArray
+        ): TelegramGatewayResult<Unit> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            _authState.value = TelegramAuthState.WaitingCode(phoneNumber)
+            return TelegramGatewayResult.Success(Unit)
+        }
+
+        override suspend fun resumeExistingSession(
+            apiId: Int,
+            apiHash: String,
+            dbEncryptionKey: ByteArray
+        ): TelegramGatewayResult<Unit> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            _authState.value = TelegramAuthState.Connected("Alice Reader")
+            return TelegramGatewayResult.Success(Unit)
+        }
+
+        override suspend fun submitAuthCode(code: String): TelegramGatewayResult<Unit> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            if (nextCodeResult is TelegramGatewayResult.Success) {
+                _authState.value = TelegramAuthState.Connected("Alice Reader")
+            }
+            return nextCodeResult
+        }
+
+        override suspend fun submitPassword(password: String): TelegramGatewayResult<Unit> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            _authState.value = TelegramAuthState.Connected("Alice Reader")
+            return TelegramGatewayResult.Success(Unit)
+        }
+
+        override suspend fun disconnect(): TelegramGatewayResult<Unit> {
+            disconnectCalled = true
+            _authState.value = TelegramAuthState.Disconnected
+            return TelegramGatewayResult.Success(Unit)
+        }
+
+        override suspend fun loadPrivateGroups(): TelegramGatewayResult<List<TelegramGroupInfo>> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            return TelegramGatewayResult.Success(
+                listOf(
+                    TelegramGroupInfo(-1001L, "Family", 5, false),
+                    TelegramGroupInfo(-1002L, "Comics", 14, false)
+                )
+            )
+        }
+
+        override suspend fun loadChatHistoryBatch(
+            chatId: Long,
+            fromMessageId: Long,
+            limit: Int
+        ): TelegramGatewayResult<TelegramHistoryBatch> {
+            if (!online) return TelegramGatewayResult.NoInternet
+            if (fromMessageId != 0L) {
+                return TelegramGatewayResult.Success(
+                    TelegramHistoryBatch(
+                        messages = emptyList(),
+                        oldestMessageId = fromMessageId,
+                        reachedEnd = true
+                    )
+                )
+            }
+            val msgs = listOf(
+                TelegramRawMessage(
+                    messageId = 20L,
+                    dateSec = 100,
+                    text = "Avatar, John Russo, #NightOfTheLivingDead, Synopsis"
+                ),
+                TelegramRawMessage(
+                    messageId = 21L,
+                    dateSec = 101,
+                    text = null,
+                    documentFileName = "Night of the living dead 02.cbz",
+                    documentSizeBytes = 6_396_314L,
+                    documentFileId = 1
+                ),
+                TelegramRawMessage(
+                    messageId = 22L,
+                    dateSec = 102,
+                    text = null,
+                    documentFileName = "Night of the living dead 01.cbz",
+                    documentSizeBytes = 6_186_598L,
+                    documentFileId = 2
+                )
+            )
+            return TelegramGatewayResult.Success(
+                TelegramHistoryBatch(
+                    messages = msgs,
+                    oldestMessageId = 20L,
+                    reachedEnd = true
+                )
+            )
+        }
+    }
+}
