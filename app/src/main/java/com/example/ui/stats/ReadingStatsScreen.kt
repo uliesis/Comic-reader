@@ -74,6 +74,7 @@ import com.example.R
 import com.example.data.library.MonthlyReadingPoint
 import com.example.data.library.PeriodReadingTotals
 import com.example.data.library.ReadingAchievementId
+import com.example.data.library.ReadingGoals
 import com.example.data.library.ReadingStatsCalculator
 import com.example.data.library.StatsPeriodTab
 import com.example.data.library.TopSeriesStats
@@ -89,6 +90,7 @@ fun ReadingStatsScreen(
     onBack: (() -> Unit)? = null,
     bottomContentPadding: Dp = 12.dp,
     onSelectPeriod: (StatsPeriodTab) -> Unit = {},
+    onSaveGoals: (ReadingGoals) -> Unit = {},
     onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
     onClearStats: () -> Unit
 ) {
@@ -99,6 +101,7 @@ fun ReadingStatsScreen(
     val eInkPaper = if (isDarkSurface) Color.Black else Color.White
 
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showGoalsDialog by remember { mutableStateOf(false) }
 
     val summary = state.summary
     val appLanguage = LocalAppLanguage.current
@@ -176,6 +179,17 @@ fun ReadingStatsScreen(
                             eInk = eInk,
                             eInkInk = eInkInk,
                             eInkPaper = eInkPaper
+                        )
+                    }
+                    item(key = "my_goals_section") {
+                        MyGoalsSection(
+                            today = summary.today,
+                            thisMonth = summary.thisMonth,
+                            goals = state.goals,
+                            eInk = eInk,
+                            eInkInk = eInkInk,
+                            eInkPaper = eInkPaper,
+                            onOpenConfigDialog = { showGoalsDialog = true }
                         )
                     }
                     if (state.achievements.isNotEmpty()) {
@@ -298,6 +312,18 @@ fun ReadingStatsScreen(
                         }
                     }
 
+                    item(key = "my_goals_section") {
+                        MyGoalsSection(
+                            today = summary.today,
+                            thisMonth = summary.thisMonth,
+                            goals = state.goals,
+                            eInk = eInk,
+                            eInkInk = eInkInk,
+                            eInkPaper = eInkPaper,
+                            onOpenConfigDialog = { showGoalsDialog = true }
+                        )
+                    }
+
                     if (state.achievements.isNotEmpty()) {
                         item(key = "achievements_section") {
                             AchievementsGridSection(
@@ -412,6 +438,18 @@ fun ReadingStatsScreen(
                         color = if (eInk) eInkInk else colorScheme.onSurface
                     )
                 }
+            }
+        )
+    } else if (showGoalsDialog) {
+        MyGoalsConfigDialog(
+            initialGoals = state.goals,
+            eInk = eInk,
+            eInkInk = eInkInk,
+            eInkPaper = eInkPaper,
+            onDismiss = { showGoalsDialog = false },
+            onSave = { updatedGoals ->
+                showGoalsDialog = false
+                onSaveGoals(updatedGoals)
             }
         )
     } else {

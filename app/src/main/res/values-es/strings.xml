@@ -1139,4 +1139,21 @@
     <string name="stats_ach_explorer_3_desc">Termina cómics de 3 series</string>
     <string name="stats_ach_explorer_3_rem_one">Te falta 1 serie para Explorador</string>
     <string name="stats_ach_explorer_3_rem_many">Te faltan %1$d series para Explorador</string>
+
+    <!-- Estadísticas: Mis objetivos -->
+    <string name="stats_my_goals_button">Mis objetivos</string>
+    <string name="stats_goal_pages_today">Páginas hoy</string>
+    <string name="stats_goal_minutes_today">Minutos hoy</string>
+    <string name="stats_goal_comics_month">Cómics mes</string>
+    <string name="stats_goal_completed_cd">Objetivo cumplido</string>
+    <string name="stats_goals_dialog_title">Mis objetivos</string>
+    <string name="stats_goals_pages_label">Páginas por día</string>
+    <string name="stats_goals_minutes_label">Minutos por día</string>
+    <string name="stats_goals_comics_label">Cómics terminados por mes</string>
+    <string name="stats_goals_range_hint">Rango %1$d–%2$d</string>
+    <string name="stats_goals_error_gt_zero">Debe ser mayor a 0</string>
+    <string name="stats_goals_error_range">Ingresa un valor entre %1$d y %2$d</string>
+    <string name="stats_goals_save">Guardar</string>
+    <string name="stats_goals_decrease_cd">Disminuir %1$s</string>
+    <string name="stats_goals_increase_cd">Aumentar %1$s</string>
 </resources>
