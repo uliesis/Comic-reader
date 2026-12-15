@@ -27,17 +27,18 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.UnfoldLess
-import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -55,7 +56,7 @@ import com.example.model.LibraryDisplayLayout
 import java.io.File
 
 /**
- * Compact 48dp segmented controls for Expand/Collapse all and Grid/List display layout.
+ * Plain-text Expand/Collapse controls matching Reading Tracking + compact Grid/List segmented control.
  */
 @Composable
 fun LibraryExpandAndLayoutControls(
@@ -64,7 +65,8 @@ fun LibraryExpandAndLayoutControls(
     onExpandAll: () -> Unit,
     onCollapseAll: () -> Unit,
     onDisplayLayoutChange: (LibraryDisplayLayout) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
@@ -73,47 +75,43 @@ fun LibraryExpandAndLayoutControls(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Expand / Collapse compact control (clean style without heavy fill)
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (eInkMode) eInkPaper else colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (eInkMode) eInkInk else colorScheme.outlineVariant
+        TextButton(
+            onClick = onExpandAll,
+            enabled = enabled,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = if (eInkMode) eInkInk else colorScheme.primary,
+                disabledContentColor = (if (eInkMode) eInkInk else colorScheme.onSurface).copy(alpha = 0.38f)
             ),
-            modifier = Modifier.height(48.dp)
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("library_expand_all_button")
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onExpandAll,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("library_expand_all_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.UnfoldMore,
-                        contentDescription = stringResource(R.string.guides_expand_all),
-                        tint = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onCollapseAll,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("library_collapse_all_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.UnfoldLess,
-                        contentDescription = stringResource(R.string.guides_collapse_all),
-                        tint = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+            Text(
+                text = stringResource(R.string.action_expand),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        TextButton(
+            onClick = onCollapseAll,
+            enabled = enabled,
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = if (eInkMode) eInkInk else colorScheme.primary,
+                disabledContentColor = (if (eInkMode) eInkInk else colorScheme.onSurface).copy(alpha = 0.38f)
+            ),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("library_collapse_all_button")
+        ) {
+            Text(
+                text = stringResource(R.string.action_collapse),
+                maxLines = 1,
+                softWrap = false
+            )
         }
 
         // Grid / List segmented compact control (~48dp height)
@@ -124,7 +122,9 @@ fun LibraryExpandAndLayoutControls(
                 width = 1.dp,
                 color = if (eInkMode) eInkInk else colorScheme.outlineVariant
             ),
-            modifier = Modifier.height(48.dp)
+            modifier = Modifier
+                .height(48.dp)
+                .alpha(if (enabled) 1f else 0.38f)
         ) {
             Row(
                 modifier = Modifier.padding(2.dp),
@@ -135,6 +135,7 @@ fun LibraryExpandAndLayoutControls(
 
                 Surface(
                     onClick = { onDisplayLayoutChange(LibraryDisplayLayout.GRID) },
+                    enabled = enabled,
                     shape = RoundedCornerShape(10.dp),
                     color = when {
                         gridSelected && eInkMode -> eInkInk
@@ -162,6 +163,7 @@ fun LibraryExpandAndLayoutControls(
 
                 Surface(
                     onClick = { onDisplayLayoutChange(LibraryDisplayLayout.LIST) },
+                    enabled = enabled,
                     shape = RoundedCornerShape(10.dp),
                     color = when {
                         listSelected && eInkMode -> eInkInk
@@ -202,7 +204,8 @@ fun LibraryPublisherHeaderRow(
     eInkMode: Boolean,
     sectionKey: String,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
@@ -211,6 +214,7 @@ fun LibraryPublisherHeaderRow(
 
     Surface(
         onClick = onToggle,
+        enabled = enabled,
         shape = RoundedCornerShape(12.dp),
         color = if (eInkMode) eInkPaper else colorScheme.surfaceContainer,
         border = BorderStroke(
@@ -220,6 +224,7 @@ fun LibraryPublisherHeaderRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .alpha(if (enabled) 1f else 0.38f)
             .testTag("library_publisher_header_$sectionKey")
     ) {
         Row(
@@ -267,7 +272,8 @@ fun LibraryGuideSubHeaderRow(
     eInkMode: Boolean,
     sectionKey: String,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
@@ -276,6 +282,7 @@ fun LibraryGuideSubHeaderRow(
 
     Surface(
         onClick = onToggle,
+        enabled = enabled,
         shape = RoundedCornerShape(10.dp),
         color = if (eInkMode) eInkPaper else colorScheme.surfaceContainerLow,
         border = BorderStroke(
@@ -286,6 +293,7 @@ fun LibraryGuideSubHeaderRow(
             .fillMaxWidth()
             .padding(start = 10.dp)
             .heightIn(min = 48.dp)
+            .alpha(if (enabled) 1f else 0.38f)
             .testTag("library_guide_header_$sectionKey")
     ) {
         Row(
@@ -345,7 +353,8 @@ fun ComicBookListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onOpenSetup: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     LaunchedEffect(book.documentUri, book.coverPath) {
         if (book.coverPath.isNullOrBlank() || !File(book.coverPath).exists()) {
@@ -381,8 +390,10 @@ fun ComicBookListRow(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.38f)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
+                enabled = enabled,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
@@ -533,7 +544,8 @@ fun SeriesFolderListRow(
     onRequestCover: (ComicBookEntity) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     LaunchedEffect(series.coverBook.documentUri, series.coverBook.coverPath) {
         if (series.coverBook.coverPath.isNullOrBlank() || !File(series.coverBook.coverPath).exists()) {
@@ -563,8 +575,10 @@ fun SeriesFolderListRow(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.38f)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
+                enabled = enabled,
                 onClick = onClick,
                 onLongClick = onLongClick
             )

@@ -1104,6 +1104,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectAllSeries(seriesKeys: List<String>) {
+        if (seriesKeys.isEmpty()) return
+        selectedSeriesKeys.update { it + seriesKeys }
+    }
+
     fun clearSeriesSelection() {
         selectedSeriesKeys.value = emptySet()
     }
@@ -1174,6 +1179,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         selectedReadingBookUris.update { current ->
             if (book.documentUri in current) current - book.documentUri else current + book.documentUri
         }
+    }
+
+    fun selectAllReadingBooks(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        selectedReadingBookUris.update { it + books.map { b -> b.documentUri } }
     }
 
     fun clearReadingSelection() {

@@ -265,7 +265,7 @@
     <string name="library_action_mark_manga">Manga</string>
     <string name="library_action_dissolve_series">Desagrupar</string>
     <string name="library_action_reset_progress">Reiniciar</string>
-    <string name="library_action_mark_read">Marcar leído</string>
+    <string name="library_action_mark_read">Marcar como leído</string>
 
     <!-- Pestaña Leyendo -->
     <string name="reading_empty_title">No tienes cómics en curso</string>
