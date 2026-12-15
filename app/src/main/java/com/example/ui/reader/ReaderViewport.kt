@@ -1,9 +1,11 @@
 package com.example.ui.reader
 
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -14,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,12 +27,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.Modifier
@@ -45,8 +50,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -56,6 +64,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -82,6 +91,52 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private const val TAG_FULL_PAGE_ZOOM = "PanelFlowFullPageZoom"
+private const val FULL_PAGE_ZOOM_ANIM_MS = 250
+
+internal fun computeFullPageDoubleTapTarget(
+    currentScale: Float,
+    selectedZoomLevel: Float,
+    tapOffset: Offset,
+    viewportSize: Size
+): ZoomState {
+    if (currentScale > 1.01f) {
+        return ZoomState(scale = 1.0f, offset = Offset.Zero)
+    }
+    val targetScale = max(selectedZoomLevel, 1.5f)
+    if (targetScale <= 1.01f) {
+        return ZoomState(scale = currentScale, offset = Offset.Zero)
+    }
+    val rawOffset = Offset(
+        x = (viewportSize.width * 0.5f - tapOffset.x) * (targetScale - 1.0f),
+        y = (viewportSize.height * 0.5f - tapOffset.y) * (targetScale - 1.0f)
+    )
+    return ZoomState(
+        scale = targetScale,
+        offset = clampFullPageZoomOffset(rawOffset, targetScale, viewportSize)
+    )
+}
+
+internal fun clampFullPageZoomOffset(
+    offset: Offset,
+    scale: Float,
+    viewportSize: Size,
+    contentWidth: Float = viewportSize.width,
+    contentHeight: Float = viewportSize.height
+): Offset {
+    if (scale <= 1.01f) return Offset.Zero
+    val scaledW = max(viewportSize.width, contentWidth) * scale
+    val scaledH = max(viewportSize.height, contentHeight) * scale
+    val maxX = ((scaledW - viewportSize.width) * 0.5f).coerceAtLeast(0f)
+    val maxY = ((scaledH - viewportSize.height) * 0.5f).coerceAtLeast(0f)
+    return Offset(
+        x = offset.x.coerceIn(-maxX, maxX),
+        y = offset.y.coerceIn(-maxY, maxY)
+    )
+}
+
+private fun pageCacheKey(comicId: String, pageIndex: Int): String = "$comicId#$pageIndex"
 
 private data class CameraPose(
     val scale: Float,
@@ -132,6 +187,8 @@ fun ReaderViewport(
     onAccentColor: Color,
     secondaryAccentColor: Color,
     pageTurnHandle: PageTurnHandle? = null,
+    pageZoomStates: Map<Int, ZoomState>? = null,
+    onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
@@ -170,50 +227,94 @@ fun ReaderViewport(
     val coroutineScope = rememberCoroutineScope()
     val fillerStoryContinuesText = stringResource(R.string.reader_filler_story_continues)
 
-    // Manual zoom/pan state for Normal (Full Page) mode or Full Page peek
-    var manualScale by remember { mutableFloatStateOf(1f) }
-    var manualTx by remember { mutableFloatStateOf(0f) }
-    var manualTy by remember { mutableFloatStateOf(0f) }
+    // Full Page zoom state lives in ReaderViewModel (pageZoomStates Map<Int, ZoomState>).
+    // Fallback map is used only when ReaderViewport is rendered standalone without a ViewModel.
+    val fallbackZoomStates = remember(comicId) { mutableStateMapOf<Int, ZoomState>() }
+    var lastFallbackZoomPage by remember(comicId) { mutableIntStateOf(-1) }
+    if (pageZoomStates == null && lastFallbackZoomPage != currentPage) {
+        lastFallbackZoomPage = currentPage
+        fallbackZoomStates[currentPage] = ZoomState()
+    }
+    val currentPageZoomState: ZoomState = if (pageZoomStates != null) {
+        pageZoomStates[currentPage] ?: ZoomState()
+    } else {
+        fallbackZoomStates[currentPage] ?: ZoomState()
+    }
+    val persistFullPageZoomState: (Int, ZoomState) -> Unit = { pageIdx, nextZoom ->
+        if (onPageZoomStateChange != null) {
+            onPageZoomStateChange(pageIdx, nextZoom)
+        } else {
+            fallbackZoomStates[pageIdx] = nextZoom
+        }
+    }
 
-    // Extra double-tap / pinch / drag-pan state inside Panel-by-Panel mode
+    // Animatables keyed strictly by currentPage (final state lives in ViewModel; never reset on recomposition)
+    val fullPageZoomScaleAnim = remember(currentPage) {
+        Animatable(currentPageZoomState.scale)
+    }
+    val fullPageZoomOffsetAnim = remember(currentPage) {
+        Animatable(currentPageZoomState.offset, Offset.VectorConverter)
+    }
+    var fullPageZoomAnimJob by remember { mutableStateOf<Job?>(null) }
+    var pendingDoubleTapZoom by remember(currentPage) { mutableStateOf<Pair<Int, Offset>?>(null) }
+    var cacheReadyTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(currentPage) {
+        fullPageZoomAnimJob?.cancel()
+        fullPageZoomAnimJob = null
+    }
+
+    // Scroll offset at 1.0x for Fit Width / Fit Height modes (independent of double-tap zoom)
+    var fitScrollTx by remember(currentPage, fullPageFitMode) { mutableFloatStateOf(0f) }
+    var fitScrollTy by remember(currentPage, fullPageFitMode) { mutableFloatStateOf(0f) }
+
+    // Extra double-tap / pinch / drag-pan state inside Panel-by-Panel mode (untouched)
     var panelExtraScale by remember { mutableFloatStateOf(1f) }
     var panelExtraTx by remember { mutableFloatStateOf(0f) }
     var panelExtraTy by remember { mutableFloatStateOf(0f) }
     var panelHasManualPan by remember { mutableStateOf(false) }
 
-    // In-memory double-buffer page bitmap cache keyed by comicId and pageIndex
+    // In-memory double-buffer page bitmap cache keyed by comicId + pageIndex
     val pageBitmapCache = remember(comicId) {
-        object : LinkedHashMap<Int, Bitmap>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean {
+        object : LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
                 return size > 12
             }
         }
     }
     if (!bitmap.isRecycled) {
-        pageBitmapCache[currentPage] = bitmap
+        pageBitmapCache[pageCacheKey(comicId, currentPage)] = bitmap
     }
     prevPageBitmap?.takeIf { !it.isRecycled }?.let {
-        if (currentPage > 0) pageBitmapCache[currentPage - 1] = it
+        if (currentPage > 0) pageBitmapCache[pageCacheKey(comicId, currentPage - 1)] = it
     }
     nextPageBitmap?.takeIf { !it.isRecycled }?.let {
-        if (currentPage + 1 < pageCount) pageBitmapCache[currentPage + 1] = it
+        if (currentPage + 1 < pageCount) pageBitmapCache[pageCacheKey(comicId, currentPage + 1)] = it
     }
     activeSpread?.let { spread ->
         val secIdx = if (spread.primaryPageIndex == currentPage) spread.secondaryPageIndex else spread.primaryPageIndex
         if (secIdx != null && validSecondaryBitmap != null) {
-            pageBitmapCache[secIdx] = validSecondaryBitmap
+            pageBitmapCache[pageCacheKey(comicId, secIdx)] = validSecondaryBitmap
         }
     }
     prevSpread?.let { spread ->
-        prevSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[spread.primaryPageIndex] = it }
+        prevSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let {
+            pageBitmapCache[pageCacheKey(comicId, spread.primaryPageIndex)] = it
+        }
         spread.secondaryPageIndex?.let { secIdx ->
-            prevSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[secIdx] = it }
+            prevSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let {
+                pageBitmapCache[pageCacheKey(comicId, secIdx)] = it
+            }
         }
     }
     nextSpread?.let { spread ->
-        nextSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[spread.primaryPageIndex] = it }
+        nextSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let {
+            pageBitmapCache[pageCacheKey(comicId, spread.primaryPageIndex)] = it
+        }
         spread.secondaryPageIndex?.let { secIdx ->
-            nextSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[secIdx] = it }
+            nextSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let {
+                pageBitmapCache[pageCacheKey(comicId, secIdx)] = it
+            }
         }
     }
 
@@ -229,11 +330,12 @@ fun ReaderViewport(
             if (currentPage - 1 >= 0) add(currentPage - 1)
         }.distinct().filter { it in 0 until pageCount && it != currentPage }
         for (idx in preloadTargets) {
-            val existing = pageBitmapCache[idx]
+            val cacheKey = pageCacheKey(comicId, idx)
+            val existing = pageBitmapCache[cacheKey]
             if (existing == null || existing.isRecycled) {
                 val loaded = loader(idx)
                 if (loaded != null && !loaded.isRecycled) {
-                    pageBitmapCache[idx] = loaded
+                    pageBitmapCache[cacheKey] = loaded
                 }
             }
         }
@@ -336,12 +438,24 @@ fun ReaderViewport(
             onViewportSizeChanged(boxW.roundToInt(), boxH.roundToInt())
         }
 
-        val isZoomedOrGuided = readingMode == ReadingMode.PANEL_BY_PANEL ||
-            manualScale > 1.08f ||
-            panelExtraScale > 1.05f
-        LaunchedEffect(currentPage, isZoomedOrGuided) {
-            if (isZoomedOrGuided) {
+        // High-res decode is requested ONLY for Panel-by-Panel guided mode.
+        // In Full Page mode, zoom reuses the already-cached page bitmap without reloading from disk.
+        val isGuidedModeActive = readingMode == ReadingMode.PANEL_BY_PANEL && !isFullPagePeek
+        LaunchedEffect(currentPage, isGuidedModeActive) {
+            if (isGuidedModeActive) {
                 onRequestHighRes()
+            }
+        }
+
+        // Keep Animatables aligned with ViewModel's ZoomState on page switch / E-Ink toggle without interrupting active tween
+        LaunchedEffect(currentPage, currentPageZoomState, eInkMode) {
+            if (fullPageZoomAnimJob?.isActive != true) {
+                if (abs(fullPageZoomScaleAnim.value - currentPageZoomState.scale) > 0.001f) {
+                    fullPageZoomScaleAnim.snapTo(currentPageZoomState.scale)
+                }
+                if ((fullPageZoomOffsetAnim.value - currentPageZoomState.offset).getDistance() > 0.5f) {
+                    fullPageZoomOffsetAnim.snapTo(currentPageZoomState.offset)
+                }
             }
         }
 
@@ -428,20 +542,10 @@ fun ReaderViewport(
             0f
         }
 
-        LaunchedEffect(
-            bitmap,
-            readingMode,
-            isFullPagePeek,
-            fullPageFitMode,
-            isTwoPageSpreadActive,
-            alwaysShowInPairs,
-            comicType,
-            boxW,
-            boxH
-        ) {
-            manualScale = 1f
-            manualTx = defaultManualTx
-            manualTy = defaultManualTy
+        // Reset Fit-Width / Fit-Height baseline scroll only when page or fit mode changes (never resets double-tap zoom!)
+        LaunchedEffect(currentPage, fullPageFitMode, comicType, isTwoPageSpreadActive, alwaysShowInPairs) {
+            fitScrollTx = defaultManualTx
+            fitScrollTy = defaultManualTy
         }
 
         val useSpreadPanelSteps = showTwoPageSlots &&
@@ -541,13 +645,10 @@ fun ReaderViewport(
         }
         val isPanelRotated = basePose.rotation > 45f
 
-        // Final target camera transform
+        // Final target camera transform (used by Panel-by-Panel mode; Full Page uses graphicsLayer + Animatable)
         val targetPose = remember(
             readingMode,
             isNormalFullPageMode,
-            manualScale,
-            manualTx,
-            manualTy,
             basePose,
             panelExtraScale,
             panelExtraTx,
@@ -555,7 +656,7 @@ fun ReaderViewport(
             panelHasManualPan
         ) {
             when {
-                isNormalFullPageMode -> CameraPose(manualScale, manualTx, manualTy, 0f)
+                isNormalFullPageMode -> CameraPose(1f, 0f, 0f, 0f)
                 readingMode != ReadingMode.FULL_PAGE -> {
                     if (panelExtraScale > 1.03f || panelHasManualPan) {
                         CameraPose(
@@ -617,9 +718,19 @@ fun ReaderViewport(
             label = "panelRotation"
         )
 
+        val latestComicId by rememberUpdatedState(comicId)
         val latestBitmap by rememberUpdatedState(bitmap)
+        val latestActiveBitmap by rememberUpdatedState(activeBitmap)
         val latestCurrentPage by rememberUpdatedState(currentPage)
         val latestPageCount by rememberUpdatedState(pageCount)
+        val latestBoxW by rememberUpdatedState(boxW)
+        val latestBoxH by rememberUpdatedState(boxH)
+        val latestFittedW by rememberUpdatedState(fittedW)
+        val latestFittedH by rememberUpdatedState(fittedH)
+        val latestCurrentPageZoomState by rememberUpdatedState(currentPageZoomState)
+        val latestPersistFullPageZoomState by rememberUpdatedState(persistFullPageZoomState)
+        val latestFullPageZoomScaleAnim by rememberUpdatedState(fullPageZoomScaleAnim)
+        val latestFullPageZoomOffsetAnim by rememberUpdatedState(fullPageZoomOffsetAnim)
         val latestPrevPageBitmap by rememberUpdatedState(prevPageBitmap)
         val latestNextPageBitmap by rememberUpdatedState(nextPageBitmap)
         val latestIsTwoPageSpreadActive by rememberUpdatedState(isTwoPageSpreadActive)
@@ -655,7 +766,8 @@ fun ReaderViewport(
         val latestOnUserActivity by rememberUpdatedState(onUserActivity)
 
         fun resolveCachedPageBitmap(pageIdx: Int): Bitmap? {
-            pageBitmapCache[pageIdx]?.takeIf { !it.isRecycled }?.let { return it }
+            pageBitmapCache[pageCacheKey(latestComicId, pageIdx)]?.takeIf { !it.isRecycled }?.let { return it }
+            if (pageIdx == latestCurrentPage && !latestActiveBitmap.isRecycled) return latestActiveBitmap
             if (pageIdx == latestCurrentPage && !latestBitmap.isRecycled) return latestBitmap
             if (pageIdx == latestCurrentPage + 1) latestNextPageBitmap?.takeIf { !it.isRecycled }?.let { return it }
             if (pageIdx == latestCurrentPage - 1) latestPrevPageBitmap?.takeIf { !it.isRecycled }?.let { return it }
@@ -665,6 +777,99 @@ fun ReaderViewport(
             if (latestPrevSpread?.primaryPageIndex == pageIdx) latestPrevSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
             if (latestPrevSpread?.secondaryPageIndex == pageIdx) latestPrevSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
             return null
+        }
+
+        fun runFullPageZoomToggle(tapOffset: Offset) {
+            val pageSnapshot = latestCurrentPage
+            val scaleAnim = latestFullPageZoomScaleAnim
+            val offsetAnim = latestFullPageZoomOffsetAnim
+            val curScale = if (latestEInkMode) {
+                latestCurrentPageZoomState.scale
+            } else {
+                scaleAnim.value
+            }
+            val viewportSize = Size(latestBoxW, latestBoxH)
+            val target = computeFullPageDoubleTapTarget(
+                currentScale = curScale,
+                selectedZoomLevel = latestDoubleTapZoomScale,
+                tapOffset = tapOffset,
+                viewportSize = viewportSize
+            )
+            if (curScale <= 1.01f) {
+                Log.d(
+                    TAG_FULL_PAGE_ZOOM,
+                    "toggleZoom page=$pageSnapshot currentScale=$curScale targetScale=${target.scale} tap=$tapOffset viewport=${viewportSize.width}x${viewportSize.height}"
+                )
+                if (target.scale <= 1.01f) {
+                    // Guard: never animate or reset if computed targetScale is not strictly > 1.01f
+                    return
+                }
+            } else {
+                Log.d(
+                    TAG_FULL_PAGE_ZOOM,
+                    "toggleZoom reset page=$pageSnapshot currentScale=$curScale targetScale=1.0 tap=$tapOffset"
+                )
+            }
+
+            fullPageZoomAnimJob?.cancel()
+            if (latestEInkMode) {
+                // E-Ink mode: apply directly without Animatable animation
+                latestPersistFullPageZoomState(pageSnapshot, target)
+                fullPageZoomAnimJob = coroutineScope.launch {
+                    scaleAnim.snapTo(target.scale)
+                    offsetAnim.snapTo(target.offset)
+                }
+            } else {
+                val tweenSpecFloat = tween<Float>(
+                    durationMillis = FULL_PAGE_ZOOM_ANIM_MS,
+                    easing = FastOutSlowInEasing
+                )
+                val tweenSpecOffset = tween<Offset>(
+                    durationMillis = FULL_PAGE_ZOOM_ANIM_MS,
+                    easing = FastOutSlowInEasing
+                )
+                fullPageZoomAnimJob = coroutineScope.launch {
+                    val scaleJob = launch {
+                        scaleAnim.animateTo(target.scale, tweenSpecFloat)
+                    }
+                    val offsetJob = launch {
+                        offsetAnim.animateTo(target.offset, tweenSpecOffset)
+                    }
+                    joinAll(scaleJob, offsetJob)
+                    latestPersistFullPageZoomState(pageSnapshot, target)
+                }
+            }
+        }
+
+        fun toggleFullPageZoom(tapOffset: Offset) {
+            val pageSnapshot = latestCurrentPage
+            val cachedBmp = resolveCachedPageBitmap(pageSnapshot)
+            if (cachedBmp == null || cachedBmp.isRecycled) {
+                pendingDoubleTapZoom = pageSnapshot to tapOffset
+                val loader = latestOnEnsurePageBitmapReady
+                if (loader != null) {
+                    coroutineScope.launch {
+                        val loaded = loader(pageSnapshot)
+                        if (loaded != null && !loaded.isRecycled) {
+                            pageBitmapCache[pageCacheKey(latestComicId, pageSnapshot)] = loaded
+                            cacheReadyTick++
+                        }
+                    }
+                }
+                return
+            }
+            runFullPageZoomToggle(tapOffset)
+        }
+
+        // If double-tap arrived before bitmap entered cache, animate only once bitmap != null
+        LaunchedEffect(currentPage, activeBitmap, cacheReadyTick, pendingDoubleTapZoom) {
+            val pending = pendingDoubleTapZoom ?: return@LaunchedEffect
+            if (pending.first != currentPage) return@LaunchedEffect
+            val readyBmp = resolveCachedPageBitmap(currentPage)
+            if (readyBmp != null && !readyBmp.isRecycled) {
+                pendingDoubleTapZoom = null
+                runFullPageZoomToggle(pending.second)
+            }
         }
 
         // Single unified page-turn path shared by finger swipe, edge taps, and volume buttons
@@ -749,13 +954,13 @@ fun ReaderViewport(
                         var destPri = resolveCachedPageBitmap(targetSpread.primaryPageIndex)
                         if (destPri == null && loader != null) {
                             destPri = loader(targetSpread.primaryPageIndex)?.takeIf { !it.isRecycled }
-                            if (destPri != null) pageBitmapCache[targetSpread.primaryPageIndex] = destPri
+                            if (destPri != null) pageBitmapCache[pageCacheKey(latestComicId, targetSpread.primaryPageIndex)] = destPri
                         }
                         val secIdx = targetSpread.secondaryPageIndex
                         var destSec = secIdx?.let { resolveCachedPageBitmap(it) }
                         if (destSec == null && secIdx != null && loader != null) {
                             destSec = loader(secIdx)?.takeIf { !it.isRecycled }
-                            if (destSec != null) pageBitmapCache[secIdx] = destSec
+                            if (destSec != null) pageBitmapCache[pageCacheKey(latestComicId, secIdx)] = destSec
                         }
 
                         if (instantTurn) {
@@ -803,7 +1008,7 @@ fun ReaderViewport(
                         var destBmp = resolveCachedPageBitmap(targetPage)
                         if (destBmp == null && loader != null) {
                             destBmp = loader(targetPage)?.takeIf { !it.isRecycled }
-                            if (destBmp != null) pageBitmapCache[targetPage] = destBmp
+                            if (destBmp != null) pageBitmapCache[pageCacheKey(latestComicId, targetPage)] = destBmp
                         }
 
                         if (instantTurn) {
@@ -897,7 +1102,37 @@ fun ReaderViewport(
             }
         }
 
-        val tapModifier = Modifier
+        val onFullPageSingleTap: (Offset) -> Unit = { offset ->
+            val curScale = if (latestEInkMode) {
+                latestCurrentPageZoomState.scale
+            } else {
+                latestFullPageZoomScaleAnim.value
+            }
+            if (curScale > 1.01f) {
+                latestOnToggleHud()
+            } else {
+                val axisFrac = offset.x / latestBoxW
+                val curComicType = latestComicType
+                when {
+                    axisFrac < 0.28f -> {
+                        val dir = if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                        latestTurnPage(dir, 0f, null)
+                    }
+                    axisFrac > 0.72f -> {
+                        val dir = if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
+                        latestTurnPage(dir, 0f, null)
+                    }
+                    else -> latestOnToggleHud()
+                }
+            }
+        }
+        val latestOnFullPageSingleTap by rememberUpdatedState(onFullPageSingleTap)
+        val latestOnFullPageDoubleTap by rememberUpdatedState(newValue = { offset: Offset ->
+            toggleFullPageZoom(offset)
+        })
+
+        // Panel-by-Panel tap & transform detectors (kept completely unchanged)
+        val panelTapModifier = Modifier
             .fillMaxSize()
             .pointerInput(boxW, boxH, fittedW, fittedH, baseLeft, baseTop) {
                 val doubleTapMaxDistancePx = with(density) { 56.dp.toPx() }
@@ -905,76 +1140,51 @@ fun ReaderViewport(
                     doubleTapMaxDistancePx = doubleTapMaxDistancePx,
                     shouldDetectLongPress = { true },
                     shouldAwaitDoubleTap = { _ ->
-                        val isZoomed = (latestIsNormalFullPageMode && manualScale > 1.08f) ||
-                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek && (panelExtraScale > 1.03f || panelHasManualPan))
-                        isZoomed ||
-                            latestIsNormalFullPageMode ||
-                            (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek)
+                        val isZoomed = latestReadingMode != ReadingMode.FULL_PAGE &&
+                            !latestIsFullPagePeek &&
+                            (panelExtraScale > 1.03f || panelHasManualPan)
+                        isZoomed || (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek)
                     },
                     onDoubleTap = { tapOffset ->
                         val curMode = latestReadingMode
-                        val curNormal = latestIsNormalFullPageMode
                         val curBasePose = latestBasePose
                         val curRotated = latestIsPanelRotated
-                        when {
-                            curNormal -> {
-                                if (manualScale > 1.08f) {
-                                    manualScale = 1f
-                                    manualTx = defaultManualTx
-                                    manualTy = defaultManualTy
-                                } else {
-                                    val newScale = latestDoubleTapZoomScale.coerceIn(1.5f, 3.0f)
-                                    val rawTx = manualTx * newScale + (boxW * 0.5f - tapOffset.x) * (newScale - 1f)
-                                    val rawTy = manualTy * newScale + (boxH * 0.5f - tapOffset.y) * (newScale - 1f)
-                                    val (cx, cy) = clampOffset(rawTx, rawTy, newScale)
-                                    manualScale = newScale
-                                    manualTx = cx
-                                    manualTy = cy
-                                }
-                            }
-                            curMode != ReadingMode.FULL_PAGE -> {
-                                if (panelExtraScale > 1.03f || panelHasManualPan) {
-                                    panelExtraScale = 1f
-                                    panelExtraTx = 0f
-                                    panelExtraTy = 0f
-                                    panelHasManualPan = false
-                                } else {
-                                    val preTap = screenPointToPreRotation(tapOffset, curRotated)
-                                    val desiredExtra = latestDoubleTapZoomScale.coerceIn(1.5f, 3.0f)
-                                    val newTotalScale = (curBasePose.scale * desiredExtra).coerceIn(1f, 9.0f)
-                                    val actualExtra = (newTotalScale / curBasePose.scale).coerceAtLeast(1f)
-                                    val startTx = if (panelHasManualPan) panelExtraTx else curBasePose.tx
-                                    val startTy = if (panelHasManualPan) panelExtraTy else curBasePose.ty
-                                    val anchorTx = startTx * actualExtra
-                                    val anchorTy = startTy * actualExtra
-                                    val rawTx = anchorTx + (boxW * 0.5f - preTap.x) * (actualExtra - 1f)
-                                    val rawTy = anchorTy + (boxH * 0.5f - preTap.y) * (actualExtra - 1f)
-                                    val (cx, cy) = clampOffset(
-                                        rawTx,
-                                        rawTy,
-                                        newTotalScale,
-                                        isRotated = curRotated,
-                                        anchorTx = anchorTx,
-                                        anchorTy = anchorTy
-                                    )
-                                    panelExtraScale = actualExtra
-                                    panelExtraTx = cx
-                                    panelExtraTy = cy
-                                }
+                        if (curMode != ReadingMode.FULL_PAGE) {
+                            if (panelExtraScale > 1.03f || panelHasManualPan) {
+                                panelExtraScale = 1f
+                                panelExtraTx = 0f
+                                panelExtraTy = 0f
+                                panelHasManualPan = false
+                            } else {
+                                val preTap = screenPointToPreRotation(tapOffset, curRotated)
+                                val desiredExtra = latestDoubleTapZoomScale.coerceIn(1.5f, 3.0f)
+                                val newTotalScale = (curBasePose.scale * desiredExtra).coerceIn(1f, 9.0f)
+                                val actualExtra = (newTotalScale / curBasePose.scale).coerceAtLeast(1f)
+                                val startTx = if (panelHasManualPan) panelExtraTx else curBasePose.tx
+                                val startTy = if (panelHasManualPan) panelExtraTy else curBasePose.ty
+                                val anchorTx = startTx * actualExtra
+                                val anchorTy = startTy * actualExtra
+                                val rawTx = anchorTx + (boxW * 0.5f - preTap.x) * (actualExtra - 1f)
+                                val rawTy = anchorTy + (boxH * 0.5f - preTap.y) * (actualExtra - 1f)
+                                val (cx, cy) = clampOffset(
+                                    rawTx,
+                                    rawTy,
+                                    newTotalScale,
+                                    isRotated = curRotated,
+                                    anchorTx = anchorTx,
+                                    anchorTy = anchorTy
+                                )
+                                panelExtraScale = actualExtra
+                                panelExtraTx = cx
+                                panelExtraTy = cy
                             }
                         }
                     },
                     onTap = { offset ->
                         val curMode = latestReadingMode
-                        val curNormal = latestIsNormalFullPageMode
                         val curPeek = latestIsFullPagePeek
                         val curComicType = latestComicType
                         val curRotated = latestIsPanelRotated
-
-                        if (curNormal && manualScale > 1.08f) {
-                            latestOnToggleHud()
-                            return@detectReaderTapGestures
-                        }
 
                         val isPanelMode = curMode != ReadingMode.FULL_PAGE && !curPeek
                         val isPanelZoomed = isPanelMode && (panelExtraScale > 1.03f || panelHasManualPan)
@@ -985,16 +1195,12 @@ fun ReaderViewport(
 
                         if (isPanelZoomed) {
                             if (isLateral) {
-                                // Tap on lateral edge while zoomed in panel mode:
-                                // smoothly reset zoom to full panel view. Do NOT advance/retrocede, do NOT toggle HUD.
                                 panelExtraScale = 1f
                                 panelExtraTx = 0f
                                 panelExtraTy = 0f
                                 panelHasManualPan = false
                                 return@detectReaderTapGestures
                             } else {
-                                // Tap in screen center while zoomed in panel mode:
-                                // toggle HUD controls.
                                 latestOnToggleHud()
                                 return@detectReaderTapGestures
                             }
@@ -1019,361 +1225,448 @@ fun ReaderViewport(
                 )
             }
 
-        val gestureModifier = when {
-            isNormalFullPageMode -> {
-                tapModifier.pointerInput(isNormalFullPageMode, boxW, boxH, fittedW, fittedH) {
-                    awaitEachGesture {
-                        val firstDown = awaitFirstDown(requireUnconsumed = false)
-                        val downY = firstDown.position.y
-                        var latestPointerY = downY
-                        var swipeX = 0f
-                        var lastPanX = 0f
-                        var totalPan = Offset.Zero
-                        var totalZoom = 1f
-                        var didZoomOrPan = false
-                        var pastSlop = false
-                        var interactiveTurnActive = false
-                        var interactiveDelta = 0
-                        var interactiveRightToLeft = true
-                        var interactiveProgress = 0f
+        // Outer container modifier:
+        // - In Full Page mode: observes drag/pinch/swipe in PointerEventPass.Initial ONLY after exceeding touchSlop or 2+ fingers,
+        //   never calling awaitFirstDown and never consuming taps so the single detectTapGestures on the Full Page node owns all taps/double-taps.
+        // - In Panel-by-Panel mode: preserves exact existing Panel-by-Panel gesture pipeline.
+        val outerGestureModifier = if (isNormalFullPageMode) {
+            Modifier
+                .fillMaxSize()
+                .pointerInput(isNormalFullPageMode) {
+                    awaitPointerEventScope {
                         val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            var event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (!event.changes.any { it.pressed }) continue
 
-                        do {
-                            val event = awaitPointerEvent()
-                            event.changes.firstOrNull { it.pressed }?.let { activeChange ->
-                                latestPointerY = activeChange.position.y
+                            var swipeX = 0f
+                            var lastPanX = 0f
+                            var totalPan = Offset.Zero
+                            var totalZoom = 1f
+                            var didZoomOrPan = false
+                            var pastSlop = false
+                            var interactiveTurnActive = false
+                            var interactiveDelta = 0
+                            var interactiveRightToLeft = true
+                            var interactiveProgress = 0f
+                            var workingScale = if (latestEInkMode) {
+                                latestCurrentPageZoomState.scale
+                            } else {
+                                latestFullPageZoomScaleAnim.value
                             }
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = false)
-                            val pointerCount = event.changes.count { it.pressed }
-
-                            totalPan += panChange
-                            totalZoom *= zoomChange
-
-                            if (!pastSlop) {
-                                if (pointerCount > 1 || abs(totalZoom - 1f) > 0.03f || totalPan.getDistance() > slop) {
-                                    pastSlop = true
-                                }
+                            var workingOffset = if (latestEInkMode) {
+                                latestCurrentPageZoomState.offset
+                            } else {
+                                latestFullPageZoomOffsetAnim.value
                             }
 
-                            if (pastSlop) {
-                                val maxScrollXAt1 = ((fittedW - boxW) * 0.5f).coerceAtLeast(0f)
-                                val maxScrollYAt1 = ((fittedH - boxH) * 0.5f).coerceAtLeast(0f)
-                                if (!interactiveTurnActive && (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || manualScale > 1.03f)) {
-                                    val nextScale = (manualScale * zoomChange).coerceIn(1f, 4.5f)
-                                    if (nextScale > 1.03f) {
-                                        val ratio = nextScale / manualScale
-                                        val zoomedTx = if (abs(ratio - 1f) > 0.002f && centroid.isSpecified()) {
-                                            manualTx * ratio + (boxW * 0.5f - centroid.x) * (ratio - 1f)
-                                        } else {
-                                            manualTx
-                                        }
-                                        val zoomedTy = if (abs(ratio - 1f) > 0.002f && centroid.isSpecified()) {
-                                            manualTy * ratio + (boxH * 0.5f - centroid.y) * (ratio - 1f)
-                                        } else {
-                                            manualTy
-                                        }
-                                        val (cx, cy) = clampOffset(
-                                            zoomedTx + panChange.x,
-                                            zoomedTy + panChange.y,
-                                            nextScale
-                                        )
-                                        manualScale = nextScale
-                                        manualTx = cx
-                                        manualTy = cy
-                                    } else {
-                                        val (cx, cy) = clampOffset(manualTx + panChange.x, manualTy + panChange.y, 1f)
-                                        manualScale = 1f
-                                        manualTx = cx
-                                        manualTy = cy
+                            while (event.changes.any { it.pressed }) {
+                                event = awaitPointerEvent(PointerEventPass.Initial)
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) {
+                                    if (pastSlop) {
+                                        event.changes.forEach { it.consume() }
                                     }
-                                    didZoomOrPan = true
-                                    event.changes.forEach { it.consume() }
-                                } else if (panChange != Offset.Zero) {
-                                    // Support smooth vertical scroll (Fit Width) and horizontal scroll (Fit Height)
-                                    val canScrollVertically = !interactiveTurnActive &&
-                                        maxScrollYAt1 > 2f &&
-                                        abs(totalPan.y) > abs(totalPan.x) * 1.05f
-                                    val canScrollHorizontally = !interactiveTurnActive &&
-                                        maxScrollXAt1 > 2f &&
-                                        ((panChange.x > 0f && manualTx < maxScrollXAt1 - 1f) ||
-                                            (panChange.x < 0f && manualTx > -maxScrollXAt1 + 1f))
+                                    break
+                                }
 
-                                    if (canScrollVertically || canScrollHorizontally) {
-                                        val (cx, cy) = clampOffset(
-                                            manualTx + if (maxScrollXAt1 > 2f) panChange.x else 0f,
-                                            manualTy + if (maxScrollYAt1 > 2f) panChange.y else 0f,
-                                            1f
-                                        )
-                                        manualTx = cx
-                                        manualTy = cy
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = false)
+
+                                totalPan += panChange
+                                totalZoom *= zoomChange
+
+                                if (!pastSlop) {
+                                    if (pressedCount > 1 || abs(totalZoom - 1f) > 0.03f || totalPan.getDistance() > slop) {
+                                        pastSlop = true
+                                    }
+                                }
+
+                                if (pastSlop) {
+                                    val curBoxW = latestBoxW
+                                    val curBoxH = latestBoxH
+                                    val curFittedW = latestFittedW
+                                    val curFittedH = latestFittedH
+                                    val maxScrollXAt1 = ((curFittedW - curBoxW) * 0.5f).coerceAtLeast(0f)
+                                    val maxScrollYAt1 = ((curFittedH - curBoxH) * 0.5f).coerceAtLeast(0f)
+
+                                    if (!interactiveTurnActive && (pressedCount > 1 || abs(zoomChange - 1f) > 0.01f || workingScale > 1.01f)) {
+                                        fullPageZoomAnimJob?.cancel()
+                                        val nextScale = (workingScale * zoomChange).coerceIn(1f, 4.5f)
+                                        val nextOffset = if (nextScale > 1.01f) {
+                                            val ratio = nextScale / workingScale.coerceAtLeast(1f)
+                                            val zoomedX = if (abs(ratio - 1f) > 0.002f && centroid.isSpecified()) {
+                                                workingOffset.x * ratio + (curBoxW * 0.5f - centroid.x) * (ratio - 1f)
+                                            } else {
+                                                workingOffset.x
+                                            }
+                                            val zoomedY = if (abs(ratio - 1f) > 0.002f && centroid.isSpecified()) {
+                                                workingOffset.y * ratio + (curBoxH * 0.5f - centroid.y) * (ratio - 1f)
+                                            } else {
+                                                workingOffset.y
+                                            }
+                                            clampFullPageZoomOffset(
+                                                offset = Offset(zoomedX + panChange.x, zoomedY + panChange.y),
+                                                scale = nextScale,
+                                                viewportSize = Size(curBoxW, curBoxH),
+                                                contentWidth = curFittedW,
+                                                contentHeight = curFittedH
+                                            )
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                        workingScale = if (nextScale > 1.01f) nextScale else 1f
+                                        workingOffset = nextOffset
+                                        val snapScale = workingScale
+                                        val snapOffset = workingOffset
+                                        if (latestEInkMode) {
+                                            latestPersistFullPageZoomState(
+                                                latestCurrentPage,
+                                                ZoomState(snapScale, snapOffset)
+                                            )
+                                        }
+                                        val targetScaleAnim = latestFullPageZoomScaleAnim
+                                        val targetOffsetAnim = latestFullPageZoomOffsetAnim
+                                        coroutineScope.launch {
+                                            targetScaleAnim.snapTo(snapScale)
+                                            targetOffsetAnim.snapTo(snapOffset)
+                                        }
                                         didZoomOrPan = true
                                         event.changes.forEach { it.consume() }
-                                    } else {
-                                        swipeX += panChange.x
-                                        if (abs(panChange.x) > 0.5f) {
-                                            lastPanX = panChange.x
-                                        }
-                                        if (!eInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && manualScale <= 1.03f) {
-                                            val movingRtoL = swipeX < 0f
-                                            val requestedDelta = if (movingRtoL) {
-                                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
-                                            } else {
-                                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
-                                            }
-                                            val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
-                                            val targetSpread = if (spreadMode) {
-                                                if (requestedDelta > 0) latestNextSpread else latestPrevSpread
-                                            } else {
-                                                null
-                                            }
-                                            val canTurn = if (spreadMode) {
-                                                targetSpread != null
-                                            } else {
-                                                (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
-                                                    (requestedDelta < 0 && latestCurrentPage > 0)
-                                            }
-                                            if (canTurn && abs(swipeX) > 2f) {
-                                                interactiveTurnActive = true
-                                                interactiveDelta = requestedDelta
-                                                interactiveRightToLeft = movingRtoL
-                                                val pageSwipeSpan = (min(fittedW, boxW) * 0.82f).coerceAtLeast(140f)
-                                                interactiveProgress = (abs(swipeX) / pageSwipeSpan).coerceIn(0f, 0.99f)
+                                    } else if (panChange != Offset.Zero) {
+                                        val canScrollVertically = !interactiveTurnActive &&
+                                            maxScrollYAt1 > 2f &&
+                                            abs(totalPan.y) > abs(totalPan.x) * 1.05f
+                                        val canScrollHorizontally = !interactiveTurnActive &&
+                                            maxScrollXAt1 > 2f &&
+                                            ((panChange.x > 0f && fitScrollTx < maxScrollXAt1 - 1f) ||
+                                                (panChange.x < 0f && fitScrollTx > -maxScrollXAt1 + 1f))
 
-                                                val curBmp = latestBitmap
-                                                val targetSingleIdx = latestCurrentPage + requestedDelta
-                                                val targetBmp = resolveCachedPageBitmap(targetSingleIdx)
-                                                val turningOnLeft = (latestComicType == ComicType.COMIC)
-
-                                                curlAnimationJob?.cancel()
-                                                curlAnimationJob = null
-                                                curlIsSpreadMode = spreadMode
-                                                curlMovingRightToLeft = movingRtoL
-                                                curlTurningOnLeftSide = turningOnLeft
-                                                if (spreadMode) {
-                                                    val curSpreadVisual = buildActiveSpreadCurlVisual(
-                                                        isTwoPageSpreadActive = true,
-                                                        activeSpread = latestActiveSpread,
-                                                        currentPage = latestCurrentPage,
-                                                        primaryBitmap = curBmp,
-                                                        secondaryBitmap = latestSpreadSecondaryBitmap,
-                                                        alwaysShowInPairs = latestAlwaysShowInPairs,
-                                                        readingMode = latestReadingMode
-                                                    )
-                                                    val targetSpreadVisual = buildAdjacentSpreadCurlVisual(
-                                                        spread = targetSpread,
-                                                        primaryBitmap = targetSpread?.primaryPageIndex?.let { resolveCachedPageBitmap(it) },
-                                                        secondaryBitmap = targetSpread?.secondaryPageIndex?.let { resolveCachedPageBitmap(it) },
-                                                        alwaysShowInPairs = latestAlwaysShowInPairs,
-                                                        readingMode = latestReadingMode
-                                                    )
-                                                    if (requestedDelta > 0) {
-                                                        curlTurningSpreadVisual = curSpreadVisual
-                                                        curlUnderneathSpreadVisual = targetSpreadVisual
-                                                    } else {
-                                                        curlTurningSpreadVisual = targetSpreadVisual
-                                                        curlUnderneathSpreadVisual = curSpreadVisual
-                                                    }
+                                        if (canScrollVertically || canScrollHorizontally) {
+                                            fitScrollTx = (fitScrollTx + if (maxScrollXAt1 > 2f) panChange.x else 0f)
+                                                .coerceIn(-maxScrollXAt1, maxScrollXAt1)
+                                            fitScrollTy = (fitScrollTy + if (maxScrollYAt1 > 2f) panChange.y else 0f)
+                                                .coerceIn(-maxScrollYAt1, maxScrollYAt1)
+                                            didZoomOrPan = true
+                                            event.changes.forEach { it.consume() }
+                                        } else {
+                                            swipeX += panChange.x
+                                            if (abs(panChange.x) > 0.5f) {
+                                                lastPanX = panChange.x
+                                            }
+                                            if (!latestEInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && workingScale <= 1.01f) {
+                                                val movingRtoL = swipeX < 0f
+                                                val requestedDelta = if (movingRtoL) {
+                                                    if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
                                                 } else {
+                                                    if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                                                }
+                                                val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
+                                                val targetSpread = if (spreadMode) {
+                                                    if (requestedDelta > 0) latestNextSpread else latestPrevSpread
+                                                } else {
+                                                    null
+                                                }
+                                                val canTurn = if (spreadMode) {
+                                                    targetSpread != null
+                                                } else {
+                                                    (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
+                                                        (requestedDelta < 0 && latestCurrentPage > 0)
+                                                }
+                                                if (canTurn && abs(swipeX) > 2f) {
+                                                    interactiveTurnActive = true
+                                                    interactiveDelta = requestedDelta
+                                                    interactiveRightToLeft = movingRtoL
+                                                    val pageSwipeSpan = (min(curFittedW, curBoxW) * 0.82f).coerceAtLeast(140f)
+                                                    interactiveProgress = (abs(swipeX) / pageSwipeSpan).coerceIn(0f, 0.99f)
+
+                                                    val curBmp = latestBitmap
+                                                    val targetSingleIdx = latestCurrentPage + requestedDelta
+                                                    val targetBmp = resolveCachedPageBitmap(targetSingleIdx)
+                                                    val turningOnLeft = (latestComicType == ComicType.COMIC)
+
+                                                    curlAnimationJob?.cancel()
+                                                    curlAnimationJob = null
+                                                    curlIsSpreadMode = spreadMode
+                                                    curlMovingRightToLeft = movingRtoL
+                                                    curlTurningOnLeftSide = turningOnLeft
+                                                    if (spreadMode) {
+                                                        val curSpreadVisual = buildActiveSpreadCurlVisual(
+                                                            isTwoPageSpreadActive = true,
+                                                            activeSpread = latestActiveSpread,
+                                                            currentPage = latestCurrentPage,
+                                                            primaryBitmap = curBmp,
+                                                            secondaryBitmap = latestSpreadSecondaryBitmap,
+                                                            alwaysShowInPairs = latestAlwaysShowInPairs,
+                                                            readingMode = latestReadingMode
+                                                        )
+                                                        val targetSpreadVisual = buildAdjacentSpreadCurlVisual(
+                                                            spread = targetSpread,
+                                                            primaryBitmap = targetSpread?.primaryPageIndex?.let { resolveCachedPageBitmap(it) },
+                                                            secondaryBitmap = targetSpread?.secondaryPageIndex?.let { resolveCachedPageBitmap(it) },
+                                                            alwaysShowInPairs = latestAlwaysShowInPairs,
+                                                            readingMode = latestReadingMode
+                                                        )
+                                                        if (requestedDelta > 0) {
+                                                            curlTurningSpreadVisual = curSpreadVisual
+                                                            curlUnderneathSpreadVisual = targetSpreadVisual
+                                                        } else {
+                                                            curlTurningSpreadVisual = targetSpreadVisual
+                                                            curlUnderneathSpreadVisual = curSpreadVisual
+                                                        }
+                                                    } else {
+                                                        curlTurningSpreadVisual = null
+                                                        curlUnderneathSpreadVisual = null
+                                                        if (requestedDelta > 0) {
+                                                            curlTurningBitmap = curBmp
+                                                            curlUnderneathBitmap = targetBmp
+                                                        } else {
+                                                            curlTurningBitmap = targetBmp
+                                                            curlUnderneathBitmap = curBmp
+                                                        }
+                                                    }
+                                                    interactiveDragProgress = interactiveProgress
+                                                    curlActive = true
+                                                } else if (interactiveTurnActive) {
+                                                    interactiveTurnActive = false
+                                                    interactiveDragProgress = null
+                                                    curlActive = false
+                                                    curlIsSpreadMode = false
                                                     curlTurningSpreadVisual = null
                                                     curlUnderneathSpreadVisual = null
-                                                    if (requestedDelta > 0) {
-                                                        curlTurningBitmap = curBmp
-                                                        curlUnderneathBitmap = targetBmp
-                                                    } else {
-                                                        curlTurningBitmap = targetBmp
-                                                        curlUnderneathBitmap = curBmp
-                                                    }
                                                 }
-                                                interactiveDragProgress = interactiveProgress
-                                                curlActive = true
-                                            } else if (interactiveTurnActive) {
-                                                interactiveTurnActive = false
-                                                interactiveDragProgress = null
-                                                curlActive = false
-                                                curlIsSpreadMode = false
-                                                curlTurningSpreadVisual = null
-                                                curlUnderneathSpreadVisual = null
                                             }
+                                            event.changes.forEach { it.consume() }
                                         }
-                                        event.changes.forEach { it.consume() }
                                     }
                                 }
                             }
-                        } while (event.changes.any { it.pressed })
 
-                        if (interactiveTurnActive) {
-                            val sameDirFlick = (interactiveRightToLeft && lastPanX < -8f) ||
-                                (!interactiveRightToLeft && lastPanX > 8f)
-                            val shouldCommit = interactiveProgress >= 0.28f ||
-                                (interactiveProgress >= 0.10f && sameDirFlick)
-                            if (shouldCommit) {
-                                latestTurnPage(interactiveDelta, interactiveProgress, null)
-                            } else {
-                                val returnMs = (interactiveProgress * 260f).roundToInt().coerceIn(90, 240)
-                                curlAnimationJob?.cancel()
-                                curlAnimationJob = coroutineScope.launch {
-                                    pageTurnProgress.snapTo(interactiveProgress)
-                                    interactiveDragProgress = null
-                                    pageTurnProgress.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(durationMillis = returnMs, easing = FastOutSlowInEasing)
-                                    )
-                                    curlActive = false
-                                    curlIsSpreadMode = false
-                                    curlTurningBitmap = null
-                                    curlUnderneathBitmap = null
-                                    curlTurningSpreadVisual = null
-                                    curlUnderneathSpreadVisual = null
+                            if (didZoomOrPan) {
+                                latestPersistFullPageZoomState(
+                                    latestCurrentPage,
+                                    ZoomState(workingScale, workingOffset)
+                                )
+                            } else if (interactiveTurnActive) {
+                                val sameDirFlick = (interactiveRightToLeft && lastPanX < -8f) ||
+                                    (!interactiveRightToLeft && lastPanX > 8f)
+                                val shouldCommit = interactiveProgress >= 0.28f ||
+                                    (interactiveProgress >= 0.10f && sameDirFlick)
+                                if (shouldCommit) {
+                                    latestTurnPage(interactiveDelta, interactiveProgress, null)
+                                } else {
+                                    val returnMs = (interactiveProgress * 260f).roundToInt().coerceIn(90, 240)
+                                    curlAnimationJob?.cancel()
+                                    curlAnimationJob = coroutineScope.launch {
+                                        pageTurnProgress.snapTo(interactiveProgress)
+                                        interactiveDragProgress = null
+                                        pageTurnProgress.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = tween(durationMillis = returnMs, easing = FastOutSlowInEasing)
+                                        )
+                                        curlActive = false
+                                        curlIsSpreadMode = false
+                                        curlTurningBitmap = null
+                                        curlUnderneathBitmap = null
+                                        curlTurningSpreadVisual = null
+                                        curlUnderneathSpreadVisual = null
+                                    }
                                 }
+                            } else if (pastSlop && workingScale <= 1.01f && abs(swipeX) > 85f) {
+                                val dir = if (swipeX > 0f) {
+                                    if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                                } else {
+                                    if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
+                                }
+                                latestTurnPage(dir, 0f, null)
                             }
-                        } else if (!didZoomOrPan && manualScale <= 1.03f && abs(swipeX) > 85f) {
-                            val dir = if (swipeX > 0f) {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
-                            } else {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
-                            }
-                            latestTurnPage(dir, 0f, null)
                         }
                     }
                 }
-            }
+        } else {
+            // Panel-by-Panel: stable keys so pointerInput never resets mid-tap during panel switches
+            panelTapModifier.pointerInput(readingMode, boxW, boxH, fittedW, fittedH) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var swipeAxis = 0f
+                    var totalPan = Offset.Zero
+                    var totalZoom = 1f
+                    var didZoomOrPan = false
+                    var pastSlop = false
+                    val slop = viewConfiguration.touchSlop
 
-            else -> {
-                // Panel-by-Panel: stable keys so pointerInput never resets mid-tap during panel switches
-                tapModifier.pointerInput(readingMode, boxW, boxH, fittedW, fittedH) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var swipeAxis = 0f
-                        var totalPan = Offset.Zero
-                        var totalZoom = 1f
-                        var didZoomOrPan = false
-                        var pastSlop = false
-                        val slop = viewConfiguration.touchSlop
+                    do {
+                        val curBasePose = latestBasePose
+                        val curRotated = latestIsPanelRotated
+                        val curDragToPan = (latestPanelSwipeAction == PanelSwipeAction.DRAG_TO_PAN)
 
-                        do {
-                            val curBasePose = latestBasePose
-                            val curRotated = latestIsPanelRotated
-                            val curDragToPan = (latestPanelSwipeAction == PanelSwipeAction.DRAG_TO_PAN)
+                        val event = awaitPointerEvent()
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = false)
+                        val pointerCount = event.changes.count { it.pressed }
 
-                            val event = awaitPointerEvent()
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = false)
-                            val pointerCount = event.changes.count { it.pressed }
+                        totalPan += panChange
+                        totalZoom *= zoomChange
 
-                            totalPan += panChange
-                            totalZoom *= zoomChange
-
-                            if (!pastSlop) {
-                                if (pointerCount > 1 || abs(totalZoom - 1f) > 0.03f || totalPan.getDistance() > slop) {
-                                    pastSlop = true
-                                }
+                        if (!pastSlop) {
+                            if (pointerCount > 1 || abs(totalZoom - 1f) > 0.03f || totalPan.getDistance() > slop) {
+                                pastSlop = true
                             }
+                        }
 
-                            if (pastSlop) {
-                                if (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || panelExtraScale > 1.03f || curDragToPan) {
-                                    val prevTotal = curBasePose.scale * panelExtraScale
-                                    val prevTx = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTx else curBasePose.tx
-                                    val prevTy = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTy else curBasePose.ty
+                        if (pastSlop) {
+                            if (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || panelExtraScale > 1.03f || curDragToPan) {
+                                val prevTotal = curBasePose.scale * panelExtraScale
+                                val prevTx = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTx else curBasePose.tx
+                                val prevTy = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTy else curBasePose.ty
 
-                                    val nextExtra = (panelExtraScale * zoomChange).coerceIn(1f, 3.5f)
-                                    val nextTotal = (curBasePose.scale * nextExtra).coerceIn(1f, 9.0f)
-                                    val clampedExtra = (nextTotal / curBasePose.scale).coerceAtLeast(1f)
+                                val nextExtra = (panelExtraScale * zoomChange).coerceIn(1f, 3.5f)
+                                val nextTotal = (curBasePose.scale * nextExtra).coerceIn(1f, 9.0f)
+                                val clampedExtra = (nextTotal / curBasePose.scale).coerceAtLeast(1f)
 
-                                    if (clampedExtra > 1.03f || curDragToPan || panelHasManualPan) {
-                                        val ratio = nextTotal / prevTotal
-                                        val preCentroid = if (centroid.isSpecified()) {
-                                            screenPointToPreRotation(centroid, curRotated)
-                                        } else {
-                                            Offset.Unspecified
-                                        }
-                                        val zoomedTx = if (abs(ratio - 1f) > 0.002f && preCentroid.isSpecified()) {
-                                            prevTx * ratio + (boxW * 0.5f - preCentroid.x) * (ratio - 1f)
-                                        } else {
-                                            prevTx
-                                        }
-                                        val zoomedTy = if (abs(ratio - 1f) > 0.002f && preCentroid.isSpecified()) {
-                                            prevTy * ratio + (boxH * 0.5f - preCentroid.y) * (ratio - 1f)
-                                        } else {
-                                            prevTy
-                                        }
-                                        val prePan = screenPanToPreRotation(panChange, curRotated)
-                                        val (cx, cy) = clampOffset(
-                                            zoomedTx + prePan.x,
-                                            zoomedTy + prePan.y,
-                                            nextTotal,
-                                            isRotated = curRotated,
-                                            anchorTx = curBasePose.tx * clampedExtra,
-                                            anchorTy = curBasePose.ty * clampedExtra
-                                        )
-                                        panelExtraScale = clampedExtra
-                                        panelExtraTx = cx
-                                        panelExtraTy = cy
-                                        if (clampedExtra <= 1.03f && curDragToPan) {
-                                            panelHasManualPan = true
-                                        }
+                                if (clampedExtra > 1.03f || curDragToPan || panelHasManualPan) {
+                                    val ratio = nextTotal / prevTotal
+                                    val preCentroid = if (centroid.isSpecified()) {
+                                        screenPointToPreRotation(centroid, curRotated)
                                     } else {
-                                        panelExtraScale = 1f
-                                        panelExtraTx = 0f
-                                        panelExtraTy = 0f
-                                        panelHasManualPan = false
+                                        Offset.Unspecified
                                     }
-                                    didZoomOrPan = true
-                                    event.changes.forEach { it.consume() }
-                                } else if (panChange != Offset.Zero) {
-                                    swipeAxis += if (curRotated) panChange.y else panChange.x
-                                    event.changes.forEach { it.consume() }
+                                    val zoomedTx = if (abs(ratio - 1f) > 0.002f && preCentroid.isSpecified()) {
+                                        prevTx * ratio + (boxW * 0.5f - preCentroid.x) * (ratio - 1f)
+                                    } else {
+                                        prevTx
+                                    }
+                                    val zoomedTy = if (abs(ratio - 1f) > 0.002f && preCentroid.isSpecified()) {
+                                        prevTy * ratio + (boxH * 0.5f - preCentroid.y) * (ratio - 1f)
+                                    } else {
+                                        prevTy
+                                    }
+                                    val prePan = screenPanToPreRotation(panChange, curRotated)
+                                    val (cx, cy) = clampOffset(
+                                        zoomedTx + prePan.x,
+                                        zoomedTy + prePan.y,
+                                        nextTotal,
+                                        isRotated = curRotated,
+                                        anchorTx = curBasePose.tx * clampedExtra,
+                                        anchorTy = curBasePose.ty * clampedExtra
+                                    )
+                                    panelExtraScale = clampedExtra
+                                    panelExtraTx = cx
+                                    panelExtraTy = cy
+                                    if (clampedExtra <= 1.03f && curDragToPan) {
+                                        panelHasManualPan = true
+                                    }
+                                } else {
+                                    panelExtraScale = 1f
+                                    panelExtraTx = 0f
+                                    panelExtraTy = 0f
+                                    panelHasManualPan = false
                                 }
+                                didZoomOrPan = true
+                                event.changes.forEach { it.consume() }
+                            } else if (panChange != Offset.Zero) {
+                                swipeAxis += if (curRotated) panChange.y else panChange.x
+                                event.changes.forEach { it.consume() }
                             }
-                        } while (event.changes.any { it.pressed })
+                        }
+                    } while (event.changes.any { it.pressed })
 
-                        val releasedSwipeAction = latestPanelSwipeAction
-                        if (!didZoomOrPan && releasedSwipeAction != PanelSwipeAction.DRAG_TO_PAN && panelExtraScale <= 1.03f && abs(swipeAxis) > 80f) {
-                            val moveForward = if (swipeAxis > 0f) {
-                                latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT
-                            } else {
-                                latestComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT
-                            }
-                            when (releasedSwipeAction) {
-                                PanelSwipeAction.CHANGE_PAGE -> {
-                                    val dir = if (moveForward) 1 else -1
-                                    latestTurnPage(dir, 0f) {
-                                        if (moveForward) latestOnPageNext() else latestOnPagePrev()
-                                    }
+                    val releasedSwipeAction = latestPanelSwipeAction
+                    if (!didZoomOrPan && releasedSwipeAction != PanelSwipeAction.DRAG_TO_PAN && panelExtraScale <= 1.03f && abs(swipeAxis) > 80f) {
+                        val moveForward = if (swipeAxis > 0f) {
+                            latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT
+                        } else {
+                            latestComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT
+                        }
+                        when (releasedSwipeAction) {
+                            PanelSwipeAction.CHANGE_PAGE -> {
+                                val dir = if (moveForward) 1 else -1
+                                latestTurnPage(dir, 0f) {
+                                    if (moveForward) latestOnPageNext() else latestOnPagePrev()
                                 }
-                                PanelSwipeAction.CHANGE_PANEL -> {
-                                    val dir = if (moveForward) 1 else -1
-                                    latestTurnPage(dir, 0f, null)
-                                }
-                                PanelSwipeAction.DRAG_TO_PAN -> Unit
                             }
+                            PanelSwipeAction.CHANGE_PANEL -> {
+                                val dir = if (moveForward) 1 else -1
+                                latestTurnPage(dir, 0f, null)
+                            }
+                            PanelSwipeAction.DRAG_TO_PAN -> Unit
                         }
                     }
                 }
             }
         }
 
-        Box(modifier = gestureModifier) {
-            // Draw directly in 1:1 screen-pixel coordinates so Panel-by-Panel & Zoom NEVER stretch a pre-downscaled texture
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                if (isCenteredSoloPreDouble) {
-                    // When alwaysShowInPairs=false, the solo page preceding a double page sits centered over paper background (never black)
-                    drawRect(color = resolveFillerPaperColor(eInkMode))
+        val fullPageTapModifier = if (isNormalFullPageMode) {
+            Modifier
+                .fillMaxSize()
+                .pointerInput(currentPage) {
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            latestOnFullPageDoubleTap(offset)
+                        },
+                        onTap = { offset ->
+                            latestOnFullPageSingleTap(offset)
+                        },
+                        onLongPress = { _ ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            latestOnToggleGuidedMode()
+                        }
+                    )
                 }
-                val centerX = boxW * 0.5f
-                val centerY = boxH * 0.5f
-                val dstLeft = centerX + (baseLeft - centerX) * animScale + animTx
-                val dstTop = centerY + (baseTop - centerY) * animScale + animTy
-                val dstW = fittedW * animScale
-                val dstH = fittedH * animScale
+        } else {
+            Modifier.fillMaxSize()
+        }
 
-                withTransform({
-                    if (abs(animRotation) > 0.05f) {
-                        rotate(degrees = animRotation, pivot = Offset(centerX, centerY))
+        val appliedFullPageScale = if (isNormalFullPageMode) {
+            if (eInkMode) currentPageZoomState.scale else fullPageZoomScaleAnim.value
+        } else {
+            1f
+        }
+        val appliedFullPageOffset = if (isNormalFullPageMode) {
+            if (eInkMode) currentPageZoomState.offset else fullPageZoomOffsetAnim.value
+        } else {
+            Offset.Zero
+        }
+
+        Box(modifier = outerGestureModifier) {
+            Box(modifier = fullPageTapModifier) {
+                // Draw directly in 1:1 screen-pixel coordinates so Panel-by-Panel & Zoom NEVER stretch a pre-downscaled texture
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("reader_page_canvas")
+                        .graphicsLayer {
+                            if (isNormalFullPageMode) {
+                                scaleX = appliedFullPageScale
+                                scaleY = appliedFullPageScale
+                                translationX = appliedFullPageOffset.x
+                                translationY = appliedFullPageOffset.y
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            }
+                        }
+                ) {
+                    if (isCenteredSoloPreDouble) {
+                        // When alwaysShowInPairs=false, the solo page preceding a double page sits centered over paper background (never black)
+                        drawRect(color = resolveFillerPaperColor(eInkMode))
                     }
-                }) {
+                    val centerX = boxW * 0.5f
+                    val centerY = boxH * 0.5f
+                    val drawScale = if (isNormalFullPageMode) 1f else animScale
+                    val drawTx = if (isNormalFullPageMode) fitScrollTx else animTx
+                    val drawTy = if (isNormalFullPageMode) fitScrollTy else animTy
+                    val drawRotation = if (isNormalFullPageMode) 0f else animRotation
+                    val dstLeft = centerX + (baseLeft - centerX) * drawScale + drawTx
+                    val dstTop = centerY + (baseTop - centerY) * drawScale + drawTy
+                    val dstW = fittedW * drawScale
+                    val dstH = fittedH * drawScale
+
+                    withTransform({
+                        if (abs(drawRotation) > 0.05f) {
+                            rotate(degrees = drawRotation, pivot = Offset(centerX, centerY))
+                        }
+                    }) {
                     if (isDualBitmapSpread) {
                         val halfW = dstW * 0.5f
                         val spineX = dstLeft + halfW
@@ -1576,6 +1869,7 @@ fun ReaderViewport(
                         }
                     }
                 }
+            }
             }
 
             // Play Books-style 3D flat hinged page flip overlay (single-page & 2-page spread; instant in E-Ink mode)

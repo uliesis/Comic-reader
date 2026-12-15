@@ -145,6 +145,8 @@ import kotlin.math.roundToInt
 @Composable
 fun ReaderScreen(
     state: ReaderUiState,
+    pageZoomStates: Map<Int, ZoomState>? = null,
+    onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
     onBack: () -> Unit,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
@@ -436,6 +438,8 @@ fun ReaderScreen(
                     onAccentColor = colorScheme.onPrimary,
                     secondaryAccentColor = colorScheme.tertiary,
                     pageTurnHandle = pageTurnHandle,
+                    pageZoomStates = pageZoomStates,
+                    onPageZoomStateChange = onPageZoomStateChange,
                     onEnsurePageBitmapReady = onEnsurePageBitmapReady,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,

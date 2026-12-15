@@ -588,6 +588,7 @@ fun PanelFlowNavHost(
             val decodedUri = Routes.decodeBookUri(token)
             val readerViewModel: ReaderViewModel = viewModel()
             val readerState by readerViewModel.uiState.collectAsStateWithLifecycle()
+            val pageZoomStates by readerViewModel.pageZoomStates.collectAsStateWithLifecycle()
 
             LaunchedEffect(decodedUri) {
                 if (decodedUri.isNotBlank()) {
@@ -597,6 +598,8 @@ fun PanelFlowNavHost(
 
             ReaderScreen(
                 state = readerState,
+                pageZoomStates = pageZoomStates,
+                onPageZoomStateChange = readerViewModel::updatePageZoomState,
                 onBack = { navController.popBackStack() },
                 onStepNext = readerViewModel::stepNext,
                 onStepPrev = readerViewModel::stepPrevious,

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -44,6 +45,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
+
+@Immutable
+data class ZoomState(
+    val scale: Float = 1.0f,
+    val offset: Offset = Offset.Zero
+)
 
 @Immutable
 data class ReaderUiState(
@@ -112,6 +119,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
+
+    private val _pageZoomStates = MutableStateFlow<Map<Int, ZoomState>>(emptyMap())
+    val pageZoomStates: StateFlow<Map<Int, ZoomState>> = _pageZoomStates.asStateFlow()
+    private var lastZoomPageIndex: Int = -1
 
     private var activeSession: OpenedBookSession? = null
     private var pageLoadJob: Job? = null
@@ -304,6 +315,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val prevSpreadStep = snapshot.spreadPanelSteps.getOrNull(snapshot.currentSpreadStepIndex)
             val targetPage = prevSpreadStep?.sourcePageIndex ?: snapshot.currentPage
             val targetStep = prevSpreadStep?.sourceStepIndex ?: snapshot.currentStepIndex
+            val safeTargetPage = targetPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
+            onActivePageChangedForZoom(safeTargetPage)
             _uiState.update {
                 it.copy(
                     isTwoPageSpreadActive = false,
@@ -317,7 +330,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     adjacentNextSpreadSecondaryBitmap = null,
                     spreadPanelSteps = emptyList(),
                     currentSpreadStepIndex = 0,
-                    currentPage = targetPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0)),
+                    currentPage = safeTargetPage,
                     currentStepIndex = targetStep
                 )
             }
@@ -637,6 +650,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 widePageIndices.clear()
                 spreadAnalysisCache.clear()
+                _pageZoomStates.value = emptyMap()
+                lastZoomPageIndex = -1
+                onActivePageChangedForZoom(initialPage)
                 _uiState.update {
                     it.copy(
                         title = book?.title ?: str(R.string.reader_default_title),
@@ -865,6 +881,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val nextSpreadPriBmp = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
                     val nextSpreadSecBmp = nextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
 
+                    onActivePageChangedForZoom(safePage)
                     _uiState.update { cur ->
                         val keepPrevPri = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadPrimaryBitmap?.takeIf { !it.isRecycled } else null
                         val keepPrevSec = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
@@ -904,6 +921,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 } else {
+                    onActivePageChangedForZoom(safePage)
                     _uiState.update {
                         it.copy(
                             currentPage = safePage,
@@ -945,6 +963,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 preloadAdjacentPages(session, safePage)
                 persistProgress(safePage, 0, session.pageCount)
             } else {
+                onActivePageChangedForZoom(safePage)
                 _uiState.update {
                     it.copy(
                         currentPage = safePage,
@@ -1614,6 +1633,36 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setPanelSwipeAction(action: PanelSwipeAction) {
         _uiState.update { it.copy(panelSwipeAction = action) }
         viewModelScope.launch { repository.setPanelSwipeAction(action) }
+    }
+
+    fun updatePageZoomState(pageIndex: Int, zoomState: ZoomState) {
+        val sanitizedScale = if (zoomState.scale.isFinite()) zoomState.scale.coerceIn(1.0f, 4.5f) else 1.0f
+        val sanitizedOffset = if (sanitizedScale <= 1.01f) {
+            Offset.Zero
+        } else {
+            Offset(
+                x = if (zoomState.offset.x.isFinite()) zoomState.offset.x else 0f,
+                y = if (zoomState.offset.y.isFinite()) zoomState.offset.y else 0f
+            )
+        }
+        _pageZoomStates.update { current ->
+            val next = ZoomState(sanitizedScale, sanitizedOffset)
+            if (current[pageIndex] == next) current else current + (pageIndex to next)
+        }
+    }
+
+    fun resetZoomForPage(pageIndex: Int) {
+        _pageZoomStates.update { current ->
+            val reset = ZoomState(scale = 1.0f, offset = Offset.Zero)
+            if (current[pageIndex] == reset) current else current + (pageIndex to reset)
+        }
+    }
+
+    private fun onActivePageChangedForZoom(newPageIndex: Int) {
+        if (newPageIndex != lastZoomPageIndex) {
+            lastZoomPageIndex = newPageIndex
+            resetZoomForPage(newPageIndex)
+        }
     }
 
     fun setDoubleTapZoomScale(scale: Float) {
