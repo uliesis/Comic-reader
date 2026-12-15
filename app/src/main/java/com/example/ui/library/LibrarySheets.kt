@@ -101,6 +101,7 @@ import com.example.data.update.GitHubReleaseInfo
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
@@ -1393,6 +1394,81 @@ fun PageTurnAnimationSelectorBlock(
                     .testTag("page_turn_none_option")
             )
         }
+    }
+}
+
+@Composable
+fun FullPageFitModeSelectorBlock(
+    selectedMode: FullPageFitMode,
+    onSelectMode: (FullPageFitMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.reader_fit_mode_section_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FullPageFitMode.entries.forEach { mode ->
+                val isSelected = selectedMode == mode
+                val tag = when (mode) {
+                    FullPageFitMode.FIT_PAGE -> "reader_fit_mode_page"
+                    FullPageFitMode.FIT_WIDTH -> "reader_fit_mode_width"
+                    FullPageFitMode.FIT_HEIGHT -> "reader_fit_mode_height"
+                }
+                Surface(
+                    onClick = { onSelectMode(mode) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(tag),
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = stringResource(mode.shortLabelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = stringResource(selectedMode.descriptionRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

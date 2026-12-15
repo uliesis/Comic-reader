@@ -30,12 +30,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -51,6 +53,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -276,6 +279,23 @@ fun LibraryScreen(
     onResetSelectedReadingBooks: (List<ComicBookEntity>, Boolean) -> Unit = { _, _ -> },
     onMarkSelectedReadingBooksAsRead: (List<ComicBookEntity>) -> Unit = {},
     onToggleLibrarySection: (String) -> Unit = {},
+    onExpandAllLibraryGroups: () -> Unit = {},
+    onCollapseAllLibraryGroups: () -> Unit = {},
+    onLibraryDisplayLayoutChange: (com.example.model.LibraryDisplayLayout) -> Unit = {},
+    onOpenMultiSelectLinkGuide: (List<ComicBookEntity>) -> Unit = {},
+    onDismissMultiSelectLinkGuide: () -> Unit = {},
+    onLinkSelectedBooksToExistingGuide: (Long) -> Unit = {},
+    onCreateGuideAndLinkSelectedBooks: (String, String) -> Unit = { _, _ -> },
+    onConfirmPostGuideSeriesAssignment: (String) -> Unit = {},
+    onDismissPostGuideSeriesAssignment: () -> Unit = {},
+    onOpenLibraryComicVineSearch: (ComicBookEntity) -> Unit = {},
+    onDismissLibraryMissingApiKeyDialog: () -> Unit = {},
+    onLibraryComicVineTitleQueryChange: (String) -> Unit = {},
+    onLibraryComicVineIssueQueryChange: (String) -> Unit = {},
+    onSearchLibraryComicVine: () -> Unit = {},
+    onSelectLibraryComicVineResult: (com.example.data.remote.ComicVineIssueSearchResult) -> Unit = {},
+    onConfirmLibraryComicVineGuideOption: (com.example.ui.explore.GuideImportOption) -> Unit = {},
+    onDismissLibraryComicVineDialogs: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     statsContent: @Composable () -> Unit = {},
     onClearStatus: () -> Unit
@@ -490,6 +510,16 @@ fun LibraryScreen(
                                     booksToMoveSeries = selectedBooks
                                 }
                             },
+                            onLinkSelectedToGuide = {
+                                if (selectedBooks.isNotEmpty()) {
+                                    onOpenMultiSelectLinkGuide(selectedBooks)
+                                }
+                            },
+                            onSearchSelectedOnComicVine = {
+                                if (selectedBooks.size == 1) {
+                                    onOpenLibraryComicVineSearch(selectedBooks.first())
+                                }
+                            },
                             onRemoveSelectedFromSeries = {
                                 if (selectedBooks.isNotEmpty()) {
                                     onRemoveSelectedFromSeries(selectedBooks)
@@ -514,6 +544,9 @@ fun LibraryScreen(
                                 }
                             },
                             onToggleLibrarySection = onToggleLibrarySection,
+                            onExpandAllLibraryGroups = onExpandAllLibraryGroups,
+                            onCollapseAllLibraryGroups = onCollapseAllLibraryGroups,
+                            onLibraryDisplayLayoutChange = onLibraryDisplayLayoutChange,
                             onDefaultModeChange = onDefaultModeChange,
                             onDefaultTypeChange = onDefaultTypeChange,
                             onLinkFolder = { folderPickerLauncher.launch(null) },
@@ -911,6 +944,62 @@ fun LibraryScreen(
             onConfirmLink = onConfirmSingleBookLink
         )
     }
+
+    if (linkUiState.showMultiLinkGuideDialog && linkUiState.multiLinkBooks.isNotEmpty()) {
+        MultiSelectLinkToGuideDialog(
+            books = linkUiState.multiLinkBooks,
+            availableGuides = linkUiState.availableGuides,
+            eInkMode = state.preferences.eInkMode,
+            onDismiss = onDismissMultiSelectLinkGuide,
+            onLinkToExistingGuide = onLinkSelectedBooksToExistingGuide,
+            onCreateAndLinkGuide = onCreateGuideAndLinkSelectedBooks
+        )
+    }
+
+    linkUiState.pendingSeriesAssignment?.let { prompt ->
+        AssignSeriesAfterGuideLinkDialog(
+            prompt = prompt,
+            availableSeries = state.availableSeries,
+            eInkMode = state.preferences.eInkMode,
+            onAssignToSeries = onConfirmPostGuideSeriesAssignment,
+            onSkip = onDismissPostGuideSeriesAssignment
+        )
+    }
+
+    if (linkUiState.showMissingApiKeyDialog) {
+        com.example.ui.detail.ComicDetailMissingApiKeyDialog(
+            onOpenSettings = { showPrefsSheet = true },
+            onDismiss = onDismissLibraryMissingApiKeyDialog
+        )
+    }
+
+    if (linkUiState.showComicVineSearchDialog) {
+        com.example.ui.detail.ComicDetailComicVineSearchDialog(
+            titleQuery = linkUiState.comicVineTitleQuery,
+            issueQuery = linkUiState.comicVineIssueQuery,
+            isSearching = linkUiState.isSearchingComicVine,
+            hasSearched = linkUiState.hasSearchedComicVine,
+            errorMessage = linkUiState.comicVineSearchError,
+            results = linkUiState.comicVineSearchResults,
+            eInkMode = state.preferences.eInkMode,
+            onTitleQueryChange = onLibraryComicVineTitleQueryChange,
+            onIssueQueryChange = onLibraryComicVineIssueQueryChange,
+            onSearch = onSearchLibraryComicVine,
+            onSelectResult = onSelectLibraryComicVineResult,
+            onDismiss = onDismissLibraryComicVineDialogs
+        )
+    }
+
+    val pendingLibraryCvResult = linkUiState.pendingComicVineResult
+    if (linkUiState.showComicVineGuideChoiceDialog && pendingLibraryCvResult != null) {
+        com.example.ui.detail.ComicDetailGuideChoiceDialog(
+            result = pendingLibraryCvResult,
+            existingGuides = linkUiState.availableGuides,
+            eInkMode = state.preferences.eInkMode,
+            onConfirm = onConfirmLibraryComicVineGuideOption,
+            onDismiss = onDismissLibraryComicVineDialogs
+        )
+    }
 }
 
 @Composable
@@ -1193,6 +1282,8 @@ private fun SelectionActionTopBar(
     allVisibleSelected: Boolean,
     onSelectAllVisible: () -> Unit,
     onAssignToSeries: () -> Unit,
+    onLinkToGuide: () -> Unit,
+    onSearchOnComicVine: () -> Unit,
     onRemoveFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
     onCancel: () -> Unit
@@ -1273,160 +1364,130 @@ private fun SelectionActionTopBar(
                 }
             }
 
-            BoxWithConstraints(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val singleRowActions = maxWidth >= 520.dp
-                if (singleRowActions) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onAssignToSeries,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selection_assign_series_button")
                     ) {
-                        Button(
-                            onClick = onAssignToSeries,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("selection_assign_series_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DriveFileMove,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.library_selection_assign_series),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = onDeleteSelected,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = colorScheme.errorContainer,
-                                contentColor = colorScheme.onErrorContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(0.9f)
-                                .heightIn(min = 48.dp)
-                                .testTag("selection_delete_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.library_selection_delete_count, selectedCount),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onRemoveFromSeries,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("selection_remove_series_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.library_selection_remove_series),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.DriveFileMove,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.library_selection_assign_series),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    FilledTonalButton(
+                        onClick = onLinkToGuide,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selection_link_guide_button")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onAssignToSeries,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1.15f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("selection_assign_series_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DriveFileMove,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.library_selection_assign_series),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.library_selection_link_guide),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
-                            FilledTonalButton(
-                                onClick = onDeleteSelected,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = colorScheme.errorContainer,
-                                    contentColor = colorScheme.onErrorContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("selection_delete_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.library_selection_delete_count, selectedCount),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                if (selectedCount == 1) {
+                    OutlinedButton(
+                        onClick = onSearchOnComicVine,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("selection_search_comic_vine_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.library_selection_search_comic_vine),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
-                        OutlinedButton(
-                            onClick = onRemoveFromSeries,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .testTag("selection_remove_series_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.library_selection_remove_series),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRemoveFromSeries,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selection_remove_series_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.library_selection_remove_series),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onDeleteSelected,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .heightIn(min = 48.dp)
+                            .testTag("selection_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.library_selection_delete_count, selectedCount),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1715,6 +1776,8 @@ private fun LibraryHomeContent(
     onSelectAllVisible: (List<ComicBookEntity>) -> Unit,
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
+    onLinkSelectedToGuide: () -> Unit,
+    onSearchSelectedOnComicVine: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
     onStartSeriesSelection: (String) -> Unit,
@@ -1723,6 +1786,9 @@ private fun LibraryHomeContent(
     onMarkSelectedSeriesType: (ComicType) -> Unit,
     onRequestDeleteSelectedSeries: () -> Unit,
     onToggleLibrarySection: (String) -> Unit,
+    onExpandAllLibraryGroups: () -> Unit,
+    onCollapseAllLibraryGroups: () -> Unit,
+    onLibraryDisplayLayoutChange: (com.example.model.LibraryDisplayLayout) -> Unit,
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
     onLinkFolder: () -> Unit,
@@ -1739,6 +1805,8 @@ private fun LibraryHomeContent(
             series = activeSeries,
             selectedBookUris = state.selectedBookUris,
             isSelectionMode = isSelectionMode,
+            displayLayout = state.preferences.libraryDisplayLayout,
+            eInkMode = state.preferences.eInkMode,
             onBack = onCloseSeries,
             onRenameClick = { onRenameSeriesClick(activeSeries) },
             onLinkToGuideClick = { onLinkSeriesClick(activeSeries) },
@@ -1747,6 +1815,8 @@ private fun LibraryHomeContent(
             onSelectAllVisible = { onSelectAllVisible(activeSeries.books) },
             onClearSelection = onClearSelection,
             onAssignSelectedToSeries = onAssignSelectedToSeries,
+            onLinkSelectedToGuide = onLinkSelectedToGuide,
+            onSearchSelectedOnComicVine = onSearchSelectedOnComicVine,
             onRemoveSelectedFromSeries = onRemoveSelectedFromSeries,
             onDeleteSelected = onDeleteSelected,
             onOpenBook = onOpenBook,
@@ -1756,12 +1826,24 @@ private fun LibraryHomeContent(
         return
     }
 
-    val visibleSelectableBooks = remember(state.libraryGuideSections) {
-        state.libraryGuideSections
-            .filter { it.isExpanded }
-            .flatMap { it.items }
-            .filterIsInstance<LibraryDisplayItem.BookItem>()
-            .map { it.book }
+    val visibleSelectableBooks = remember(state.libraryHierarchy) {
+        buildList {
+            state.libraryHierarchy.publisherGroups.forEach { pub ->
+                if (pub.isExpanded) {
+                    pub.guideGroups.forEach { guide ->
+                        if (guide.isExpanded) {
+                            guide.books.forEach { add(it.book) }
+                        }
+                    }
+                }
+            }
+            val unassigned = state.libraryHierarchy.unassignedSection
+            if (unassigned != null && unassigned.isExpanded) {
+                unassigned.items.forEach { item ->
+                    if (item is LibraryDisplayItem.BookItem) add(item.book)
+                }
+            }
+        }
     }
     val allVisibleSelected = visibleSelectableBooks.isNotEmpty() &&
         visibleSelectableBooks.all { it.documentUri in state.selectedBookUris }
@@ -1783,6 +1865,8 @@ private fun LibraryHomeContent(
                     allVisibleSelected = allVisibleSelected,
                     onSelectAllVisible = { onSelectAllVisible(visibleSelectableBooks) },
                     onAssignToSeries = onAssignSelectedToSeries,
+                    onLinkToGuide = onLinkSelectedToGuide,
+                    onSearchOnComicVine = onSearchSelectedOnComicVine,
                     onRemoveFromSeries = onRemoveSelectedFromSeries,
                     onDeleteSelected = onDeleteSelected,
                     onCancel = onClearSelection
@@ -1886,18 +1970,31 @@ private fun LibraryHomeContent(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Fila de filtros limpia: dropdown All - Manga - Comics y dropdown Title / Recent
+                    // Filter dropdowns + Expand/Collapse + Grid/List layout controls
                     FilterAndSortRow(
                         activeFilter = state.activeFilter,
                         sortOrder = state.sortOrder,
+                        displayLayout = state.preferences.libraryDisplayLayout,
+                        eInkMode = state.preferences.eInkMode,
                         onFilterChange = onFilterChange,
                         onSortOrderChange = onSortOrderChange,
+                        onExpandAll = onExpandAllLibraryGroups,
+                        onCollapseAll = onCollapseAllLibraryGroups,
+                        onDisplayLayoutChange = onLibraryDisplayLayoutChange,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
                 }
             }
+
+            val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val libraryBottomPadding = 128.dp + navBarBottomPadding
+            val hierarchy = state.libraryHierarchy
+            val isEmptyHierarchy = hierarchy.publisherGroups.isEmpty() && hierarchy.unassignedSection == null
+            val otherPublisherLabel = stringResource(R.string.collection_publisher_other)
+            val unassignedSectionLabel = stringResource(R.string.library_unassigned_section_title)
+            val listState = rememberLazyListState()
 
             PullToRefreshBox(
                 isRefreshing = state.isScanning,
@@ -1906,27 +2003,22 @@ private fun LibraryHomeContent(
                     .fillMaxSize()
                     .testTag("library_pull_to_refresh")
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val gridColumns = if (maxWidth < 600.dp) {
-                        GridCells.Fixed(3)
-                    } else {
-                        GridCells.Adaptive(minSize = 128.dp)
-                    }
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = gridColumns,
+                if (state.preferences.libraryDisplayLayout == com.example.model.LibraryDisplayLayout.LIST) {
+                    LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
                             top = 6.dp,
-                            bottom = 112.dp
+                            bottom = libraryBottomPadding
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize()
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("library_list_container")
                     ) {
-                        if (state.libraryGuideSections.isEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
+                        if (isEmptyHierarchy) {
+                            item {
                                 EmptyFilterNotice(
                                     text = if (state.searchQuery.isBlank()) {
                                         stringResource(R.string.library_empty_filter_notice)
@@ -1936,48 +2028,273 @@ private fun LibraryHomeContent(
                                 )
                             }
                         } else {
-                            state.libraryGuideSections.forEach { section ->
-                                item(
-                                    key = "section_header:${section.sectionKey}",
-                                    span = { GridItemSpan(maxLineSpan) }
-                                ) {
-                                    LibraryGuideSectionHeader(
-                                        section = section,
-                                        onToggle = { onToggleLibrarySection(section.sectionKey) }
+                            hierarchy.publisherGroups.forEach { pubGroup ->
+                                val pubTitle = pubGroup.publisherName.ifBlank { otherPublisherLabel }
+                                item(key = "list_pub:${pubGroup.sectionKey}") {
+                                    LibraryPublisherHeaderRow(
+                                        title = pubTitle,
+                                        count = pubGroup.totalBooksCount,
+                                        isExpanded = pubGroup.isExpanded,
+                                        eInkMode = state.preferences.eInkMode,
+                                        sectionKey = pubGroup.sectionKey,
+                                        onToggle = { onToggleLibrarySection(pubGroup.sectionKey) }
                                     )
                                 }
-                                if (section.isExpanded) {
+                                if (pubGroup.isExpanded) {
+                                    pubGroup.guideGroups.forEach { guideGroup ->
+                                        item(key = "list_guide:${guideGroup.sectionKey}") {
+                                            LibraryGuideSubHeaderRow(
+                                                title = guideGroup.guideName,
+                                                count = guideGroup.books.size,
+                                                isExpanded = guideGroup.isExpanded,
+                                                eInkMode = state.preferences.eInkMode,
+                                                sectionKey = guideGroup.sectionKey,
+                                                onToggle = { onToggleLibrarySection(guideGroup.sectionKey) }
+                                            )
+                                        }
+                                        if (guideGroup.isExpanded) {
+                                            items(
+                                                items = guideGroup.books,
+                                                key = { "list_${guideGroup.sectionKey}|${it.stableKey}" }
+                                            ) { bookItem ->
+                                                val book = bookItem.book
+                                                val isSelected = book.documentUri in state.selectedBookUris
+                                                ComicBookListRow(
+                                                    book = book,
+                                                    guideOrSeriesLabel = guideGroup.guideName,
+                                                    issueNumberLabel = guideGroup.issueNumbersByUri[book.documentUri],
+                                                    eInkMode = state.preferences.eInkMode,
+                                                    selectionMode = isSelectionMode,
+                                                    isSelected = isSelected,
+                                                    onRequestCover = { onRequestCover(book, 240, 340, false) },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            onToggleBookSelection(book)
+                                                        } else if (!isSeriesSelectionMode) {
+                                                            onOpenBook(book)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isSeriesSelectionMode) {
+                                                            if (isSelectionMode) onToggleBookSelection(book)
+                                                            else onStartSelection(book)
+                                                        }
+                                                    },
+                                                    onOpenSetup = { onOpenBookSetup(book) },
+                                                    modifier = Modifier.padding(start = 10.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            hierarchy.unassignedSection?.let { unassigned ->
+                                item(key = "list_pub:${unassigned.sectionKey}") {
+                                    LibraryPublisherHeaderRow(
+                                        title = unassignedSectionLabel,
+                                        count = unassigned.totalBooksCount,
+                                        isExpanded = unassigned.isExpanded,
+                                        eInkMode = state.preferences.eInkMode,
+                                        sectionKey = unassigned.sectionKey,
+                                        onToggle = { onToggleLibrarySection(unassigned.sectionKey) }
+                                    )
+                                }
+                                if (unassigned.isExpanded) {
                                     items(
-                                        items = section.items,
-                                        key = { "${section.sectionKey}|${it.stableKey}" }
+                                        items = unassigned.items,
+                                        key = { "list_unassigned|${it.stableKey}" }
                                     ) { item ->
                                         when (item) {
                                             is LibraryDisplayItem.SeriesFolderItem -> {
                                                 val isSeriesSelected = item.seriesKey in state.selectedSeriesKeys
-                                                SeriesFolderCoverTile(
+                                                SeriesFolderListRow(
                                                     series = item,
-                                                    onClick = { onOpenSeries(item.seriesKey) },
-                                                    onRequestCover = onRequestCover,
+                                                    eInkMode = state.preferences.eInkMode,
                                                     selectionMode = isSeriesSelectionMode,
                                                     isSelected = isSeriesSelected,
-                                                    enabled = !isSelectionMode,
-                                                    onStartSelection = { onStartSeriesSelection(item.seriesKey) },
-                                                    onToggleSelection = { onToggleSeriesSelection(item.seriesKey) }
+                                                    onRequestCover = { coverBook -> onRequestCover(coverBook, 240, 340, false) },
+                                                    onClick = {
+                                                        if (isSeriesSelectionMode) {
+                                                            onToggleSeriesSelection(item.seriesKey)
+                                                        } else if (!isSelectionMode) {
+                                                            onOpenSeries(item.seriesKey)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isSelectionMode) {
+                                                            if (isSeriesSelectionMode) onToggleSeriesSelection(item.seriesKey)
+                                                            else onStartSeriesSelection(item.seriesKey)
+                                                        }
+                                                    }
                                                 )
                                             }
                                             is LibraryDisplayItem.BookItem -> {
-                                                val isSelected = item.book.documentUri in state.selectedBookUris
-                                                ComicBookCoverTile(
-                                                    book = item.book,
-                                                    onClick = { onOpenBook(item.book) },
-                                                    onOpenSetup = { onOpenBookSetup(item.book) },
-                                                    onRequestCover = onRequestCover,
+                                                val book = item.book
+                                                val isSelected = book.documentUri in state.selectedBookUris
+                                                ComicBookListRow(
+                                                    book = book,
+                                                    guideOrSeriesLabel = state.bookSeriesLookup[book.documentUri],
+                                                    issueNumberLabel = null,
+                                                    eInkMode = state.preferences.eInkMode,
                                                     selectionMode = isSelectionMode,
                                                     isSelected = isSelected,
-                                                    enabled = !isSeriesSelectionMode,
-                                                    onStartSelection = { onStartSelection(item.book) },
-                                                    onToggleSelection = { onToggleBookSelection(item.book) }
+                                                    onRequestCover = { onRequestCover(book, 240, 340, false) },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            onToggleBookSelection(book)
+                                                        } else if (!isSeriesSelectionMode) {
+                                                            onOpenBook(book)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isSeriesSelectionMode) {
+                                                            if (isSelectionMode) onToggleBookSelection(book)
+                                                            else onStartSelection(book)
+                                                        }
+                                                    },
+                                                    onOpenSetup = { onOpenBookSetup(book) }
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val gridColumns = if (maxWidth < 600.dp) {
+                            GridCells.Fixed(3)
+                        } else {
+                            GridCells.Adaptive(minSize = 128.dp)
+                        }
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = gridColumns,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 6.dp,
+                                bottom = libraryBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("library_grid_container")
+                        ) {
+                            if (isEmptyHierarchy) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    EmptyFilterNotice(
+                                        text = if (state.searchQuery.isBlank()) {
+                                            stringResource(R.string.library_empty_filter_notice)
+                                        } else {
+                                            stringResource(R.string.library_empty_search_notice, state.searchQuery)
+                                        }
+                                    )
+                                }
+                            } else {
+                                hierarchy.publisherGroups.forEach { pubGroup ->
+                                    val pubTitle = pubGroup.publisherName.ifBlank { otherPublisherLabel }
+                                    item(
+                                        key = "pub_header:${pubGroup.sectionKey}",
+                                        span = { GridItemSpan(maxLineSpan) }
+                                    ) {
+                                        LibraryPublisherHeaderRow(
+                                            title = pubTitle,
+                                            count = pubGroup.totalBooksCount,
+                                            isExpanded = pubGroup.isExpanded,
+                                            eInkMode = state.preferences.eInkMode,
+                                            sectionKey = pubGroup.sectionKey,
+                                            onToggle = { onToggleLibrarySection(pubGroup.sectionKey) }
+                                        )
+                                    }
+                                    if (pubGroup.isExpanded) {
+                                        pubGroup.guideGroups.forEach { guideGroup ->
+                                            item(
+                                                key = "guide_header:${guideGroup.sectionKey}",
+                                                span = { GridItemSpan(maxLineSpan) }
+                                            ) {
+                                                LibraryGuideSubHeaderRow(
+                                                    title = guideGroup.guideName,
+                                                    count = guideGroup.books.size,
+                                                    isExpanded = guideGroup.isExpanded,
+                                                    eInkMode = state.preferences.eInkMode,
+                                                    sectionKey = guideGroup.sectionKey,
+                                                    onToggle = { onToggleLibrarySection(guideGroup.sectionKey) }
+                                                )
+                                            }
+                                            if (guideGroup.isExpanded) {
+                                                items(
+                                                    items = guideGroup.books,
+                                                    key = { "${guideGroup.sectionKey}|${it.stableKey}" }
+                                                ) { bookItem ->
+                                                    val isSelected = bookItem.book.documentUri in state.selectedBookUris
+                                                    ComicBookCoverTile(
+                                                        book = bookItem.book,
+                                                        onClick = { onOpenBook(bookItem.book) },
+                                                        onOpenSetup = { onOpenBookSetup(bookItem.book) },
+                                                        onRequestCover = onRequestCover,
+                                                        selectionMode = isSelectionMode,
+                                                        isSelected = isSelected,
+                                                        enabled = !isSeriesSelectionMode,
+                                                        onStartSelection = { onStartSelection(bookItem.book) },
+                                                        onToggleSelection = { onToggleBookSelection(bookItem.book) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                hierarchy.unassignedSection?.let { unassigned ->
+                                    item(
+                                        key = "pub_header:${unassigned.sectionKey}",
+                                        span = { GridItemSpan(maxLineSpan) }
+                                    ) {
+                                        LibraryPublisherHeaderRow(
+                                            title = unassignedSectionLabel,
+                                            count = unassigned.totalBooksCount,
+                                            isExpanded = unassigned.isExpanded,
+                                            eInkMode = state.preferences.eInkMode,
+                                            sectionKey = unassigned.sectionKey,
+                                            onToggle = { onToggleLibrarySection(unassigned.sectionKey) }
+                                        )
+                                    }
+                                    if (unassigned.isExpanded) {
+                                        items(
+                                            items = unassigned.items,
+                                            key = { "${unassigned.sectionKey}|${it.stableKey}" }
+                                        ) { item ->
+                                            when (item) {
+                                                is LibraryDisplayItem.SeriesFolderItem -> {
+                                                    val isSeriesSelected = item.seriesKey in state.selectedSeriesKeys
+                                                    SeriesFolderCoverTile(
+                                                        series = item,
+                                                        onClick = { onOpenSeries(item.seriesKey) },
+                                                        onRequestCover = onRequestCover,
+                                                        selectionMode = isSeriesSelectionMode,
+                                                        isSelected = isSeriesSelected,
+                                                        enabled = !isSelectionMode,
+                                                        onStartSelection = { onStartSeriesSelection(item.seriesKey) },
+                                                        onToggleSelection = { onToggleSeriesSelection(item.seriesKey) }
+                                                    )
+                                                }
+                                                is LibraryDisplayItem.BookItem -> {
+                                                    val isSelected = item.book.documentUri in state.selectedBookUris
+                                                    ComicBookCoverTile(
+                                                        book = item.book,
+                                                        onClick = { onOpenBook(item.book) },
+                                                        onOpenSetup = { onOpenBookSetup(item.book) },
+                                                        onRequestCover = onRequestCover,
+                                                        selectionMode = isSelectionMode,
+                                                        isSelected = isSelected,
+                                                        enabled = !isSeriesSelectionMode,
+                                                        onStartSelection = { onStartSelection(item.book) },
+                                                        onToggleSelection = { onToggleBookSelection(item.book) }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2240,6 +2557,8 @@ private fun SeriesDetailContent(
     series: LibraryDisplayItem.SeriesFolderItem,
     selectedBookUris: Set<String>,
     isSelectionMode: Boolean,
+    displayLayout: com.example.model.LibraryDisplayLayout,
+    eInkMode: Boolean,
     onBack: () -> Unit,
     onRenameClick: () -> Unit,
     onLinkToGuideClick: () -> Unit,
@@ -2248,6 +2567,8 @@ private fun SeriesDetailContent(
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
+    onLinkSelectedToGuide: () -> Unit,
+    onSearchSelectedOnComicVine: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
     onOpenBook: (ComicBookEntity) -> Unit,
@@ -2266,6 +2587,8 @@ private fun SeriesDetailContent(
                 allVisibleSelected = allSeriesSelected,
                 onSelectAllVisible = onSelectAllVisible,
                 onAssignToSeries = onAssignSelectedToSeries,
+                onLinkToGuide = onLinkSelectedToGuide,
+                onSearchOnComicVine = onSearchSelectedOnComicVine,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
                 onDeleteSelected = onDeleteSelected,
                 onCancel = onClearSelection
@@ -2353,36 +2676,73 @@ private fun SeriesDetailContent(
             trackColor = colorScheme.surfaceVariant
         )
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val gridColumns = if (maxWidth < 600.dp) {
-                GridCells.Fixed(3)
-            } else {
-                GridCells.Adaptive(minSize = 128.dp)
-            }
-            LazyVerticalGrid(
-                columns = gridColumns,
+        val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val seriesBottomPadding = 128.dp + navBarBottomPadding
+        if (displayLayout == com.example.model.LibraryDisplayLayout.LIST) {
+            LazyColumn(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = 10.dp,
-                    bottom = 112.dp
+                    bottom = seriesBottomPadding
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(series.books, key = { it.documentUri }) { book ->
                     val isSelected = book.documentUri in selectedBookUris
-                    ComicBookCoverTile(
+                    ComicBookListRow(
                         book = book,
-                        onClick = { onOpenBook(book) },
-                        onOpenSetup = { onOpenBookSetup(book) },
-                        onRequestCover = onRequestCover,
+                        guideOrSeriesLabel = series.displayName,
+                        issueNumberLabel = null,
+                        eInkMode = eInkMode,
                         selectionMode = isSelectionMode,
                         isSelected = isSelected,
-                        onStartSelection = { onStartSelection(book) },
-                        onToggleSelection = { onToggleBookSelection(book) }
+                        onRequestCover = { onRequestCover(book, 240, 340, false) },
+                        onClick = {
+                            if (isSelectionMode) onToggleBookSelection(book)
+                            else onOpenBook(book)
+                        },
+                        onLongClick = {
+                            if (isSelectionMode) onToggleBookSelection(book)
+                            else onStartSelection(book)
+                        },
+                        onOpenSetup = { onOpenBookSetup(book) }
                     )
+                }
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val gridColumns = if (maxWidth < 600.dp) {
+                    GridCells.Fixed(3)
+                } else {
+                    GridCells.Adaptive(minSize = 128.dp)
+                }
+                LazyVerticalGrid(
+                    columns = gridColumns,
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 10.dp,
+                        bottom = seriesBottomPadding
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(series.books, key = { it.documentUri }) { book ->
+                        val isSelected = book.documentUri in selectedBookUris
+                        ComicBookCoverTile(
+                            book = book,
+                            onClick = { onOpenBook(book) },
+                            onOpenSetup = { onOpenBookSetup(book) },
+                            onRequestCover = onRequestCover,
+                            selectionMode = isSelectionMode,
+                            isSelected = isSelected,
+                            onStartSelection = { onStartSelection(book) },
+                            onToggleSelection = { onToggleBookSelection(book) }
+                        )
+                    }
                 }
             }
         }
@@ -2393,8 +2753,13 @@ private fun SeriesDetailContent(
 private fun FilterAndSortRow(
     activeFilter: LibraryFilter,
     sortOrder: LibrarySortOrder,
+    displayLayout: com.example.model.LibraryDisplayLayout,
+    eInkMode: Boolean,
     onFilterChange: (LibraryFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
+    onExpandAll: () -> Unit,
+    onCollapseAll: () -> Unit,
+    onDisplayLayoutChange: (com.example.model.LibraryDisplayLayout) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -2407,7 +2772,7 @@ private fun FilterAndSortRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .heightIn(min = 48.dp)
             .horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2422,7 +2787,7 @@ private fun FilterAndSortRow(
                     color = if (typeFilterActive) colorScheme.primary else colorScheme.outlineVariant
                 ),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(40.dp)
                     .clip(CircleShape)
                     .clickable { typeMenuExpanded = true }
                     .testTag("library_type_filter_dropdown")
@@ -2482,7 +2847,7 @@ private fun FilterAndSortRow(
                 color = colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, colorScheme.outlineVariant),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(40.dp)
                     .clip(CircleShape)
                     .clickable { sortMenuExpanded = true }
                     .testTag("library_sort_button")
@@ -2532,6 +2897,15 @@ private fun FilterAndSortRow(
                 }
             }
         }
+
+        // Expand / Collapse all & Grid / List view options right next to filters
+        LibraryExpandAndLayoutControls(
+            displayLayout = displayLayout,
+            eInkMode = eInkMode,
+            onExpandAll = onExpandAll,
+            onCollapseAll = onCollapseAll,
+            onDisplayLayoutChange = onDisplayLayoutChange
+        )
     }
 }
 

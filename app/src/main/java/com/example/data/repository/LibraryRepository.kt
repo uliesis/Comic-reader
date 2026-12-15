@@ -29,6 +29,8 @@ import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
+import com.example.model.LibraryDisplayLayout
 import com.example.model.LibraryViewMode
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
@@ -949,6 +951,10 @@ class LibraryRepository(context: Context) {
     suspend fun setEInkMode(enabled: Boolean) = prefsStore.setEInkMode(enabled)
     suspend fun setKeepScreenOn(enabled: Boolean) = prefsStore.setKeepScreenOn(enabled)
     suspend fun setLibraryViewMode(mode: LibraryViewMode) = prefsStore.setLibraryViewMode(mode)
+    suspend fun setLibraryDisplayLayout(layout: LibraryDisplayLayout) = prefsStore.setLibraryDisplayLayout(layout)
+    suspend fun setLibraryDefaultExpanded(expanded: Boolean) = prefsStore.setLibraryDefaultExpanded(expanded)
+    suspend fun setFullPageFitMode(mode: FullPageFitMode) = prefsStore.setFullPageFitMode(mode)
+    suspend fun setTwoPageLandscapeEnabled(enabled: Boolean) = prefsStore.setTwoPageLandscapeEnabled(enabled)
     suspend fun setAutoUpdateEnabled(enabled: Boolean) = prefsStore.setAutoUpdateEnabled(enabled)
     suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) = prefsStore.setAutoUpdateWifiOnly(wifiOnly)
     suspend fun setLastUpdateCheckAtMs(timestampMs: Long) = prefsStore.setLastUpdateCheckAtMs(timestampMs)

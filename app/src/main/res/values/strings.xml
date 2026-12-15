@@ -1027,4 +1027,64 @@
     <string name="msg_detail_cv_linked_new_guide">Comic Vine info linked and new reading guide created</string>
     <string name="msg_detail_cv_linked_existing_guide">Comic Vine info linked and added to \"%1$s\"</string>
     <string name="msg_detail_cv_link_failed">Could not link Comic Vine info: %1$s</string>
+
+    <!-- Library Multi-Select Guide Link, Comic Vine, Grouping & List View -->
+    <string name="badge_read">Read</string>
+    <string name="cd_cover_for">Cover for %1$s</string>
+    <string name="collection_publisher_other">Other</string>
+    <string name="series_count_read">%1$d issues • %2$d read</string>
+    <string name="guides_expand_all">Expand all</string>
+    <string name="guides_collapse_all">Collapse all</string>
+    <string name="guides_name_label">Guide name</string>
+    <string name="guides_publisher_label">Publisher (optional)</string>
+    <string name="move_series_name_label">Series name</string>
+    <string name="library_layout_grid">Grid view</string>
+    <string name="library_layout_list">List view</string>
+    <string name="library_unassigned_section_title">Unassigned</string>
+    <string name="library_selection_link_guide">Link to reading guide</string>
+    <string name="library_selection_search_comic_vine">Search on Comic Vine</string>
+    <string name="library_multi_link_guide_title">Link to reading guide</string>
+    <string name="library_multi_link_guide_subtitle_single">Add \"%1$s\" to an existing guide or create a new one.</string>
+    <string name="library_multi_link_guide_subtitle_plural">Add %1$d selected comics in issue order to a reading guide.</string>
+    <string name="library_multi_link_existing_guide">Add to existing guide</string>
+    <string name="library_multi_link_no_guides_create_hint">No reading guides yet. Create a new guide below to add your selected comics.</string>
+    <string name="library_multi_link_create_new_guide">Create a new reading guide</string>
+    <string name="library_multi_link_create_and_add">Create &amp; link</string>
+    <string name="library_post_guide_series_title">Assign to a series?</string>
+    <string name="library_post_guide_series_body_single">Do you also want to assign this comic to a series in your Library? You can create a new series named \"%1$s\" or pick an existing one.</string>
+    <string name="library_post_guide_series_body_plural">Do you also want to assign these %1$d comics to a series in your Library? You can create a new series named \"%2$s\" or pick an existing one.</string>
+    <string name="library_post_guide_series_create_new">Create a new series</string>
+    <string name="library_post_guide_series_pick_existing">Assign to an existing series</string>
+    <string name="library_post_guide_series_confirm">Assign</string>
+    <string name="library_post_guide_series_skip">Not now</string>
+    <string name="msg_library_already_in_guide_single">This comic is already in \"%1$s\"</string>
+    <string name="msg_library_already_in_guide_plural">All %1$d comics are already in \"%2$s\"</string>
+    <string name="msg_library_added_and_skipped_guide">Added %1$d to \"%3$s\" (%2$d already in guide)</string>
+    <string name="msg_library_added_to_guide_single">Added to guide \"%1$s\"</string>
+    <string name="msg_library_added_to_guide_plural">Added %1$d comics to \"%2$s\"</string>
+    <string name="detail_cv_search_enter_title">Enter a comic or series title to search.</string>
+    <string name="detail_cv_search_error">Could not search Comic Vine.</string>
+    <string name="detail_cv_linked_new_guide">Comic Vine info linked and guide \"%1$s\" created</string>
+    <string name="detail_cv_linked_existing_guide">Comic Vine info linked and added to guide</string>
+    <string name="detail_cv_linked_info_only">Comic Vine info linked</string>
+
+    <!-- Reader End-of-Comic Card, 2-Page Landscape & Full Page Fit Modes -->
+    <string name="reader_end_finished_title">Finished %1$s</string>
+    <string name="reader_end_next_label">Next: %1$s</string>
+    <string name="reader_end_next_from_guide">Next in reading guide</string>
+    <string name="reader_end_read_next">Read next</string>
+    <string name="reader_end_no_next_in_library">You don\'t have the next issue in your library.</string>
+    <string name="reader_end_back_to_library">Back to Library</string>
+    <string name="reader_fit_mode_section_title">Full page fit</string>
+    <string name="reader_fit_page">Fit page</string>
+    <string name="reader_fit_page_short">Fit page</string>
+    <string name="reader_fit_page_desc">Shows the entire page or spread inside the screen.</string>
+    <string name="reader_fit_width">Fit width</string>
+    <string name="reader_fit_width_short">Fit width</string>
+    <string name="reader_fit_width_desc">Fills screen width with vertical scrolling.</string>
+    <string name="reader_fit_height">Fit height</string>
+    <string name="reader_fit_height_short">Fit height</string>
+    <string name="reader_fit_height_desc">Fills screen height with horizontal scrolling.</string>
+    <string name="reader_two_page_landscape_title">2-page view in landscape</string>
+    <string name="reader_two_page_landscape_desc">Show side-by-side spreads automatically when holding your device horizontally.</string>
 </resources>

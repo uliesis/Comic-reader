@@ -113,6 +113,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
@@ -121,6 +122,7 @@ import com.example.model.ScanPreset
 import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.ComicTypeSelectorBlock
 import com.example.ui.library.DoubleTapZoomSelectorBlock
+import com.example.ui.library.FullPageFitModeSelectorBlock
 import com.example.ui.library.PageTurnAnimationSelectorBlock
 import com.example.ui.library.PanelSwipeActionDropdownBlock
 import com.example.ui.library.PanelTransitionSelectorBlock
@@ -172,13 +174,18 @@ fun ReaderScreen(
     onRedetectEditPanels: () -> Unit,
     onSaveEditedPanels: () -> Unit,
     onReaderForegroundChanged: (Boolean) -> Unit = {},
-    onReadingActivity: () -> Unit = {}
+    onReadingActivity: () -> Unit = {},
+    onFullPageFitModeChange: (FullPageFitMode) -> Unit = {},
+    onTwoPageLandscapeEnabledChange: (Boolean) -> Unit = {},
+    onDismissEndOfComicCard: () -> Unit = {},
+    onOpenNextComic: (String) -> Unit = {},
+    onBackToLibrary: () -> Unit = onBack
 ) {
     BackHandler {
-        if (state.isEditingPanels) {
-            onClosePanelEditMode()
-        } else {
-            onBack()
+        when {
+            state.endOfComicCard.isVisible -> onDismissEndOfComicCard()
+            state.isEditingPanels -> onClosePanelEditMode()
+            else -> onBack()
         }
     }
 
@@ -355,6 +362,12 @@ fun ReaderScreen(
                     scanContrast = state.scanContrast,
                     sharpenedBitmap = state.sharpenedBitmap,
                     isFullPagePeek = state.isFullPagePeek,
+                    fullPageFitMode = state.fullPageFitMode,
+                    isTwoPageSpreadActive = state.isTwoPageSpreadActive,
+                    activeSpread = state.activeSpread,
+                    spreadSecondaryBitmap = state.spreadSecondaryBitmap,
+                    spreadPanelSteps = state.spreadPanelSteps,
+                    currentSpreadStepIndex = state.currentSpreadStepIndex,
                     accentColor = colorScheme.primary,
                     onAccentColor = colorScheme.onPrimary,
                     secondaryAccentColor = colorScheme.tertiary,
@@ -695,8 +708,7 @@ fun ReaderScreen(
 
                         FilledTonalIconButton(
                             onClick = onStepNext,
-                            enabled = state.currentPage + 1 < state.pageCount ||
-                                state.currentStepIndex + 1 < state.totalStepsOnPage,
+                            enabled = state.pageCount > 0,
                             modifier = Modifier
                                 .size(40.dp)
                                 .testTag("reader_next_button")
@@ -710,6 +722,16 @@ fun ReaderScreen(
                 }
             }
         }
+
+        // Item 6: End-of-comic next-issue overlay card (shown only when attempting to advance past last page/panel)
+        EndOfComicOverlayCard(
+            cardState = state.endOfComicCard,
+            eInkMode = state.eInkMode,
+            onReadNext = onOpenNextComic,
+            onBackToLibrary = onBackToLibrary,
+            onDismiss = onDismissEndOfComicCard,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     if (showReaderSettings) {
@@ -738,10 +760,38 @@ fun ReaderScreen(
                     onSelectMode = onReadingModeChange
                 )
 
+                FullPageFitModeSelectorBlock(
+                    selectedMode = state.fullPageFitMode,
+                    onSelectMode = onFullPageFitModeChange
+                )
+
                 ComicTypeSelectorBlock(
                     selectedType = state.comicType,
                     onSelectType = onComicTypeChange
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.reader_two_page_landscape_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.reader_two_page_landscape_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.twoPageLandscapeEnabled,
+                        onCheckedChange = onTwoPageLandscapeEnabledChange,
+                        modifier = Modifier.testTag("setting_two_page_landscape")
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1192,7 +1242,17 @@ private fun PageThumbnailItem(
 
 @Composable
 private fun buildCompactReaderStatus(state: ReaderUiState): String {
-    val pagePart = "${state.currentPage + 1} / ${state.pageCount.coerceAtLeast(1)}"
+    val total = state.pageCount.coerceAtLeast(1)
+    val spreadPages = if (state.isTwoPageSpreadActive) {
+        state.activeSpread?.readingOrderPages.orEmpty()
+    } else {
+        emptyList()
+    }
+    val pagePart = if (spreadPages.size == 2) {
+        "${spreadPages.first() + 1}-${spreadPages.last() + 1} / $total"
+    } else {
+        "${state.currentPage + 1} / $total"
+    }
     return when (state.readingMode) {
         ReadingMode.FULL_PAGE -> stringResource(R.string.reader_status_full, pagePart)
         ReadingMode.PANEL_BY_PANEL -> {

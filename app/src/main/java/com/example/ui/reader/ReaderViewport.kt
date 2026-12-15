@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
@@ -107,6 +109,12 @@ fun ReaderViewport(
     scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
     sharpenedBitmap: Bitmap? = null,
     isFullPagePeek: Boolean,
+    fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
+    isTwoPageSpreadActive: Boolean = false,
+    activeSpread: SpreadSlot? = null,
+    spreadSecondaryBitmap: Bitmap? = null,
+    spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
+    currentSpreadStepIndex: Int = 0,
     accentColor: Color,
     onAccentColor: Color,
     secondaryAccentColor: Color,
@@ -131,6 +139,8 @@ fun ReaderViewport(
         bitmap
     }
     val imageBitmap = remember(activeBitmap) { activeBitmap.asImageBitmap() }
+    val validSecondaryBitmap = spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+    val secondaryImageBitmap = remember(validSecondaryBitmap) { validSecondaryBitmap?.asImageBitmap() }
     val activeColorFilter = remember(eInkMode, scanPreset, scanContrast) {
         if (eInkMode || ScanEnhancementUtils.isIdentity(scanPreset, scanContrast)) {
             null
@@ -254,13 +264,7 @@ fun ReaderViewport(
         }
     }
 
-    LaunchedEffect(bitmap, readingMode, isFullPagePeek) {
-        manualScale = 1f
-        manualTx = 0f
-        manualTy = 0f
-    }
-
-    LaunchedEffect(bitmap, readingMode, currentStepIndex, isFullPagePeek) {
+    LaunchedEffect(bitmap, readingMode, currentStepIndex, currentSpreadStepIndex, isFullPagePeek) {
         panelExtraScale = 1f
         panelExtraTx = 0f
         panelExtraTy = 0f
@@ -289,24 +293,113 @@ fun ReaderViewport(
         val bmpW = imageBitmap.width.toFloat().coerceAtLeast(1f)
         val bmpH = imageBitmap.height.toFloat().coerceAtLeast(1f)
 
-        val baseScale = min(boxW / bmpW, boxH / bmpH)
-        val fittedW = bmpW * baseScale
-        val fittedH = bmpH * baseScale
+        // Landscape 2-page spread geometry (cover solo on right for Comic / left for Manga; wide double-page solo)
+        val showTwoPageSlots = isTwoPageSpreadActive && activeSpread != null
+        val isWideSpread = showTwoPageSlots && activeSpread?.isWideSinglePage == true
+        val isDualBitmapSpread = showTwoPageSlots && !isWideSpread
+
+        val leftSpreadImage = if (isDualBitmapSpread) {
+            when {
+                activeSpread?.leftPageIndex == currentPage -> imageBitmap
+                activeSpread?.leftPageIndex != null -> secondaryImageBitmap
+                else -> null
+            }
+        } else {
+            null
+        }
+        val rightSpreadImage = if (isDualBitmapSpread) {
+            when {
+                activeSpread?.rightPageIndex == currentPage -> imageBitmap
+                activeSpread?.rightPageIndex != null -> secondaryImageBitmap
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        val contentW: Float
+        val contentH: Float
+        if (isDualBitmapSpread) {
+            val slotPageW = max(leftSpreadImage?.width ?: 0, rightSpreadImage?.width ?: 0)
+                .toFloat()
+                .coerceAtLeast(bmpW)
+            val slotPageH = max(leftSpreadImage?.height ?: 0, rightSpreadImage?.height ?: 0)
+                .toFloat()
+                .coerceAtLeast(bmpH)
+            contentW = slotPageW * 2f
+            contentH = slotPageH
+        } else {
+            contentW = bmpW
+            contentH = bmpH
+        }
+
+        val baseScale = if (isNormalFullPageMode) {
+            when (fullPageFitMode) {
+                FullPageFitMode.FIT_PAGE -> min(boxW / contentW, boxH / contentH)
+                FullPageFitMode.FIT_WIDTH -> boxW / contentW
+                FullPageFitMode.FIT_HEIGHT -> boxH / contentH
+            }
+        } else {
+            min(boxW / contentW, boxH / contentH)
+        }
+        val fittedW = contentW * baseScale
+        val fittedH = contentH * baseScale
         val baseLeft = (boxW - fittedW) * 0.5f
         val baseTop = (boxH - fittedH) * 0.5f
 
+        val defaultManualTx = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_HEIGHT && fittedW > boxW) {
+            val maxX = (fittedW - boxW) * 0.5f
+            if (comicType == ComicType.MANGA) -maxX else maxX
+        } else {
+            0f
+        }
+        val defaultManualTy = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_WIDTH && fittedH > boxH) {
+            (fittedH - boxH) * 0.5f
+        } else {
+            0f
+        }
+
+        LaunchedEffect(
+            bitmap,
+            readingMode,
+            isFullPagePeek,
+            fullPageFitMode,
+            isTwoPageSpreadActive,
+            comicType,
+            boxW,
+            boxH
+        ) {
+            manualScale = 1f
+            manualTx = defaultManualTx
+            manualTy = defaultManualTy
+        }
+
+        val useSpreadPanelSteps = showTwoPageSlots &&
+            readingMode == ReadingMode.PANEL_BY_PANEL &&
+            spreadPanelSteps.isNotEmpty()
+        val activeSpreadStep = if (useSpreadPanelSteps) {
+            spreadPanelSteps.getOrNull(currentSpreadStepIndex)
+        } else {
+            null
+        }
         val activePanelStep = if (readingMode == ReadingMode.PANEL_BY_PANEL) {
             analysis?.panelSteps?.getOrNull(currentStepIndex)
         } else {
             null
         }
         val activeStepIsOverview = when (readingMode) {
-            ReadingMode.PANEL_BY_PANEL -> activePanelStep?.isFullPageOverview == true
+            ReadingMode.PANEL_BY_PANEL -> if (useSpreadPanelSteps) {
+                activeSpreadStep?.isFullPageOverview == true
+            } else {
+                activePanelStep?.isFullPageOverview == true
+            }
             ReadingMode.FULL_PAGE -> true
         }
 
         val activeFocusRect: NormalizedRect = when {
-            isNormalFullPageMode || analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
+            isNormalFullPageMode -> NormalizedRect(0f, 0f, 1f, 1f)
+            useSpreadPanelSteps -> activeSpreadStep?.spreadBounds ?: NormalizedRect(0f, 0f, 1f, 1f)
+            analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
             readingMode == ReadingMode.PANEL_BY_PANEL -> {
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
@@ -409,9 +502,9 @@ fun ReaderViewport(
             }
         }
 
-        var prevStepKey by remember { mutableStateOf("$currentPage#$currentStepIndex") }
-        val currentStepKey = "$currentPage#$currentStepIndex"
-        val isStepTransition = remember(currentPage, currentStepIndex) {
+        var prevStepKey by remember { mutableStateOf("$currentPage#$currentStepIndex#$currentSpreadStepIndex") }
+        val currentStepKey = "$currentPage#$currentStepIndex#$currentSpreadStepIndex"
+        val isStepTransition = remember(currentPage, currentStepIndex, currentSpreadStepIndex) {
             val changed = (currentStepKey != prevStepKey)
             prevStepKey = currentStepKey
             changed
@@ -520,12 +613,12 @@ fun ReaderViewport(
                             curNormal -> {
                                 if (manualScale > 1.08f) {
                                     manualScale = 1f
-                                    manualTx = 0f
-                                    manualTy = 0f
+                                    manualTx = defaultManualTx
+                                    manualTy = defaultManualTy
                                 } else {
                                     val newScale = latestDoubleTapZoomScale.coerceIn(1.5f, 3.0f)
-                                    val rawTx = (boxW * 0.5f - tapOffset.x) * (newScale - 1f)
-                                    val rawTy = (boxH * 0.5f - tapOffset.y) * (newScale - 1f)
+                                    val rawTx = manualTx * newScale + (boxW * 0.5f - tapOffset.x) * (newScale - 1f)
+                                    val rawTy = manualTy * newScale + (boxH * 0.5f - tapOffset.y) * (newScale - 1f)
                                     val (cx, cy) = clampOffset(rawTx, rawTy, newScale)
                                     manualScale = newScale
                                     manualTx = cx
@@ -664,6 +757,8 @@ fun ReaderViewport(
                             }
 
                             if (pastSlop) {
+                                val maxScrollXAt1 = ((fittedW - boxW) * 0.5f).coerceAtLeast(0f)
+                                val maxScrollYAt1 = ((fittedH - boxH) * 0.5f).coerceAtLeast(0f)
                                 if (!interactiveTurnActive && (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || manualScale > 1.03f)) {
                                     val nextScale = (manualScale * zoomChange).coerceIn(1f, 4.5f)
                                     if (nextScale > 1.03f) {
@@ -687,66 +782,86 @@ fun ReaderViewport(
                                         manualTx = cx
                                         manualTy = cy
                                     } else {
+                                        val (cx, cy) = clampOffset(manualTx + panChange.x, manualTy + panChange.y, 1f)
                                         manualScale = 1f
-                                        manualTx = 0f
-                                        manualTy = 0f
+                                        manualTx = cx
+                                        manualTy = cy
                                     }
                                     didZoomOrPan = true
                                     event.changes.forEach { it.consume() }
                                 } else if (panChange != Offset.Zero) {
-                                    swipeX += panChange.x
-                                    if (abs(panChange.x) > 0.5f) {
-                                        lastPanX = panChange.x
-                                    }
-                                    if (!eInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && manualScale <= 1.03f) {
-                                        val movingRtoL = swipeX < 0f
-                                        val requestedDelta = if (movingRtoL) {
-                                            if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
-                                        } else {
-                                            if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                                    // Support smooth vertical scroll (Fit Width) and horizontal scroll (Fit Height)
+                                    val canScrollVertically = !interactiveTurnActive &&
+                                        maxScrollYAt1 > 2f &&
+                                        abs(totalPan.y) > abs(totalPan.x) * 1.05f
+                                    val canScrollHorizontally = !interactiveTurnActive &&
+                                        maxScrollXAt1 > 2f &&
+                                        ((panChange.x > 0f && manualTx < maxScrollXAt1 - 1f) ||
+                                            (panChange.x < 0f && manualTx > -maxScrollXAt1 + 1f))
+
+                                    if (canScrollVertically || canScrollHorizontally) {
+                                        val (cx, cy) = clampOffset(
+                                            manualTx + if (maxScrollXAt1 > 2f) panChange.x else 0f,
+                                            manualTy + if (maxScrollYAt1 > 2f) panChange.y else 0f,
+                                            1f
+                                        )
+                                        manualTx = cx
+                                        manualTy = cy
+                                        didZoomOrPan = true
+                                        event.changes.forEach { it.consume() }
+                                    } else {
+                                        swipeX += panChange.x
+                                        if (abs(panChange.x) > 0.5f) {
+                                            lastPanX = panChange.x
                                         }
-                                        val canTurn = (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
-                                            (requestedDelta < 0 && latestCurrentPage > 0)
-                                        if (canTurn && abs(swipeX) > 2f) {
-                                            interactiveTurnActive = true
-                                            interactiveDelta = requestedDelta
-                                            interactiveRightToLeft = movingRtoL
-                                            val pageSwipeSpan = (fittedW * 0.82f).coerceAtLeast(140f)
-                                            interactiveProgress = (abs(swipeX) / pageSwipeSpan).coerceIn(0f, 0.99f)
-
-                                            val grabYNorm = ((latestPointerY - baseTop) / fittedH.coerceAtLeast(1f))
-                                                .coerceIn(0.06f, 0.94f)
-                                            curlGrabYFraction = grabYNorm
-
-                                            val curBmp = latestBitmap
-                                            val targetBmp = if (requestedDelta > 0) latestNextPageBitmap else latestPrevPageBitmap
-                                            val turningOnLeft = (latestComicType == ComicType.COMIC)
-
-                                            curlAnimationJob?.cancel()
-                                            curlAnimationJob = null
-                                            curlMovingRightToLeft = movingRtoL
-                                            curlTurningOnLeftSide = turningOnLeft
-                                            if (requestedDelta > 0) {
-                                                // Advancing: current page is the turning leaf uncovering target page underneath
-                                                curlTurningBitmap = curBmp
-                                                curlUnderneathBitmap = targetBmp
-                                                curlAllowLiveViewportUnderneath = false
+                                        if (!eInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && manualScale <= 1.03f) {
+                                            val movingRtoL = swipeX < 0f
+                                            val requestedDelta = if (movingRtoL) {
+                                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
                                             } else {
-                                                // Going back: previous page unfolds over current page underneath
-                                                curlTurningBitmap = targetBmp
-                                                curlUnderneathBitmap = curBmp
+                                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                                            }
+                                            val canTurn = (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
+                                                (requestedDelta < 0 && latestCurrentPage > 0)
+                                            if (canTurn && abs(swipeX) > 2f) {
+                                                interactiveTurnActive = true
+                                                interactiveDelta = requestedDelta
+                                                interactiveRightToLeft = movingRtoL
+                                                val pageSwipeSpan = (min(fittedW, boxW) * 0.82f).coerceAtLeast(140f)
+                                                interactiveProgress = (abs(swipeX) / pageSwipeSpan).coerceIn(0f, 0.99f)
+
+                                                val grabYNorm = ((latestPointerY - baseTop) / fittedH.coerceAtLeast(1f))
+                                                    .coerceIn(0.06f, 0.94f)
+                                                curlGrabYFraction = grabYNorm
+
+                                                val curBmp = latestBitmap
+                                                val targetBmp = if (requestedDelta > 0) latestNextPageBitmap else latestPrevPageBitmap
+                                                val turningOnLeft = (latestComicType == ComicType.COMIC)
+
+                                                curlAnimationJob?.cancel()
+                                                curlAnimationJob = null
+                                                curlMovingRightToLeft = movingRtoL
+                                                curlTurningOnLeftSide = turningOnLeft
+                                                if (requestedDelta > 0) {
+                                                    curlTurningBitmap = curBmp
+                                                    curlUnderneathBitmap = targetBmp
+                                                    curlAllowLiveViewportUnderneath = false
+                                                } else {
+                                                    curlTurningBitmap = targetBmp
+                                                    curlUnderneathBitmap = curBmp
+                                                    curlAllowLiveViewportUnderneath = true
+                                                }
+                                                interactiveDragProgress = interactiveProgress
+                                                curlActive = true
+                                            } else if (interactiveTurnActive) {
+                                                interactiveTurnActive = false
+                                                interactiveDragProgress = null
+                                                curlActive = false
                                                 curlAllowLiveViewportUnderneath = true
                                             }
-                                            interactiveDragProgress = interactiveProgress
-                                            curlActive = true
-                                        } else if (interactiveTurnActive) {
-                                            interactiveTurnActive = false
-                                            interactiveDragProgress = null
-                                            curlActive = false
-                                            curlAllowLiveViewportUnderneath = true
                                         }
+                                        event.changes.forEach { it.consume() }
                                     }
-                                    event.changes.forEach { it.consume() }
                                 }
                             }
                         } while (event.changes.any { it.pressed })
@@ -928,20 +1043,106 @@ fun ReaderViewport(
                         rotate(degrees = animRotation, pivot = Offset(centerX, centerY))
                     }
                 }) {
-                    drawImage(
-                        image = imageBitmap,
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(imageBitmap.width, imageBitmap.height),
-                        dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
-                        dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                        filterQuality = FilterQuality.High,
-                        colorFilter = activeColorFilter
-                    )
+                    if (isDualBitmapSpread) {
+                        val halfW = dstW * 0.5f
+                        val spineX = dstLeft + halfW
+                        leftSpreadImage?.let { leftImg ->
+                            val scaleL = min(halfW / leftImg.width.toFloat().coerceAtLeast(1f), dstH / leftImg.height.toFloat().coerceAtLeast(1f))
+                            val drawW = leftImg.width * scaleL
+                            val drawH = leftImg.height * scaleL
+                            val drawLeft = spineX - drawW
+                            val drawTop = dstTop + (dstH - drawH) * 0.5f
+                            drawImage(
+                                image = leftImg,
+                                srcOffset = IntOffset.Zero,
+                                srcSize = IntSize(leftImg.width, leftImg.height),
+                                dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                                filterQuality = FilterQuality.High,
+                                colorFilter = activeColorFilter
+                            )
+                        }
+                        rightSpreadImage?.let { rightImg ->
+                            val scaleR = min(halfW / rightImg.width.toFloat().coerceAtLeast(1f), dstH / rightImg.height.toFloat().coerceAtLeast(1f))
+                            val drawW = rightImg.width * scaleR
+                            val drawH = rightImg.height * scaleR
+                            val drawLeft = spineX
+                            val drawTop = dstTop + (dstH - drawH) * 0.5f
+                            drawImage(
+                                image = rightImg,
+                                srcOffset = IntOffset.Zero,
+                                srcSize = IntSize(rightImg.width, rightImg.height),
+                                dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                                filterQuality = FilterQuality.High,
+                                colorFilter = activeColorFilter
+                            )
+                        }
+                        if (leftSpreadImage != null && rightSpreadImage != null && !eInkMode) {
+                            val gutterW = 14.dp.toPx()
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.24f), Color.Transparent),
+                                    startX = spineX - gutterW * 0.5f,
+                                    endX = spineX + gutterW * 0.5f
+                                ),
+                                topLeft = Offset(spineX - gutterW * 0.5f, dstTop),
+                                size = Size(gutterW, dstH)
+                            )
+                        }
+                    } else if (isWideSpread && isNormalFullPageMode) {
+                        // Split wide double-page artwork across left and right halves in Full Page 2-page mode
+                        val halfSrcW = (imageBitmap.width / 2).coerceAtLeast(1)
+                        val rightSrcW = (imageBitmap.width - halfSrcW).coerceAtLeast(1)
+                        val halfDstW = dstW * 0.5f
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(halfSrcW, imageBitmap.height),
+                            dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                            dstSize = IntSize(halfDstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.High,
+                            colorFilter = activeColorFilter
+                        )
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset(halfSrcW, 0),
+                            srcSize = IntSize(rightSrcW, imageBitmap.height),
+                            dstOffset = IntOffset((dstLeft + halfDstW).roundToInt(), dstTop.roundToInt()),
+                            dstSize = IntSize((dstW - halfDstW).roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.High,
+                            colorFilter = activeColorFilter
+                        )
+                        if (!eInkMode) {
+                            val spineX = dstLeft + halfDstW
+                            val gutterW = 10.dp.toPx()
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f), Color.Transparent),
+                                    startX = spineX - gutterW * 0.5f,
+                                    endX = spineX + gutterW * 0.5f
+                                ),
+                                topLeft = Offset(spineX - gutterW * 0.5f, dstTop),
+                                size = Size(gutterW, dstH)
+                            )
+                        }
+                    } else {
+                        // Single page OR wide double-page in Panel-by-Panel mode (treated as one single unsplit page)
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                            dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                            dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.High,
+                            colorFilter = activeColorFilter
+                        )
+                    }
 
                     // Theater Scrim outside active panel/bubble using ClipOp.Difference (never erases image pixels!)
                     val shouldDim = dimOutsidePanel &&
                         !isNormalFullPageMode &&
-                        analysis != null &&
+                        (analysis != null || useSpreadPanelSteps) &&
                         !activeStepIsOverview
 
                     if (shouldDim) {
@@ -970,12 +1171,22 @@ fun ReaderViewport(
 
                     // Optional numbered sequence overlay (in Panel-by-Panel mode, only visible on full-page overview / full-page peek)
                     val shouldDrawGuides = showPanelGuides &&
-                        analysis != null &&
+                        (analysis != null || useSpreadPanelSteps) &&
                         (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview || isFullPagePeek)
-                    if (shouldDrawGuides && analysis != null) {
-                        val guideBoxes: List<Pair<Int, NormalizedRect>> =
-                            analysis.panels.map { it.index to it.bounds }
-                        val activeGuideIndex = activePanelStep?.panelIndex
+                    if (shouldDrawGuides) {
+                        val guideBoxes: List<Pair<Int, NormalizedRect>> = if (useSpreadPanelSteps) {
+                            spreadPanelSteps
+                                .filter { !it.isFullPageOverview }
+                                .mapIndexed { idx, step -> idx to step.spreadBounds }
+                        } else {
+                            analysis?.panels?.map { it.index to it.bounds }.orEmpty()
+                        }
+                        val activeGuideIndex = if (useSpreadPanelSteps) {
+                            if (activeSpreadStep?.isFullPageOverview == true) null
+                            else spreadPanelSteps.take(currentSpreadStepIndex + 1).count { !it.isFullPageOverview } - 1
+                        } else {
+                            activePanelStep?.panelIndex
+                        }
 
                         guideBoxes.forEach { (itemIndex, bounds) ->
                             val pLeft = dstLeft + bounds.left * dstW
@@ -1024,20 +1235,18 @@ fun ReaderViewport(
                 }
             }
 
-            // Rich 3D Physical Book Page Curl / Flip overlay (interactive finger-drag & panel/button page turns)
+            // Realistic non-mirrored Horizontal Book Page Turn overlay (instant 0ms swap in E-Ink mode)
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
-            if (curlActive && flipP < 0.999f) {
+            if (!eInkMode && curlActive && flipP < 0.999f) {
                 val curlBuffers = remember { BookCurlScratchBuffers() }
                 val readerBackgroundColor = MaterialTheme.colorScheme.background
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRealisticBookPageCurl(
+                    drawHorizontalBookTurn(
                         buffers = curlBuffers,
                         boxW = boxW,
                         boxH = boxH,
                         progress = flipP,
-                        grabYFraction = curlGrabYFraction,
                         movingRightToLeft = curlMovingRightToLeft,
-                        turningOnLeftSide = curlTurningOnLeftSide,
                         allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
                         backgroundColor = readerBackgroundColor,
                         turningBitmap = curlTurningBitmap,

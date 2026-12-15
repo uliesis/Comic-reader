@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
+import com.example.model.LibraryDisplayLayout
 import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
@@ -47,6 +49,10 @@ data class ReaderPreferences(
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
     val libraryViewMode: LibraryViewMode = LibraryViewMode.SERIES,
+    val libraryDisplayLayout: LibraryDisplayLayout = LibraryDisplayLayout.GRID,
+    val libraryDefaultExpanded: Boolean = false,
+    val fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
+    val twoPageLandscapeEnabled: Boolean = true,
     val autoUpdateEnabled: Boolean = true,
     val autoUpdateWifiOnly: Boolean = false,
     val lastUpdateCheckAtMs: Long = 0L,
@@ -76,6 +82,10 @@ class ReaderPreferencesStore(private val context: Context) {
         val E_INK_MODE = booleanPreferencesKey("e_ink_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        val LIBRARY_DISPLAY_LAYOUT = stringPreferencesKey("library_display_layout")
+        val LIBRARY_DEFAULT_EXPANDED = booleanPreferencesKey("library_default_expanded")
+        val FULL_PAGE_FIT_MODE = stringPreferencesKey("full_page_fit_mode")
+        val TWO_PAGE_LANDSCAPE_ENABLED = booleanPreferencesKey("two_page_landscape_enabled")
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
         val LAST_UPDATE_CHECK_AT_MS = longPreferencesKey("last_update_check_at_ms")
@@ -124,6 +134,14 @@ class ReaderPreferencesStore(private val context: Context) {
             libraryViewMode = prefs[Keys.LIBRARY_VIEW_MODE]
                 ?.let { runCatching { LibraryViewMode.valueOf(it) }.getOrNull() }
                 ?: LibraryViewMode.SERIES,
+            libraryDisplayLayout = prefs[Keys.LIBRARY_DISPLAY_LAYOUT]
+                ?.let { runCatching { LibraryDisplayLayout.valueOf(it) }.getOrNull() }
+                ?: LibraryDisplayLayout.GRID,
+            libraryDefaultExpanded = prefs[Keys.LIBRARY_DEFAULT_EXPANDED] ?: false,
+            fullPageFitMode = prefs[Keys.FULL_PAGE_FIT_MODE]
+                ?.let { runCatching { FullPageFitMode.valueOf(it) }.getOrNull() }
+                ?: FullPageFitMode.FIT_PAGE,
+            twoPageLandscapeEnabled = prefs[Keys.TWO_PAGE_LANDSCAPE_ENABLED] ?: true,
             autoUpdateEnabled = prefs[Keys.AUTO_UPDATE_ENABLED] ?: true,
             autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: false,
             lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
@@ -192,6 +210,22 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setLibraryViewMode(mode: LibraryViewMode) {
         context.dataStore.edit { it[Keys.LIBRARY_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setLibraryDisplayLayout(layout: LibraryDisplayLayout) {
+        context.dataStore.edit { it[Keys.LIBRARY_DISPLAY_LAYOUT] = layout.name }
+    }
+
+    suspend fun setLibraryDefaultExpanded(expanded: Boolean) {
+        context.dataStore.edit { it[Keys.LIBRARY_DEFAULT_EXPANDED] = expanded }
+    }
+
+    suspend fun setFullPageFitMode(mode: FullPageFitMode) {
+        context.dataStore.edit { it[Keys.FULL_PAGE_FIT_MODE] = mode.name }
+    }
+
+    suspend fun setTwoPageLandscapeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TWO_PAGE_LANDSCAPE_ENABLED] = enabled }
     }
 
     suspend fun setAutoUpdateEnabled(enabled: Boolean) {

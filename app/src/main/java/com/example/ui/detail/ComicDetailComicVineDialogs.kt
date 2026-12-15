@@ -51,7 +51,7 @@ import com.example.ui.explore.GuideImportOption
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 
 @Composable
-internal fun ComicDetailMissingApiKeyDialog(
+fun ComicDetailMissingApiKeyDialog(
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -93,7 +93,7 @@ internal fun ComicDetailMissingApiKeyDialog(
 }
 
 @Composable
-internal fun ComicDetailComicVineSearchDialog(
+fun ComicDetailComicVineSearchDialog(
     titleQuery: String,
     issueQuery: String,
     isSearching: Boolean,
@@ -370,7 +370,7 @@ private enum class DetailGuideChoiceMode {
 }
 
 @Composable
-internal fun ComicDetailGuideChoiceDialog(
+fun ComicDetailGuideChoiceDialog(
     result: ComicVineIssueSearchResult,
     existingGuides: List<ReadingGuideEntity>,
     eInkMode: Boolean,

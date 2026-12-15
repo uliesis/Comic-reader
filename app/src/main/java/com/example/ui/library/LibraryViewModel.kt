@@ -29,10 +29,14 @@ import com.example.model.AppThemeMode
 import com.example.model.CollectionFormat
 import com.example.model.CollectionStatus
 import com.example.model.ComicType
+import com.example.model.ExploreSource
+import com.example.model.LibraryDisplayLayout
 import com.example.model.LibraryViewMode
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.model.RemoteIssueItem
+import com.example.model.RemoteSeriesSummary
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
 import com.example.ui.i18n.AppLocaleManager
@@ -498,12 +502,227 @@ fun groupLibraryItemsByReadingGuides(
 }
 
 @Immutable
+data class LibraryGuideGroup(
+    val sectionKey: String,
+    val guideId: Long,
+    val guideName: String,
+    val publisherName: String,
+    val books: List<LibraryDisplayItem.BookItem>,
+    val issueNumbersByUri: Map<String, String> = emptyMap(),
+    val isExpanded: Boolean
+)
+
+@Immutable
+data class LibraryPublisherGroup(
+    val sectionKey: String,
+    val publisherName: String,
+    val guideGroups: List<LibraryGuideGroup>,
+    val totalBooksCount: Int,
+    val isExpanded: Boolean
+)
+
+@Immutable
+data class LibraryUnassignedSection(
+    val sectionKey: String,
+    val items: List<LibraryDisplayItem>,
+    val totalBooksCount: Int,
+    val isExpanded: Boolean
+)
+
+@Immutable
+data class LibraryGroupedHierarchy(
+    val publisherGroups: List<LibraryPublisherGroup> = emptyList(),
+    val unassignedSection: LibraryUnassignedSection? = null
+)
+
+/**
+ * Groups Library comics in a 2-level hierarchy:
+ * 1) Publisher -> Reading Guide (individual comics ONLY in reading order, NO virtual series folders;
+ *    if a comic belongs to multiple guides, it appears ONLY in the first guide).
+ * 2) Unassigned section for comics not in any guide, grouped by virtual series as usual.
+ */
+fun groupLibraryItemsByPublisherAndGuide(
+    filteredBooks: List<ComicBookEntity>,
+    guides: List<ReadingGuideEntity>,
+    steps: List<ReadingGuideStepEntity>,
+    links: List<ComicLinkEntity>,
+    query: String = "",
+    typeFilter: LibraryFilter = LibraryFilter.ALL,
+    sortOrder: LibrarySortOrder = LibrarySortOrder.TITLE,
+    libraryViewMode: LibraryViewMode = LibraryViewMode.SERIES,
+    defaultExpanded: Boolean = false,
+    toggledSectionKeys: Set<String> = emptySet()
+): LibraryGroupedHierarchy {
+    if (filteredBooks.isEmpty()) return LibraryGroupedHierarchy()
+
+    val orderedGuides = guides.sortedBy { it.id }
+    val guideRankById = HashMap<Long, Int>(orderedGuides.size)
+    orderedGuides.forEachIndexed { idx, g -> guideRankById[g.id] = idx }
+    val guidesById = orderedGuides.associateBy { it.id }
+    val stepsById = steps.associateBy { it.id }
+
+    // Map every documentUri to all (guideRank, guideId, sortOrder, issueNumber) references
+    val refsByUri = HashMap<String, MutableList<GuideBookRef>>()
+    for (step in steps) {
+        val uri = step.linkedDocumentUri?.takeIf { it.isNotBlank() } ?: continue
+        val rank = guideRankById[step.guideId] ?: continue
+        refsByUri.getOrPut(uri) { mutableListOf() }.add(
+            GuideBookRef(
+                guideRank = rank,
+                guideId = step.guideId,
+                sortOrder = step.sortOrder,
+                issueNumber = step.issueNumber
+            )
+        )
+    }
+    for (link in links) {
+        val uri = link.documentUri.takeIf { it.isNotBlank() } ?: continue
+        val step = link.guideStepId?.let { stepsById[it] }
+        val guideId = link.guideId ?: step?.guideId ?: continue
+        val rank = guideRankById[guideId] ?: continue
+        val existingList = refsByUri.getOrPut(uri) { mutableListOf() }
+        if (existingList.none { it.guideId == guideId }) {
+            existingList.add(
+                GuideBookRef(
+                    guideRank = rank,
+                    guideId = guideId,
+                    sortOrder = step?.sortOrder ?: Int.MAX_VALUE,
+                    issueNumber = step?.issueNumber?.takeIf { it.isNotBlank() } ?: link.issueNumber
+                )
+            )
+        }
+    }
+
+    // Assign each comic to AT MOST ONE guide (the first guide by deterministic guide order)
+    val guideBuckets = LinkedHashMap<Long, MutableList<Pair<GuideBookRef, ComicBookEntity>>>()
+    val unassignedBooks = mutableListOf<ComicBookEntity>()
+
+    for (book in filteredBooks) {
+        val refs = refsByUri[book.documentUri]
+        val firstRef = refs?.minWithOrNull(
+            compareBy<GuideBookRef> { it.guideRank }.thenBy { it.sortOrder }
+        )
+        if (firstRef != null && firstRef.guideId in guidesById) {
+            guideBuckets.getOrPut(firstRef.guideId) { mutableListOf() }.add(firstRef to book)
+        } else {
+            unassignedBooks.add(book)
+        }
+    }
+
+    fun isSectionExpanded(key: String): Boolean = (key in toggledSectionKeys) xor defaultExpanded
+
+    // Group guide buckets under Publishers
+    val guidesByPublisher = LinkedHashMap<String, Pair<String, MutableList<LibraryGuideGroup>>>()
+    for ((guideId, entries) in guideBuckets) {
+        val guide = guidesById[guideId] ?: continue
+        val pubDisplay = guide.publisher.trim()
+        val pubKey = pubDisplay.lowercase()
+        val guideSectionKey = "guide:$guideId"
+
+        val orderedEntries = entries.sortedWith(
+            compareBy<Pair<GuideBookRef, ComicBookEntity>> { it.first.sortOrder }
+                .thenComparator { a, b ->
+                    SeriesNameParser.compareIssues(
+                        aInfo = SeriesNameParser.parse(a.second.title.ifBlank { a.second.fileName }),
+                        aFileName = a.second.fileName,
+                        bInfo = SeriesNameParser.parse(b.second.title.ifBlank { b.second.fileName }),
+                        bFileName = b.second.fileName
+                    )
+                }
+        )
+        val issueMap = HashMap<String, String>(orderedEntries.size)
+        val bookItems = orderedEntries.map { (ref, book) ->
+            if (ref.issueNumber.isNotBlank()) {
+                issueMap[book.documentUri] = ref.issueNumber
+            }
+            LibraryDisplayItem.BookItem(book)
+        }
+
+        val guideGroup = LibraryGuideGroup(
+            sectionKey = guideSectionKey,
+            guideId = guideId,
+            guideName = guide.name.trim().ifBlank { "Reading Guide" },
+            publisherName = pubDisplay,
+            books = bookItems,
+            issueNumbersByUri = issueMap,
+            isExpanded = isSectionExpanded(guideSectionKey)
+        )
+
+        val pubBucket = guidesByPublisher.getOrPut(pubKey) { pubDisplay to mutableListOf() }
+        pubBucket.second.add(guideGroup)
+    }
+
+    val publisherGroups = guidesByPublisher.entries
+        .map { (pubKey, pair) ->
+            val (pubDisplay, guideList) = pair
+            val sortedGuides = guideList.sortedWith { a, b ->
+                NaturalOrderComparator.compare(a.guideName, b.guideName)
+            }
+            val pubSectionKey = if (pubKey.isBlank()) "pub:__other__" else "pub:$pubKey"
+            LibraryPublisherGroup(
+                sectionKey = pubSectionKey,
+                publisherName = pubDisplay,
+                guideGroups = sortedGuides,
+                totalBooksCount = sortedGuides.sumOf { it.books.size },
+                isExpanded = isSectionExpanded(pubSectionKey)
+            )
+        }
+        .sortedWith(
+            compareBy<LibraryPublisherGroup> { it.publisherName.isBlank() }
+                .thenComparator { a, b -> NaturalOrderComparator.compare(a.publisherName, b.publisherName) }
+        )
+
+    val unassignedSection = if (unassignedBooks.isNotEmpty()) {
+        val unassignedItems: List<LibraryDisplayItem> = if (libraryViewMode == LibraryViewMode.SERIES) {
+            buildLibrarySeriesResult(
+                books = unassignedBooks,
+                query = query,
+                typeFilter = typeFilter,
+                statusFilter = LibraryStatusFilter.ALL,
+                sortOrder = sortOrder,
+                selectedSeriesKey = null
+            ).gridItems
+        } else {
+            unassignedBooks.map { LibraryDisplayItem.BookItem(it) }
+        }
+        val unassignedKey = "unlinked"
+        LibraryUnassignedSection(
+            sectionKey = unassignedKey,
+            items = unassignedItems,
+            totalBooksCount = unassignedBooks.size,
+            isExpanded = isSectionExpanded(unassignedKey)
+        )
+    } else {
+        null
+    }
+
+    return LibraryGroupedHierarchy(
+        publisherGroups = publisherGroups,
+        unassignedSection = unassignedSection
+    )
+}
+
+private data class GuideBookRef(
+    val guideRank: Int,
+    val guideId: Long,
+    val sortOrder: Int,
+    val issueNumber: String
+)
+
+@Immutable
+data class PendingSeriesAssignmentAfterGuideLink(
+    val documentUris: List<String>,
+    val suggestedGuideName: String
+)
+
+@Immutable
 data class LibraryUiState(
     val folders: List<LinkedFolderEntity> = emptyList(),
     val books: List<ComicBookEntity> = emptyList(),
     val filteredBooks: List<ComicBookEntity> = emptyList(),
     val seriesGridItems: List<LibraryDisplayItem> = emptyList(),
     val libraryGuideSections: List<LibraryGuideSection> = emptyList(),
+    val libraryHierarchy: LibraryGroupedHierarchy = LibraryGroupedHierarchy(),
     val totalSeriesMatchedVolumes: Int = 0,
     val selectedSeries: LibraryDisplayItem.SeriesFolderItem? = null,
     val availableSeries: List<SeriesSummary> = emptyList(),
@@ -556,7 +775,23 @@ data class LibraryLinkUiState(
     val seriesMatchBooks: List<ComicBookEntity> = emptyList(),
     val linkingSingleBook: ComicBookEntity? = null,
     val selectedGuideIdForSingleBook: Long? = null,
-    val stepsForSelectedGuide: List<com.example.data.local.ReadingGuideStepEntity> = emptyList()
+    val stepsForSelectedGuide: List<com.example.data.local.ReadingGuideStepEntity> = emptyList(),
+    // Multi-select Link to Guide state
+    val multiLinkBooks: List<ComicBookEntity> = emptyList(),
+    val showMultiLinkGuideDialog: Boolean = false,
+    val pendingSeriesAssignment: PendingSeriesAssignmentAfterGuideLink? = null,
+    // Single-select Comic Vine Search state from Library
+    val comicVineTargetBook: ComicBookEntity? = null,
+    val showMissingApiKeyDialog: Boolean = false,
+    val showComicVineSearchDialog: Boolean = false,
+    val comicVineTitleQuery: String = "",
+    val comicVineIssueQuery: String = "",
+    val isSearchingComicVine: Boolean = false,
+    val hasSearchedComicVine: Boolean = false,
+    val comicVineSearchError: String? = null,
+    val comicVineSearchResults: List<com.example.data.remote.ComicVineIssueSearchResult> = emptyList(),
+    val pendingComicVineResult: com.example.data.remote.ComicVineIssueSearchResult? = null,
+    val showComicVineGuideChoiceDialog: Boolean = false
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -734,6 +969,18 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             links = guideData.links,
             collapsedSectionKeys = extraSel.collapsedLibrarySectionKeys
         )
+        val libraryHierarchy = groupLibraryItemsByPublisherAndGuide(
+            filteredBooks = filtered,
+            guides = guideData.guides,
+            steps = guideData.steps,
+            links = guideData.links,
+            query = qs.query,
+            typeFilter = qs.filter,
+            sortOrder = qs.sort,
+            libraryViewMode = prefs.libraryViewMode,
+            defaultExpanded = prefs.libraryDefaultExpanded,
+            toggledSectionKeys = extraSel.collapsedLibrarySectionKeys
+        )
         val inProgress = books
             .filter { it.lastReadAt > 0L || it.currentPage > 0 }
             .sortedWith(
@@ -760,6 +1007,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             filteredBooks = filtered,
             seriesGridItems = seriesGrouping.gridItems,
             libraryGuideSections = guideSections,
+            libraryHierarchy = libraryHierarchy,
             totalSeriesMatchedVolumes = seriesGrouping.totalMatchedVolumes,
             selectedSeries = seriesGrouping.selectedSeries,
             availableSeries = seriesGrouping.availableSeries,
@@ -963,6 +1211,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun toggleLibrarySectionExpanded(sectionKey: String) {
         collapsedLibrarySectionKeys.update { current ->
             if (sectionKey in current) current - sectionKey else current + sectionKey
+        }
+    }
+
+    fun expandAllLibraryGroups() {
+        collapsedLibrarySectionKeys.value = emptySet()
+        viewModelScope.launch {
+            repository.setLibraryDefaultExpanded(true)
+        }
+    }
+
+    fun collapseAllLibraryGroups() {
+        collapsedLibrarySectionKeys.value = emptySet()
+        viewModelScope.launch {
+            repository.setLibraryDefaultExpanded(false)
+        }
+    }
+
+    fun setLibraryDisplayLayout(layout: LibraryDisplayLayout) {
+        viewModelScope.launch {
+            repository.setLibraryDisplayLayout(layout)
         }
     }
 
@@ -1694,6 +1962,317 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 linkingSingleBook = null,
                 selectedGuideIdForSingleBook = null,
                 stepsForSelectedGuide = emptyList()
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Library Multi-Select: Link to Reading Guide (existing or create new)
+    // -------------------------------------------------------------------------
+
+    fun openMultiSelectLinkGuideDialog(books: List<ComicBookEntity>) {
+        if (books.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val guides = collectionDao.getAllGuidesOnce()
+            _linkUiState.update {
+                it.copy(
+                    multiLinkBooks = books,
+                    availableGuides = guides,
+                    showMultiLinkGuideDialog = true
+                )
+            }
+        }
+    }
+
+    fun dismissMultiSelectLinkGuideDialog() {
+        _linkUiState.update {
+            it.copy(
+                multiLinkBooks = emptyList(),
+                showMultiLinkGuideDialog = false
+            )
+        }
+    }
+
+    fun linkSelectedBooksToExistingGuide(guideId: Long) {
+        val books = _linkUiState.value.multiLinkBooks
+        if (books.isEmpty()) return
+        _linkUiState.update {
+            it.copy(multiLinkBooks = emptyList(), showMultiLinkGuideDialog = false)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = collectionRepository.linkLocalBooksToGuideInOrder(
+                guideId = guideId,
+                books = books
+            )
+            handleMultiLinkGuideResult(books, result)
+        }
+    }
+
+    fun createGuideAndLinkSelectedBooks(guideName: String, publisher: String) {
+        val books = _linkUiState.value.multiLinkBooks
+        val cleanName = guideName.trim()
+        if (books.isEmpty() || cleanName.isEmpty()) return
+        _linkUiState.update {
+            it.copy(multiLinkBooks = emptyList(), showMultiLinkGuideDialog = false)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = collectionRepository.createGuideAndLinkLocalBooksInOrder(
+                guideName = cleanName,
+                publisher = publisher.trim(),
+                books = books
+            )
+            handleMultiLinkGuideResult(books, result)
+        }
+    }
+
+    private fun handleMultiLinkGuideResult(
+        books: List<ComicBookEntity>,
+        result: com.example.data.local.LinkLocalBooksToGuideResult
+    ) {
+        selectedBookUris.value = emptySet()
+        statusMessage.value = when {
+            result.addedCount == 0 && result.alreadyInGuideCount == 1 ->
+                str(R.string.msg_library_already_in_guide_single, result.guideName)
+            result.addedCount == 0 && result.alreadyInGuideCount > 1 ->
+                str(R.string.msg_library_already_in_guide_plural, result.alreadyInGuideCount, result.guideName)
+            result.addedCount > 0 && result.alreadyInGuideCount > 0 ->
+                str(R.string.msg_library_added_and_skipped_guide, result.addedCount, result.alreadyInGuideCount, result.guideName)
+            result.addedCount == 1 ->
+                str(R.string.msg_library_added_to_guide_single, result.guideName)
+            else ->
+                str(R.string.msg_library_added_to_guide_plural, result.addedCount, result.guideName)
+        }
+        if (result.guideName.isNotBlank() && result.addedCount > 0) {
+            _linkUiState.update {
+                it.copy(
+                    pendingSeriesAssignment = PendingSeriesAssignmentAfterGuideLink(
+                        documentUris = books.map { b -> b.documentUri },
+                        suggestedGuideName = result.guideName
+                    )
+                )
+            }
+        }
+    }
+
+    fun confirmPostGuideSeriesAssignment(targetSeriesName: String) {
+        val prompt = _linkUiState.value.pendingSeriesAssignment ?: return
+        val trimmed = targetSeriesName.trim()
+        _linkUiState.update { it.copy(pendingSeriesAssignment = null) }
+        if (trimmed.isEmpty() || prompt.documentUris.isEmpty()) return
+        viewModelScope.launch {
+            repository.moveBooksToSeries(prompt.documentUris, trimmed)
+            statusMessage.value = if (prompt.documentUris.size == 1) {
+                str(R.string.msg_assigned_volumes_single, trimmed)
+            } else {
+                str(R.string.msg_assigned_volumes_plural, prompt.documentUris.size, trimmed)
+            }
+        }
+    }
+
+    fun dismissPostGuideSeriesAssignment() {
+        _linkUiState.update { it.copy(pendingSeriesAssignment = null) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Library Single-Selection: Search on Comic Vine
+    // -------------------------------------------------------------------------
+
+    fun openLibraryComicVineSearch(book: ComicBookEntity) {
+        if (!collectionRepository.hasComicVineApiKey()) {
+            _linkUiState.update {
+                it.copy(
+                    comicVineTargetBook = book,
+                    showMissingApiKeyDialog = true,
+                    showComicVineSearchDialog = false
+                )
+            }
+            return
+        }
+        val parsed = SeriesNameParser.parse(book.title.ifBlank { book.fileName })
+        val initialTitle = parsed.displaySeriesName.ifBlank { book.title }.trim()
+        val initialIssue = parsed.issueNumber?.let { num ->
+            if (num == num.toLong().toDouble()) num.toLong().toString() else num.toString()
+        }.orEmpty()
+
+        _linkUiState.update {
+            it.copy(
+                comicVineTargetBook = book,
+                showMissingApiKeyDialog = false,
+                showComicVineSearchDialog = true,
+                comicVineTitleQuery = initialTitle,
+                comicVineIssueQuery = initialIssue,
+                isSearchingComicVine = false,
+                hasSearchedComicVine = false,
+                comicVineSearchError = null,
+                comicVineSearchResults = emptyList(),
+                pendingComicVineResult = null,
+                showComicVineGuideChoiceDialog = false
+            )
+        }
+    }
+
+    fun dismissLibraryMissingApiKeyDialog() {
+        _linkUiState.update {
+            it.copy(showMissingApiKeyDialog = false, comicVineTargetBook = null)
+        }
+    }
+
+    fun onLibraryComicVineTitleQueryChange(query: String) {
+        _linkUiState.update { it.copy(comicVineTitleQuery = query, comicVineSearchError = null) }
+    }
+
+    fun onLibraryComicVineIssueQueryChange(query: String) {
+        _linkUiState.update { it.copy(comicVineIssueQuery = query, comicVineSearchError = null) }
+    }
+
+    fun searchLibraryComicVineIssues() {
+        val st = _linkUiState.value
+        val title = st.comicVineTitleQuery.trim()
+        val issue = st.comicVineIssueQuery.trim()
+        if (title.isEmpty()) {
+            _linkUiState.update {
+                it.copy(comicVineSearchError = str(R.string.detail_cv_search_enter_title))
+            }
+            return
+        }
+        viewModelScope.launch {
+            _linkUiState.update {
+                it.copy(
+                    isSearchingComicVine = true,
+                    comicVineSearchError = null
+                )
+            }
+            try {
+                val results = collectionRepository.searchComicVineIssues(
+                    titleQuery = title,
+                    issueNumberQuery = issue
+                )
+                _linkUiState.update {
+                    it.copy(
+                        isSearchingComicVine = false,
+                        hasSearchedComicVine = true,
+                        comicVineSearchResults = results
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _linkUiState.update {
+                    it.copy(
+                        isSearchingComicVine = false,
+                        hasSearchedComicVine = true,
+                        comicVineSearchError = e.message?.takeIf { m -> m.isNotBlank() }
+                            ?: str(R.string.detail_cv_search_error)
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectLibraryComicVineResult(result: com.example.data.remote.ComicVineIssueSearchResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val guides = collectionDao.getAllGuidesOnce()
+            _linkUiState.update {
+                it.copy(
+                    showComicVineSearchDialog = false,
+                    pendingComicVineResult = result,
+                    availableGuides = guides,
+                    showComicVineGuideChoiceDialog = true
+                )
+            }
+        }
+    }
+
+    fun confirmLibraryComicVineGuideOption(option: com.example.ui.explore.GuideImportOption) {
+        val st = _linkUiState.value
+        val result = st.pendingComicVineResult ?: return
+        val targetBook = st.comicVineTargetBook ?: return
+
+        _linkUiState.update {
+            it.copy(
+                showComicVineGuideChoiceDialog = false,
+                pendingComicVineResult = null,
+                comicVineTargetBook = null,
+                comicVineSearchResults = emptyList()
+            )
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val series = RemoteSeriesSummary(
+                source = ExploreSource.COMIC_VINE,
+                externalId = result.externalSeriesId.ifBlank { result.externalIssueId },
+                title = result.seriesTitle.ifBlank { targetBook.title },
+                publisher = result.publisher,
+                startYear = result.seriesStartYear,
+                issueCount = 1,
+                coverUrl = result.coverUrl,
+                description = result.description
+            )
+            val issueItem = RemoteIssueItem(
+                source = ExploreSource.COMIC_VINE,
+                externalSeriesId = series.externalId,
+                externalIssueId = result.externalIssueId,
+                seriesTitle = series.title,
+                issueNumber = result.issueNumber,
+                title = result.issueTitle,
+                publisher = result.publisher,
+                releaseDate = result.releaseDate,
+                coverUrl = result.coverUrl,
+                description = result.description
+            )
+            val createGuide = option is com.example.ui.explore.GuideImportOption.CreateNew
+            val existingGuideId = (option as? com.example.ui.explore.GuideImportOption.AddToExisting)?.guideId
+
+            collectionRepository.importRemoteIssues(
+                series = series,
+                issues = listOf(issueItem),
+                createGuide = createGuide,
+                matchesByIssueId = mapOf(result.externalIssueId to targetBook.documentUri),
+                existingGuideId = existingGuideId
+            )
+            selectedBookUris.value = emptySet()
+
+            val chosenGuideName: String? = when (option) {
+                is com.example.ui.explore.GuideImportOption.CreateNew -> series.title
+                is com.example.ui.explore.GuideImportOption.AddToExisting ->
+                    collectionRepository.getGuideByIdSnapshot(option.guideId)?.name
+                com.example.ui.explore.GuideImportOption.None -> null
+            }
+
+            statusMessage.value = when (option) {
+                is com.example.ui.explore.GuideImportOption.CreateNew ->
+                    str(R.string.detail_cv_linked_new_guide, series.title)
+                is com.example.ui.explore.GuideImportOption.AddToExisting ->
+                    str(R.string.detail_cv_linked_existing_guide)
+                com.example.ui.explore.GuideImportOption.None ->
+                    str(R.string.detail_cv_linked_info_only)
+            }
+
+            if (!chosenGuideName.isNullOrBlank()) {
+                _linkUiState.update {
+                    it.copy(
+                        pendingSeriesAssignment = PendingSeriesAssignmentAfterGuideLink(
+                            documentUris = listOf(targetBook.documentUri),
+                            suggestedGuideName = chosenGuideName
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissLibraryComicVineDialogs() {
+        _linkUiState.update {
+            it.copy(
+                comicVineTargetBook = null,
+                showMissingApiKeyDialog = false,
+                showComicVineSearchDialog = false,
+                isSearchingComicVine = false,
+                hasSearchedComicVine = false,
+                comicVineSearchError = null,
+                comicVineSearchResults = emptyList(),
+                pendingComicVineResult = null,
+                showComicVineGuideChoiceDialog = false
             )
         }
     }

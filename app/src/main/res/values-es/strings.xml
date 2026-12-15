@@ -1027,4 +1027,64 @@
     <string name="msg_detail_cv_linked_new_guide">Información de Comic Vine linkeada y guía de lectura creada</string>
     <string name="msg_detail_cv_linked_existing_guide">Información de Comic Vine linkeada y añadida a \"%1$s\"</string>
     <string name="msg_detail_cv_link_failed">No se pudo linkear la información de Comic Vine: %1$s</string>
+
+    <!-- Biblioteca: Multi-selección a guía, Comic Vine, agrupación y vista lista -->
+    <string name="badge_read">Leído</string>
+    <string name="cd_cover_for">Portada de %1$s</string>
+    <string name="collection_publisher_other">Otros</string>
+    <string name="series_count_read">%1$d números • %2$d leídos</string>
+    <string name="guides_expand_all">Expandir todo</string>
+    <string name="guides_collapse_all">Colapsar todo</string>
+    <string name="guides_name_label">Nombre de la guía</string>
+    <string name="guides_publisher_label">Editorial (opcional)</string>
+    <string name="move_series_name_label">Nombre de la serie</string>
+    <string name="library_layout_grid">Vista en cuadrícula</string>
+    <string name="library_layout_list">Vista en lista</string>
+    <string name="library_unassigned_section_title">Sin asignación</string>
+    <string name="library_selection_link_guide">Link a guía de lectura</string>
+    <string name="library_selection_search_comic_vine">Buscar en Comic Vine</string>
+    <string name="library_multi_link_guide_title">Link a guía de lectura</string>
+    <string name="library_multi_link_guide_subtitle_single">Añade \"%1$s\" a una guía existente o crea una nueva.</string>
+    <string name="library_multi_link_guide_subtitle_plural">Añade los %1$d cómics seleccionados en orden de número a una guía de lectura.</string>
+    <string name="library_multi_link_existing_guide">Añadir a una guía existente</string>
+    <string name="library_multi_link_no_guides_create_hint">Todavía no hay guías de lectura. Crea una nueva abajo para añadir los cómics seleccionados.</string>
+    <string name="library_multi_link_create_new_guide">Crear nueva guía de lectura</string>
+    <string name="library_multi_link_create_and_add">Crear y linkear</string>
+    <string name="library_post_guide_series_title">¿Asignar a una serie?</string>
+    <string name="library_post_guide_series_body_single">¿Quieres asignar también este cómic a una serie en tu Biblioteca? Puedes crear una serie nueva llamada \"%1$s\" o elegir una existente.</string>
+    <string name="library_post_guide_series_body_plural">¿Quieres asignar también estos %1$d cómics a una serie en tu Biblioteca? Puedes crear una serie nueva llamada \"%2$s\" o elegir una existente.</string>
+    <string name="library_post_guide_series_create_new">Crear una serie nueva</string>
+    <string name="library_post_guide_series_pick_existing">Asignar a una serie existente</string>
+    <string name="library_post_guide_series_confirm">Asignar</string>
+    <string name="library_post_guide_series_skip">Ahora no</string>
+    <string name="msg_library_already_in_guide_single">Este cómic ya está en \"%1$s\"</string>
+    <string name="msg_library_already_in_guide_plural">Los %1$d cómics ya están en \"%2$s\"</string>
+    <string name="msg_library_added_and_skipped_guide">Se añadieron %1$d a \"%3$s\" (%2$d ya estaban en la guía)</string>
+    <string name="msg_library_added_to_guide_single">Añadido a la guía \"%1$s\"</string>
+    <string name="msg_library_added_to_guide_plural">Se añadieron %1$d cómics a \"%2$s\"</string>
+    <string name="detail_cv_search_enter_title">Escribe el título del cómic o serie para buscar.</string>
+    <string name="detail_cv_search_error">No se pudo buscar en Comic Vine.</string>
+    <string name="detail_cv_linked_new_guide">Información de Comic Vine linkeada y guía \"%1$s\" creada</string>
+    <string name="detail_cv_linked_existing_guide">Información de Comic Vine linkeada y añadida a la guía</string>
+    <string name="detail_cv_linked_info_only">Información de Comic Vine linkeada</string>
+
+    <!-- Lector: Tarjeta de fin de cómic, 2 páginas horizontal y ajuste de Página Completa -->
+    <string name="reader_end_finished_title">Terminaste %1$s</string>
+    <string name="reader_end_next_label">Siguiente: %1$s</string>
+    <string name="reader_end_next_from_guide">Siguiente en la guía de lectura</string>
+    <string name="reader_end_read_next">Leer siguiente</string>
+    <string name="reader_end_no_next_in_library">No tienes el siguiente número en tu biblioteca.</string>
+    <string name="reader_end_back_to_library">Volver a Biblioteca</string>
+    <string name="reader_fit_mode_section_title">Ajuste de página completa</string>
+    <string name="reader_fit_page">Ajustar página</string>
+    <string name="reader_fit_page_short">Página</string>
+    <string name="reader_fit_page_desc">Muestra la página o doble página completa dentro de la pantalla.</string>
+    <string name="reader_fit_width">Ajustar al ancho</string>
+    <string name="reader_fit_width_short">Ancho</string>
+    <string name="reader_fit_width_desc">Llena el ancho de la pantalla con desplazamiento vertical.</string>
+    <string name="reader_fit_height">Ajustar al alto</string>
+    <string name="reader_fit_height_short">Alto</string>
+    <string name="reader_fit_height_desc">Llena el alto de la pantalla con desplazamiento horizontal.</string>
+    <string name="reader_two_page_landscape_title">Vista de 2 páginas en horizontal</string>
+    <string name="reader_two_page_landscape_desc">Muestra dos páginas lado a lado al girar el teléfono en horizontal.</string>
 </resources>

@@ -154,6 +154,9 @@ interface CollectionDao {
     @Query("SELECT * FROM reading_guide_steps ORDER BY guideId ASC, sortOrder ASC, id ASC")
     fun observeAllGuideSteps(): Flow<List<ReadingGuideStepEntity>>
 
+    @Query("SELECT * FROM reading_guide_steps ORDER BY guideId ASC, sortOrder ASC, id ASC")
+    suspend fun getAllGuideStepsOnce(): List<ReadingGuideStepEntity>
+
     @Query("SELECT * FROM reading_guide_steps WHERE guideId = :guideId ORDER BY sortOrder ASC, id ASC")
     fun observeStepsForGuide(guideId: Long): Flow<List<ReadingGuideStepEntity>>
 
@@ -1038,4 +1041,116 @@ interface CollectionDao {
         unlinkStepsForComic(comicId)
         deleteComicById(comicId)
     }
+
+    @Transaction
+    suspend fun linkLocalBooksToGuideInOrderTransactional(
+        guideId: Long,
+        drafts: List<LocalBookGuideStepDraft>,
+        nowMs: Long
+    ): LinkLocalBooksToGuideResult {
+        val guide = getGuideById(guideId) ?: return LinkLocalBooksToGuideResult(
+            guideId = guideId,
+            guideName = "",
+            addedCount = 0,
+            alreadyInGuideCount = 0,
+            alreadyInGuideTitles = emptyList()
+        )
+        val existingSteps = getStepsForGuideOnce(guideId)
+        val existingDocUrisInGuide = existingSteps
+            .mapNotNull { it.linkedDocumentUri?.takeIf { u -> u.isNotBlank() } }
+            .toHashSet()
+        val existingLinks = getAllComicLinksOnce()
+        val existingLinkByDocUri = existingLinks.associateBy { it.documentUri }
+        for (link in existingLinks) {
+            if (link.guideId == guideId && link.documentUri.isNotBlank()) {
+                existingDocUrisInGuide.add(link.documentUri)
+            }
+        }
+
+        var nextSortOrder = (existingSteps.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        var addedCount = 0
+        val alreadyTitles = mutableListOf<String>()
+
+        for (draft in drafts) {
+            if (draft.documentUri in existingDocUrisInGuide) {
+                alreadyTitles.add(draft.title)
+                continue
+            }
+            val prevLink = existingLinkByDocUri[draft.documentUri]
+            val existingComic = prevLink?.collectionComicId?.let { getComicById(it) }
+            val resolvedPublisher = existingComic?.publisher?.takeIf { it.isNotBlank() }
+                ?: guide.publisher.trim()
+            val resolvedSeries = existingComic?.seriesName?.takeIf { it.isNotBlank() }
+                ?: draft.seriesName.ifBlank { guide.seriesName.ifBlank { guide.name } }
+            val resolvedIssue = existingComic?.issueNumber?.takeIf { it.isNotBlank() }
+                ?: draft.issueNumber
+
+            val step = ReadingGuideStepEntity(
+                guideId = guideId,
+                sortOrder = nextSortOrder++,
+                linkedComicId = existingComic?.id,
+                linkedDocumentUri = draft.documentUri,
+                linkedFileMissing = false,
+                title = draft.title.trim().ifBlank { "Step $nextSortOrder" },
+                issueNumber = resolvedIssue.trim(),
+                publisher = resolvedPublisher,
+                seriesName = resolvedSeries.trim(),
+                coverUrl = existingComic?.effectiveCoverUrl,
+                releaseDate = existingComic?.releaseDate.orEmpty(),
+                isRead = draft.isRead || existingComic?.statusEnum() == CollectionStatus.LEIDO,
+                isReading = draft.isReading || existingComic?.statusEnum() == CollectionStatus.LEYENDO,
+                createdAt = nowMs,
+                updatedAt = nowMs
+            )
+            val stepId = insertStep(step)
+            existingDocUrisInGuide.add(draft.documentUri)
+
+            val resolvedYear = existingComic?.startYear?.takeIf { it.isNotBlank() }
+                ?: prevLink?.year.orEmpty()
+            val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(resolvedSeries)
+            saveComicLinkTransaction(
+                documentUri = draft.documentUri,
+                guideStepId = stepId,
+                collectionComicId = existingComic?.id,
+                guideId = guideId,
+                source = existingComic?.source?.takeIf { it.isNotBlank() } ?: guide.source,
+                externalSeriesId = existingComic?.externalSeriesId?.takeIf { it.isNotBlank() } ?: guide.externalSeriesId,
+                externalIssueId = existingComic?.externalIssueId?.takeIf { it.isNotBlank() } ?: resolvedIssue,
+                issueNumber = resolvedIssue,
+                year = resolvedYear,
+                normalizedTitle = resolvedNormTitle,
+                nowMs = nowMs
+            )
+            addedCount++
+        }
+
+        if (addedCount > 0) {
+            touchGuideUpdatedAt(guideId, nowMs)
+        }
+        return LinkLocalBooksToGuideResult(
+            guideId = guideId,
+            guideName = guide.name,
+            addedCount = addedCount,
+            alreadyInGuideCount = alreadyTitles.size,
+            alreadyInGuideTitles = alreadyTitles
+        )
+    }
 }
+
+data class LocalBookGuideStepDraft(
+    val documentUri: String,
+    val title: String,
+    val seriesName: String,
+    val issueNumber: String,
+    val isRead: Boolean,
+    val isReading: Boolean
+)
+
+data class LinkLocalBooksToGuideResult(
+    val guideId: Long,
+    val guideName: String,
+    val addedCount: Int,
+    val alreadyInGuideCount: Int,
+    val alreadyInGuideTitles: List<String>
+)
+

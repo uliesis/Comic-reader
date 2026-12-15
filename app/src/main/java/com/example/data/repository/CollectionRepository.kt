@@ -497,5 +497,68 @@ class CollectionRepository(
         val step = dao.getStepById(stepId) ?: return
         linkBookToStep(documentUri = documentUri, step = step)
     }
+
+    suspend fun linkLocalBooksToGuideInOrder(
+        guideId: Long,
+        books: List<com.example.data.local.ComicBookEntity>
+    ): com.example.data.local.LinkLocalBooksToGuideResult {
+        val parsedByUri = books.associate { book ->
+            book.documentUri to com.example.data.library.SeriesNameParser.parse(book.title.ifBlank { book.fileName })
+        }
+        val sortedBooks = books.sortedWith { a, b ->
+            com.example.data.library.SeriesNameParser.compareIssues(
+                aInfo = parsedByUri.getValue(a.documentUri),
+                aFileName = a.fileName,
+                bInfo = parsedByUri.getValue(b.documentUri),
+                bFileName = b.fileName
+            )
+        }
+        val drafts = sortedBooks.map { book ->
+            val parsed = parsedByUri.getValue(book.documentUri)
+            val issueStr = parsed.issueNumber?.let { num ->
+                if (num == num.toLong().toDouble()) num.toLong().toString() else num.toString()
+            }.orEmpty()
+            val resolvedSeries = book.manualSeriesName?.takeIf { it.isNotBlank() }
+                ?: parsed.displaySeriesName.ifBlank { book.title }
+            val isRead = book.isFinished()
+            val isReading = !isRead && book.lastReadAt > 0L && book.currentPage > 0
+            com.example.data.local.LocalBookGuideStepDraft(
+                documentUri = book.documentUri,
+                title = book.title,
+                seriesName = resolvedSeries,
+                issueNumber = issueStr,
+                isRead = isRead,
+                isReading = isReading
+            )
+        }
+        return dao.linkLocalBooksToGuideInOrderTransactional(
+            guideId = guideId,
+            drafts = drafts,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun createGuideAndLinkLocalBooksInOrder(
+        guideName: String,
+        publisher: String,
+        books: List<com.example.data.local.ComicBookEntity>
+    ): com.example.data.local.LinkLocalBooksToGuideResult {
+        val cleanName = guideName.trim().ifBlank { "Reading guide" }
+        val guideId = createManualGuide(
+            name = cleanName,
+            publisher = publisher.trim(),
+            seriesName = cleanName
+        )
+        return linkLocalBooksToGuideInOrder(guideId = guideId, books = books)
+    }
+
+    suspend fun getStepsForGuideSnapshot(guideId: Long): List<ReadingGuideStepEntity> {
+        return dao.getStepsForGuideOnce(guideId)
+    }
+
+    suspend fun getGuideByIdSnapshot(guideId: Long): ReadingGuideEntity? {
+        return dao.getGuideById(guideId)
+    }
 }
+
 

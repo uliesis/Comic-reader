@@ -208,6 +208,23 @@ fun PanelFlowNavHost(
                 onResetSelectedReadingBooks = libraryViewModel::resetSelectedReadingBooks,
                 onMarkSelectedReadingBooksAsRead = libraryViewModel::markSelectedReadingBooksAsRead,
                 onToggleLibrarySection = libraryViewModel::toggleLibrarySectionExpanded,
+                onExpandAllLibraryGroups = libraryViewModel::expandAllLibraryGroups,
+                onCollapseAllLibraryGroups = libraryViewModel::collapseAllLibraryGroups,
+                onLibraryDisplayLayoutChange = libraryViewModel::setLibraryDisplayLayout,
+                onOpenMultiSelectLinkGuide = libraryViewModel::openMultiSelectLinkGuideDialog,
+                onDismissMultiSelectLinkGuide = libraryViewModel::dismissMultiSelectLinkGuideDialog,
+                onLinkSelectedBooksToExistingGuide = libraryViewModel::linkSelectedBooksToExistingGuide,
+                onCreateGuideAndLinkSelectedBooks = libraryViewModel::createGuideAndLinkSelectedBooks,
+                onConfirmPostGuideSeriesAssignment = libraryViewModel::confirmPostGuideSeriesAssignment,
+                onDismissPostGuideSeriesAssignment = libraryViewModel::dismissPostGuideSeriesAssignment,
+                onOpenLibraryComicVineSearch = libraryViewModel::openLibraryComicVineSearch,
+                onDismissLibraryMissingApiKeyDialog = libraryViewModel::dismissLibraryMissingApiKeyDialog,
+                onLibraryComicVineTitleQueryChange = libraryViewModel::onLibraryComicVineTitleQueryChange,
+                onLibraryComicVineIssueQueryChange = libraryViewModel::onLibraryComicVineIssueQueryChange,
+                onSearchLibraryComicVine = libraryViewModel::searchLibraryComicVineIssues,
+                onSelectLibraryComicVineResult = libraryViewModel::selectLibraryComicVineResult,
+                onConfirmLibraryComicVineGuideOption = libraryViewModel::confirmLibraryComicVineGuideOption,
+                onDismissLibraryComicVineDialogs = libraryViewModel::dismissLibraryComicVineDialogs,
                 collectionContent = { openSettings, showMessage ->
                     CollectionScreen(
                         state = collectionState,
@@ -541,7 +558,23 @@ fun PanelFlowNavHost(
                 onRedetectEditPanels = readerViewModel::redetectPanelsInEditor,
                 onSaveEditedPanels = readerViewModel::saveEditedPanels,
                 onReaderForegroundChanged = readerViewModel::onReaderForegroundChanged,
-                onReadingActivity = readerViewModel::noteReadingActivity
+                onReadingActivity = readerViewModel::noteReadingActivity,
+                onFullPageFitModeChange = readerViewModel::setFullPageFitMode,
+                onTwoPageLandscapeEnabledChange = readerViewModel::setTwoPageLandscapeEnabled,
+                onDismissEndOfComicCard = readerViewModel::dismissEndOfComicCard,
+                onOpenNextComic = { nextUri ->
+                    readerViewModel.dismissEndOfComicCard()
+                    navController.navigate(Routes.reader(nextUri)) {
+                        popUpTo(Routes.READER) { inclusive = true }
+                    }
+                },
+                onBackToLibrary = {
+                    readerViewModel.dismissEndOfComicCard()
+                    val popped = navController.popBackStack(Routes.LIBRARY, inclusive = false)
+                    if (!popped) {
+                        navController.popBackStack()
+                    }
+                }
             )
         }
     }

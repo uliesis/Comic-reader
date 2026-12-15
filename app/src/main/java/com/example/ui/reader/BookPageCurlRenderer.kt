@@ -24,6 +24,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -530,3 +531,171 @@ fun DrawScope.drawRealisticBookPageCurl(
         }
     }
 }
+
+/**
+ * Non-mirrored horizontal book page turn used in Full Page mode.
+ * Sweeps a vertical spine/fold smoothly across the page horizontally without diagonal curl or upside-down/mirrored text.
+ */
+fun DrawScope.drawHorizontalBookTurn(
+    buffers: BookCurlScratchBuffers,
+    boxW: Float,
+    boxH: Float,
+    progress: Float,
+    movingRightToLeft: Boolean,
+    allowLiveViewportUnderneath: Boolean,
+    backgroundColor: Color,
+    turningBitmap: Bitmap?,
+    underneathBitmap: Bitmap?,
+    liveBitmap: Bitmap
+) {
+    val validTurning = turningBitmap?.takeIf { !it.isRecycled }
+    val validUnderneath = underneathBitmap?.takeIf { !it.isRecycled }
+    val validLive = liveBitmap.takeIf { !it.isRecycled }
+    val refBmp = validTurning ?: validUnderneath ?: validLive ?: return
+
+    buffers.bgMaskPaint.color = backgroundColor.toArgb()
+
+    val refW = refBmp.width.toFloat().coerceAtLeast(1f)
+    val refH = refBmp.height.toFloat().coerceAtLeast(1f)
+    val refScale = min(boxW / refW, boxH / refH)
+    val pageW = (refW * refScale).coerceAtLeast(1f)
+    val pageH = (refH * refScale).coerceAtLeast(1f)
+    val pageLeft = (boxW - pageW) * 0.5f
+    val pageTop = (boxH - pageH) * 0.5f
+    val pageRight = pageLeft + pageW
+    val pageBottom = pageTop + pageH
+
+    val p = progress.coerceIn(0f, 1f)
+    val smoothP = p * p * (3f - 2f * p)
+    val sweepT = (p * 0.5f + smoothP * 0.5f).coerceIn(0f, 1f)
+    val liftEnvelope = sin(p * PI.toFloat()).coerceIn(0f, 1f)
+
+    // Vertical fold sweeps strictly horizontally from leading edge to opposite edge
+    val foldX = if (movingRightToLeft) {
+        pageRight - sweepT * pageW
+    } else {
+        pageLeft + sweepT * pageW
+    }
+
+    buffers.leftPolyPath.apply {
+        reset()
+        moveTo(pageLeft, pageTop)
+        lineTo(foldX, pageTop)
+        lineTo(foldX, pageBottom)
+        lineTo(pageLeft, pageBottom)
+        close()
+    }
+    buffers.rightPolyPath.apply {
+        reset()
+        moveTo(foldX, pageTop)
+        lineTo(pageRight, pageTop)
+        lineTo(pageRight, pageBottom)
+        lineTo(foldX, pageBottom)
+        close()
+    }
+
+    // When movingRightToLeft, the revealed half is on the RIGHT (foldX..pageRight) and turning half is on the LEFT (pageLeft..foldX)
+    val turningComposePath = if (movingRightToLeft) buffers.leftPolyPath else buffers.rightPolyPath
+    val underneathComposePath = if (movingRightToLeft) buffers.rightPolyPath else buffers.leftPolyPath
+    val androidTurning = if (movingRightToLeft) buffers.androidLeftPoly else buffers.androidRightPoly
+    val androidUnderneath = if (movingRightToLeft) buffers.androidRightPoly else buffers.androidLeftPoly
+
+    val useExplicitUnderneath = (validUnderneath != null && validUnderneath !== liveBitmap) ||
+        !allowLiveViewportUnderneath
+
+    if (useExplicitUnderneath) {
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            native.drawRect(0f, 0f, boxW, boxH, buffers.bgMaskPaint)
+            if (validUnderneath != null) {
+                native.save()
+                native.clipPath(androidUnderneath)
+                drawBitmapFittedInBox(
+                    canvas = native,
+                    bitmap = validUnderneath,
+                    boxW = boxW,
+                    boxH = boxH,
+                    buffers = buffers,
+                    paint = buffers.pageBitmapPaint
+                )
+                native.restore()
+            }
+        }
+    } else {
+        clipPath(underneathComposePath, clipOp = ClipOp.Difference) {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, boxW, boxH, buffers.bgMaskPaint)
+            }
+        }
+    }
+
+    drawIntoCanvas { canvas ->
+        val native = canvas.nativeCanvas
+
+        // Unpeeled front side of the turning page
+        if (validTurning != null) {
+            native.save()
+            native.clipPath(androidTurning)
+            native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.bgMaskPaint)
+            drawBitmapFittedInBox(
+                canvas = native,
+                bitmap = validTurning,
+                boxW = boxW,
+                boxH = boxH,
+                buffers = buffers,
+                paint = buffers.pageBitmapPaint
+            )
+            native.restore()
+        }
+
+        // Soft vertical crease shadow cast onto the revealed page underneath
+        val shadowReach = (pageW * (0.10f + 0.08f * liftEnvelope)).coerceAtLeast(18.dp.toPx())
+        val shadowEndX = if (movingRightToLeft) foldX + shadowReach else foldX - shadowReach
+        native.save()
+        native.clipPath(androidUnderneath)
+        updateLinearShaderTransform(
+            shader = buffers.revealedShadowShader,
+            matrix = buffers.shaderMatrix,
+            startX = foldX,
+            startY = pageTop,
+            endX = shadowEndX,
+            endY = pageTop
+        )
+        buffers.revealedShadowPaint.alpha = (255f * (0.20f + 0.80f * liftEnvelope)).roundToInt().coerceIn(0, 255)
+        native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.revealedShadowPaint)
+        native.restore()
+
+        // Non-mirrored translucent paper turn band on the turning side near the vertical fold
+        val turnSpan = if (movingRightToLeft) (pageRight - foldX) else (foldX - pageLeft)
+        val bandWidth = min(turnSpan * 0.45f, pageW * 0.22f)
+        if (bandWidth > 2f && liftEnvelope > 0.01f) {
+            val bandStartX = foldX
+            val bandEndX = if (movingRightToLeft) foldX - bandWidth else foldX + bandWidth
+            val bandLeft = min(bandStartX, bandEndX).coerceIn(pageLeft, pageRight)
+            val bandRight = max(bandStartX, bandEndX).coerceIn(pageLeft, pageRight)
+            if (bandRight > bandLeft) {
+                native.save()
+                native.clipPath(androidTurning)
+                updateLinearShaderTransform(
+                    shader = buffers.cylinderShadeShader,
+                    matrix = buffers.shaderMatrix,
+                    startX = bandStartX,
+                    startY = pageTop,
+                    endX = bandEndX,
+                    endY = pageTop
+                )
+                buffers.cylinderShadePaint.alpha = (255f * 0.65f * liftEnvelope).roundToInt().coerceIn(0, 255)
+                native.drawRect(bandLeft, pageTop, bandRight, pageBottom, buffers.cylinderShadePaint)
+                native.restore()
+            }
+        }
+
+        // Subtle vertical fold edge highlight/stroke
+        if (liftEnvelope > 0.02f) {
+            buffers.rimStrokePaint.strokeWidth = 1.dp.toPx()
+            buffers.rimStrokePaint.alpha = (44f * liftEnvelope).roundToInt().coerceIn(0, 255)
+            native.drawLine(foldX, pageTop, foldX, pageBottom, buffers.rimStrokePaint)
+        }
+    }
+}
+

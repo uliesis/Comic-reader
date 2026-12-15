@@ -18,6 +18,7 @@ import com.example.data.repository.LibraryRepository
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
+import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
 import com.example.model.PageTurnAnimation
@@ -82,7 +83,15 @@ data class ReaderUiState(
     val hasCustomCover: Boolean = false,
     val scanPreset: ScanPreset = ScanPreset.ORIGINAL,
     val scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
-    val sharpenedBitmap: Bitmap? = null
+    val sharpenedBitmap: Bitmap? = null,
+    val fullPageFitMode: FullPageFitMode = FullPageFitMode.FIT_PAGE,
+    val twoPageLandscapeEnabled: Boolean = true,
+    val isTwoPageSpreadActive: Boolean = false,
+    val activeSpread: SpreadSlot? = null,
+    val spreadSecondaryBitmap: Bitmap? = null,
+    val spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
+    val currentSpreadStepIndex: Int = 0,
+    val endOfComicCard: EndOfComicCardState = EndOfComicCardState()
 )
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
@@ -129,10 +138,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var viewportWidthPx: Int = 1440
     @Volatile
     private var viewportHeightPx: Int = 2160
+    private val widePageIndices = mutableSetOf<Int>()
+    private val spreadAnalysisCache = mutableMapOf<Int, PageAnalysisResult>()
+    private var spreadSyncJob: Job? = null
+    private var endOfComicJob: Job? = null
 
     init {
         viewModelScope.launch {
             repository.preferences.collect { prefs: ReaderPreferences ->
+                val wasLandscapeTwoPage = _uiState.value.twoPageLandscapeEnabled
                 _uiState.update {
                     it.copy(
                         showPanelGuides = prefs.showPanelGuides,
@@ -143,8 +157,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
                         eInkMode = prefs.eInkMode,
-                        keepScreenOn = prefs.keepScreenOn
+                        keepScreenOn = prefs.keepScreenOn,
+                        fullPageFitMode = prefs.fullPageFitMode,
+                        twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled
                     )
+                }
+                if (wasLandscapeTwoPage != prefs.twoPageLandscapeEnabled && activeSession != null) {
+                    refreshSpreadStateForCurrentContext()
                 }
             }
         }
@@ -255,9 +274,228 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateViewportSize(widthPx: Int, heightPx: Int) {
         if (widthPx > 0 && heightPx > 0) {
+            val prevLandscape = viewportWidthPx > viewportHeightPx
+            val nextLandscape = widthPx > heightPx
             viewportWidthPx = widthPx
             viewportHeightPx = heightPx
+            if (prevLandscape != nextLandscape && activeSession != null) {
+                refreshSpreadStateForCurrentContext()
+            }
         }
+    }
+
+    private fun isLandscapeTwoPageActiveNow(twoPageEnabled: Boolean = _uiState.value.twoPageLandscapeEnabled): Boolean {
+        return twoPageEnabled && viewportWidthPx > viewportHeightPx && _uiState.value.pageCount > 0
+    }
+
+    private fun refreshSpreadStateForCurrentContext() {
+        val session = activeSession ?: return
+        val snapshot = _uiState.value
+        val activeNow = isLandscapeTwoPageActiveNow(snapshot.twoPageLandscapeEnabled)
+        if (!activeNow) {
+            val prevSpreadStep = snapshot.spreadPanelSteps.getOrNull(snapshot.currentSpreadStepIndex)
+            val targetPage = prevSpreadStep?.sourcePageIndex ?: snapshot.currentPage
+            val targetStep = prevSpreadStep?.sourceStepIndex ?: snapshot.currentStepIndex
+            _uiState.update {
+                it.copy(
+                    isTwoPageSpreadActive = false,
+                    activeSpread = null,
+                    spreadSecondaryBitmap = null,
+                    spreadPanelSteps = emptyList(),
+                    currentSpreadStepIndex = 0,
+                    currentPage = targetPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0)),
+                    currentStepIndex = targetStep
+                )
+            }
+            if (targetPage != snapshot.currentPage) {
+                pageLoadJob?.cancel()
+                pageLoadJob = viewModelScope.launch {
+                    loadPageInternal(session, targetPage, targetStep = targetStep)
+                }
+            }
+            return
+        }
+
+        spreadSyncJob?.cancel()
+        spreadSyncJob = viewModelScope.launch {
+            syncSpreadForCurrentPage(
+                session = session,
+                primaryPage = snapshot.currentPage,
+                primaryAnalysis = snapshot.analysis,
+                targetPageStepIndex = snapshot.currentStepIndex
+            )
+        }
+    }
+
+    private suspend fun syncSpreadForCurrentPage(
+        session: OpenedBookSession,
+        primaryPage: Int,
+        primaryAnalysis: PageAnalysisResult?,
+        targetPageStepIndex: Int,
+        landOnLastStep: Boolean = false
+    ) {
+        val snapshot = _uiState.value
+        if (!isLandscapeTwoPageActiveNow(snapshot.twoPageLandscapeEnabled)) {
+            _uiState.update {
+                it.copy(
+                    isTwoPageSpreadActive = false,
+                    activeSpread = null,
+                    spreadSecondaryBitmap = null,
+                    spreadPanelSteps = emptyList(),
+                    currentSpreadStepIndex = 0
+                )
+            }
+            return
+        }
+
+        val spread = SpreadLayoutCalculator.findSpreadForPage(
+            pageIndex = primaryPage,
+            pageCount = session.pageCount,
+            comicType = snapshot.comicType,
+            widePageIndices = widePageIndices
+        )
+        if (spread == null) return
+
+        val secPage = if (spread.primaryPageIndex == primaryPage) {
+            spread.secondaryPageIndex
+        } else {
+            spread.primaryPageIndex
+        }?.takeIf { it != primaryPage && it in 0 until session.pageCount }
+
+        val needHighRes = snapshot.readingMode == ReadingMode.PANEL_BY_PANEL &&
+            session.detectedFormat != ArchiveFormat.PDF
+        val secBmp = if (secPage != null) {
+            try {
+                repository.decodePage(
+                    session = session,
+                    pageIndex = secPage,
+                    targetWidth = viewportWidthPx,
+                    targetHeight = viewportHeightPx,
+                    highRes = needHighRes
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+
+        if (secPage != null && secBmp != null && !secBmp.isRecycled &&
+            SpreadLayoutCalculator.isWideSpreadDimensions(secBmp.width, secBmp.height)
+        ) {
+            // Recompute spread if secondary page turned out to be a wide double-page image
+            widePageIndices.add(secPage)
+            val recomputed = SpreadLayoutCalculator.findSpreadForPage(
+                pageIndex = primaryPage,
+                pageCount = session.pageCount,
+                comicType = snapshot.comicType,
+                widePageIndices = widePageIndices
+            )
+            if (recomputed != null && recomputed != spread) {
+                syncSpreadForCurrentPage(session, primaryPage, primaryAnalysis, targetPageStepIndex, landOnLastStep)
+                return
+            }
+        }
+
+        val spreadSteps: List<SpreadPanelStep> = if (snapshot.readingMode == ReadingMode.PANEL_BY_PANEL) {
+            val primaryPageIdx = spread.primaryPageIndex
+            val secondaryPageIdx = spread.secondaryPageIndex
+            val priAnalysis = when {
+                primaryPageIdx == primaryPage && primaryAnalysis != null -> primaryAnalysis
+                else -> getOrAnalyzePageForSpread(session, primaryPageIdx, snapshot.comicType)
+            }
+            val secAnalysis = when {
+                secondaryPageIdx == null -> null
+                secondaryPageIdx == primaryPage && primaryAnalysis != null -> primaryAnalysis
+                else -> getOrAnalyzePageForSpread(session, secondaryPageIdx, snapshot.comicType, secBmp)
+            }
+            SpreadLayoutCalculator.buildSpreadPanelSteps(spread, priAnalysis, secAnalysis)
+        } else {
+            emptyList()
+        }
+
+        val spreadStepIdx = when {
+            spreadSteps.isEmpty() -> 0
+            landOnLastStep -> spreadSteps.lastIndex
+            else -> SpreadLayoutCalculator.findSpreadStepIndexForPageStep(
+                spreadSteps = spreadSteps,
+                pageIndex = primaryPage,
+                stepIndexOnPage = targetPageStepIndex
+            )
+        }
+
+        _uiState.update {
+            it.copy(
+                isTwoPageSpreadActive = true,
+                activeSpread = spread,
+                spreadSecondaryBitmap = secBmp,
+                spreadPanelSteps = spreadSteps,
+                currentSpreadStepIndex = spreadStepIdx
+            )
+        }
+    }
+
+    private suspend fun getOrAnalyzePageForSpread(
+        session: OpenedBookSession,
+        pageIndex: Int,
+        comicType: ComicType,
+        predecodedBitmap: Bitmap? = null
+    ): PageAnalysisResult? {
+        spreadAnalysisCache[pageIndex]?.takeIf { it.readingDirection == comicType.readingDirection }?.let {
+            return it
+        }
+        val bmp = predecodedBitmap ?: try {
+            repository.decodePage(
+                session = session,
+                pageIndex = pageIndex,
+                targetWidth = viewportWidthPx,
+                targetHeight = viewportHeightPx,
+                highRes = session.detectedFormat != ArchiveFormat.PDF
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        val custom = repository.getCustomPagePanels(session.documentUri, pageIndex)
+        val result = if (!custom.isNullOrEmpty()) {
+            withContext(Dispatchers.Default) {
+                detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, custom, comicType, isCustom = true)
+            }
+        } else {
+            val cached = repository.getCachedDetectedPanels(
+                session.documentUri,
+                session.fileSizeBytes,
+                session.lastModifiedAt,
+                pageIndex
+            )
+            if (!cached.isNullOrEmpty()) {
+                withContext(Dispatchers.Default) {
+                    detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, cached, comicType, isCustom = false)
+                }
+            } else {
+                try {
+                    detector.analyzePage(bmp, pageIndex, comicType, customPanels = null).also { detected ->
+                        repository.saveCachedDetectedPanels(
+                            session.documentUri,
+                            session.fileSizeBytes,
+                            session.lastModifiedAt,
+                            pageIndex,
+                            detected.panels.map { it.bounds }
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, emptyList(), comicType, isCustom = false)
+                }
+            }
+        }
+        spreadAnalysisCache[pageIndex] = result
+        return result
     }
 
     fun requestHighResForZoom(pageIndex: Int) {
@@ -332,6 +570,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     book?.scanContrast ?: ScanEnhancementUtils.DEFAULT_CONTRAST
                 )
 
+                widePageIndices.clear()
+                spreadAnalysisCache.clear()
                 _uiState.update {
                     it.copy(
                         title = book?.title ?: str(R.string.reader_default_title),
@@ -353,7 +593,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         hasCustomCover = book?.hasCustomCover ?: false,
                         scanPreset = initialScanPreset,
                         scanContrast = initialScanContrast,
-                        sharpenedBitmap = null
+                        sharpenedBitmap = null,
+                        fullPageFitMode = prefs.fullPageFitMode,
+                        twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
+                        endOfComicCard = EndOfComicCardState()
                     )
                 }
 
@@ -394,6 +637,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         analysisJob?.cancel()
         highResJob?.cancel()
         sharpenJob?.cancel()
+        spreadSyncJob?.cancel()
+        endOfComicJob?.cancel()
     }
 
     private suspend fun loadPageInternal(
@@ -455,8 +700,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     bitmap = bitmap,
                     adjacentPrevBitmap = refreshedPrev,
                     adjacentNextBitmap = refreshedNext,
-                    isLoading = false
+                    isLoading = false,
+                    endOfComicCard = EndOfComicCardState()
                 )
+            }
+
+            if (SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)) {
+                widePageIndices.add(safePage)
+            } else {
+                widePageIndices.remove(safePage)
             }
 
             trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
@@ -478,6 +730,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 )
             } else {
                 // Full Page mode skips ML panel detection until user switches to Panel Mode
+                syncSpreadForCurrentPage(
+                    session = session,
+                    primaryPage = safePage,
+                    primaryAnalysis = null,
+                    targetPageStepIndex = 0,
+                    landOnLastStep = landOnLastStep
+                )
                 persistProgress(safePage, 0, session.pageCount)
             }
         } catch (e: CancellationException) {
@@ -577,6 +836,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             .coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
         pendingAnalysisStepDelta = 0
 
+        spreadAnalysisCache[pageIndex] = analysis
         _uiState.update {
             it.copy(
                 analysis = analysis,
@@ -587,6 +847,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        syncSpreadForCurrentPage(
+            session = session,
+            primaryPage = pageIndex,
+            primaryAnalysis = analysis,
+            targetPageStepIndex = resolvedStep,
+            landOnLastStep = landOnLastStep
+        )
         persistProgress(pageIndex, resolvedStep, session.pageCount)
     }
 
@@ -658,6 +925,34 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+            if (state.readingMode == ReadingMode.PANEL_BY_PANEL && state.spreadPanelSteps.isNotEmpty()) {
+                if (state.currentSpreadStepIndex + 1 < state.spreadPanelSteps.size) {
+                    val nextSpreadIdx = state.currentSpreadStepIndex + 1
+                    val nextStep = state.spreadPanelSteps[nextSpreadIdx]
+                    _uiState.update {
+                        it.copy(
+                            currentSpreadStepIndex = nextSpreadIdx,
+                            currentStepIndex = nextStep.sourceStepIndex
+                        )
+                    }
+                    schedulePersistProgress(nextStep.sourcePageIndex, nextStep.sourceStepIndex, state.pageCount)
+                    return
+                }
+            }
+            val spreads = SpreadLayoutCalculator.buildSpreads(state.pageCount, state.comicType, widePageIndices)
+            val nextSpread = spreads.getOrNull(state.activeSpread.spreadIndex + 1)
+            if (nextSpread != null) {
+                pageLoadJob?.cancel()
+                pageLoadJob = viewModelScope.launch {
+                    loadPageInternal(session, nextSpread.primaryPageIndex, targetStep = 0)
+                }
+            } else {
+                showEndOfComicCard()
+            }
+            return
+        }
+
         if (state.currentStepIndex + 1 < total) {
             val nextStep = state.currentStepIndex + 1
             _uiState.update { it.copy(currentStepIndex = nextStep) }
@@ -667,6 +962,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             pageLoadJob = viewModelScope.launch {
                 loadPageInternal(session, state.currentPage + 1, targetStep = 0)
             }
+        } else {
+            showEndOfComicCard()
         }
     }
 
@@ -688,6 +985,32 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+            if (state.readingMode == ReadingMode.PANEL_BY_PANEL && state.spreadPanelSteps.isNotEmpty()) {
+                if (state.currentSpreadStepIndex > 0) {
+                    val prevSpreadIdx = state.currentSpreadStepIndex - 1
+                    val prevStep = state.spreadPanelSteps[prevSpreadIdx]
+                    _uiState.update {
+                        it.copy(
+                            currentSpreadStepIndex = prevSpreadIdx,
+                            currentStepIndex = prevStep.sourceStepIndex
+                        )
+                    }
+                    schedulePersistProgress(prevStep.sourcePageIndex, prevStep.sourceStepIndex, state.pageCount)
+                    return
+                }
+            }
+            val spreads = SpreadLayoutCalculator.buildSpreads(state.pageCount, state.comicType, widePageIndices)
+            val prevSpread = spreads.getOrNull(state.activeSpread.spreadIndex - 1)
+            if (prevSpread != null) {
+                pageLoadJob?.cancel()
+                pageLoadJob = viewModelScope.launch {
+                    loadPageInternal(session, prevSpread.primaryPageIndex, landOnLastStep = true)
+                }
+            }
+            return
+        }
+
         if (state.currentStepIndex > 0) {
             val prevStep = state.currentStepIndex - 1
             _uiState.update { it.copy(currentStepIndex = prevStep) }
@@ -704,7 +1027,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
-        if (state.isLoading || state.currentPage + 1 >= state.pageCount) return
+        if (state.isLoading) return
+        if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+            val spreads = SpreadLayoutCalculator.buildSpreads(state.pageCount, state.comicType, widePageIndices)
+            val nextSpread = spreads.getOrNull(state.activeSpread.spreadIndex + 1)
+            if (nextSpread == null) {
+                showEndOfComicCard()
+                return
+            }
+            pageLoadJob?.cancel()
+            pageLoadJob = viewModelScope.launch {
+                loadPageInternal(session, nextSpread.primaryPageIndex, targetStep = 0)
+            }
+            return
+        }
+        if (state.currentPage + 1 >= state.pageCount) {
+            showEndOfComicCard()
+            return
+        }
         pageLoadJob?.cancel()
         pageLoadJob = viewModelScope.launch {
             loadPageInternal(session, state.currentPage + 1, targetStep = 0)
@@ -715,7 +1055,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         noteReadingActivity()
         val state = _uiState.value
         val session = activeSession ?: return
-        if (state.isLoading || state.currentPage <= 0) return
+        if (state.isLoading) return
+        if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+            val spreads = SpreadLayoutCalculator.buildSpreads(state.pageCount, state.comicType, widePageIndices)
+            val prevSpread = spreads.getOrNull(state.activeSpread.spreadIndex - 1) ?: return
+            pageLoadJob?.cancel()
+            pageLoadJob = viewModelScope.launch {
+                loadPageInternal(session, prevSpread.primaryPageIndex, targetStep = 0)
+            }
+            return
+        }
+        if (state.currentPage <= 0) return
         pageLoadJob?.cancel()
         pageLoadJob = viewModelScope.launch {
             loadPageInternal(session, state.currentPage - 1, targetStep = 0)
@@ -992,6 +1342,44 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setKeepScreenOn(enabled: Boolean) {
         _uiState.update { it.copy(keepScreenOn = enabled) }
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
+    }
+
+    fun setFullPageFitMode(mode: FullPageFitMode) {
+        _uiState.update { it.copy(fullPageFitMode = mode) }
+        viewModelScope.launch { repository.setFullPageFitMode(mode) }
+    }
+
+    fun setTwoPageLandscapeEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(twoPageLandscapeEnabled = enabled) }
+        viewModelScope.launch { repository.setTwoPageLandscapeEnabled(enabled) }
+        refreshSpreadStateForCurrentContext()
+    }
+
+    fun dismissEndOfComicCard() {
+        endOfComicJob?.cancel()
+        _uiState.update { it.copy(endOfComicCard = EndOfComicCardState()) }
+    }
+
+    private fun showEndOfComicCard() {
+        val snapshot = _uiState.value
+        val uri = snapshot.documentUri
+        if (uri.isBlank() || snapshot.endOfComicCard.isVisible) return
+        endOfComicJob?.cancel()
+        endOfComicJob = viewModelScope.launch {
+            val books = withContext(Dispatchers.IO) { repository.books.first() }
+            val guides = withContext(Dispatchers.IO) { collectionDao.getAllGuidesOnce() }
+            val steps = withContext(Dispatchers.IO) { collectionDao.getAllGuideStepsOnce() }
+            val links = withContext(Dispatchers.IO) { collectionDao.getAllComicLinksOnce() }
+            val resolved = resolveEndOfComicCardState(
+                currentDocumentUri = uri,
+                fallbackTitle = snapshot.title,
+                libraryBooks = books,
+                guides = guides,
+                steps = steps,
+                links = links
+            )
+            _uiState.update { it.copy(endOfComicCard = resolved) }
+        }
     }
 
     fun getCachedPageThumbnail(pageIndex: Int): Bitmap? {

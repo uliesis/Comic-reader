@@ -90,6 +90,33 @@ enum class LibraryViewMode(
     ALL("All", R.string.view_all)
 }
 
+enum class LibraryDisplayLayout {
+    GRID,
+    LIST
+}
+
+enum class FullPageFitMode(
+    @StringRes val labelRes: Int,
+    @StringRes val shortLabelRes: Int,
+    @StringRes val descriptionRes: Int
+) {
+    FIT_PAGE(
+        labelRes = R.string.reader_fit_page,
+        shortLabelRes = R.string.reader_fit_page_short,
+        descriptionRes = R.string.reader_fit_page_desc
+    ),
+    FIT_WIDTH(
+        labelRes = R.string.reader_fit_width,
+        shortLabelRes = R.string.reader_fit_width_short,
+        descriptionRes = R.string.reader_fit_width_desc
+    ),
+    FIT_HEIGHT(
+        labelRes = R.string.reader_fit_height,
+        shortLabelRes = R.string.reader_fit_height_short,
+        descriptionRes = R.string.reader_fit_height_desc
+    )
+}
+
 @Immutable
 data class NormalizedRect(
     val left: Float,
