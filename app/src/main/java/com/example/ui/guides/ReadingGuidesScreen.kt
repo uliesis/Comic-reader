@@ -106,6 +106,9 @@ fun ReadingGuidesScreen(
     onOpenRenameGuideDialog: (ReadingGuideEntity) -> Unit = {},
     onCloseRenameGuideDialog: () -> Unit = {},
     onRenameGuide: (Long, String) -> Unit = { _, _ -> },
+    onOpenRenamePublisherDialog: (ReadingGuidePublisherNode) -> Unit = {},
+    onCloseRenamePublisherDialog: () -> Unit = {},
+    onRenamePublisher: (RenamingPublisherTarget, String) -> Unit = { _, _ -> },
     onOpenAddStepDialog: (ReadingGuideEntity) -> Unit,
     onCloseAddStepDialog: () -> Unit,
     onAddStepToGuide: (ReadingGuideEntity, String, String, CollectionComicEntity?) -> Unit,
@@ -311,6 +314,16 @@ fun ReadingGuidesScreen(
                                         )
                                     }
                                     IconButton(
+                                        onClick = { onOpenRenamePublisherDialog(pubNode) },
+                                        modifier = Modifier.testTag("publisher_rename_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = stringResource(R.string.cd_rename_publisher),
+                                            tint = colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
                                         onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
                                         modifier = Modifier.testTag("guides_publisher_toggle_button")
                                     ) {
@@ -439,6 +452,14 @@ fun ReadingGuidesScreen(
         )
     }
 
+    state.renamingPublisher?.let { target ->
+        RenamePublisherDialog(
+            target = target,
+            onDismiss = onCloseRenamePublisherDialog,
+            onConfirm = { newName -> onRenamePublisher(target, newName) }
+        )
+    }
+
     state.addStepForGuide?.let { guide ->
         AddGuideStepDialog(
             guide = guide,
@@ -544,16 +565,6 @@ private fun GuideHeaderCard(
                     }
                 }
                 IconButton(
-                    onClick = onRenameGuide,
-                    modifier = Modifier.testTag("guide_rename_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = stringResource(R.string.cd_rename_guide),
-                        tint = colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
                     onClick = onToggleExpand,
                     modifier = Modifier.testTag("guide_expand_toggle_button")
                 ) {
@@ -582,6 +593,16 @@ private fun GuideHeaderCard(
                         imageVector = Icons.Outlined.Add,
                         contentDescription = stringResource(R.string.cd_add_step),
                         tint = colorScheme.primary
+                    )
+                }
+                IconButton(
+                    onClick = onRenameGuide,
+                    modifier = Modifier.testTag("guide_rename_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.cd_rename_guide),
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
@@ -967,6 +988,82 @@ private fun RenameGuideDialog(
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("cancel_rename_guide_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun RenamePublisherDialog(
+    target: RenamingPublisherTarget,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember(target.publisherKey, target.currentName) { mutableStateOf(target.currentName) }
+    var showEmptyError by remember(target.publisherKey) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { ProvideAppLocale { Text(stringResource(R.string.guides_rename_publisher_dialog_title)) } },
+        text = {
+            ProvideAppLocale {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            if (it.trim().isNotEmpty()) {
+                                showEmptyError = false
+                            }
+                        },
+                        label = { Text(stringResource(R.string.guides_rename_publisher_label)) },
+                        placeholder = if (target.isNoPublisher) {
+                            { Text(stringResource(R.string.collection_no_publisher)) }
+                        } else {
+                            null
+                        },
+                        isError = showEmptyError,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rename_publisher_name_input")
+                    )
+                    if (showEmptyError) {
+                        Text(
+                            text = stringResource(R.string.guides_rename_publisher_empty_error),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("rename_publisher_empty_error")
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            ProvideAppLocale {
+                Button(
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) {
+                            showEmptyError = true
+                        } else {
+                            onConfirm(trimmed)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_rename_publisher_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            }
+        },
+        dismissButton = {
+            ProvideAppLocale {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("cancel_rename_publisher_button")
                 ) {
                     Text(stringResource(R.string.action_cancel))
                 }

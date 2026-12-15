@@ -3,6 +3,7 @@ package com.example.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -16,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -98,9 +100,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -192,6 +196,14 @@ fun ReaderScreen(
     var showHud by remember { mutableStateOf(true) }
     var showReaderSettings by remember { mutableStateOf(false) }
     var showThumbnailSelector by remember { mutableStateOf(false) }
+    var showPortraitOnlyNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showPortraitOnlyNotice) {
+        if (showPortraitOnlyNotice) {
+            delay(2400)
+            showPortraitOnlyNotice = false
+        }
+    }
 
     // Automatically hide the HUD menu whenever exiting panel edit mode (Close, Save, or Back)
     var wasEditingPanels by remember { mutableStateOf(state.isEditingPanels) }
@@ -276,8 +288,9 @@ fun ReaderScreen(
     }
 
     val colorScheme = MaterialTheme.colorScheme
+    val configuration = LocalConfiguration.current
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
@@ -292,6 +305,13 @@ fun ReaderScreen(
                 }
             }
     ) {
+        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            maxWidth > maxHeight
+        LaunchedEffect(isLandscape) {
+            if (!isLandscape) {
+                showPortraitOnlyNotice = false
+            }
+        }
         val bmp = state.bitmap
         when {
             state.errorMessage != null -> {
@@ -491,10 +511,17 @@ fun ReaderScreen(
                             )
                         }
 
-                        // Edit Panels icon (exclusive to Panel-by-Panel mode)
+                        // Edit Panels icon (exclusive to Panel-by-Panel mode; portrait orientation only)
                         if (state.readingMode == ReadingMode.PANEL_BY_PANEL && bmp != null && !bmp.isRecycled) {
                             IconButton(
-                                onClick = onEnterPanelEditMode,
+                                onClick = {
+                                    if (isLandscape) {
+                                        showPortraitOnlyNotice = true
+                                    } else {
+                                        showPortraitOnlyNotice = false
+                                        onEnterPanelEditMode()
+                                    }
+                                },
                                 modifier = Modifier.testTag("enter_panel_edit_button")
                             ) {
                                 Icon(
@@ -727,6 +754,47 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
+        }
+
+        val portraitOnlyNoticeModifier = Modifier
+            .align(Alignment.BottomCenter)
+            .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+            .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+        val portraitOnlyNoticeContent: @Composable () -> Unit = {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colorScheme.inverseSurface,
+                contentColor = colorScheme.inverseOnSurface,
+                shadowElevation = if (state.eInkMode) 0.dp else 6.dp,
+                border = if (state.eInkMode) BorderStroke(1.dp, colorScheme.outline) else null,
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("reader_portrait_only_notice")
+            ) {
+                Text(
+                    text = stringResource(R.string.reader_edit_panels_portrait_only),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.inverseOnSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+        if (state.eInkMode) {
+            if (showPortraitOnlyNotice) {
+                Box(modifier = portraitOnlyNoticeModifier) {
+                    portraitOnlyNoticeContent()
+                }
+            }
+        } else {
+            AnimatedVisibility(
+                visible = showPortraitOnlyNotice,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = portraitOnlyNoticeModifier
+            ) {
+                portraitOnlyNoticeContent()
             }
         }
 

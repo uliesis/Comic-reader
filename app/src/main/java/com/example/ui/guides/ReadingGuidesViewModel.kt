@@ -48,6 +48,13 @@ data class ReadingGuidePublisherNode(
 )
 
 @Immutable
+data class RenamingPublisherTarget(
+    val publisherKey: String,
+    val currentName: String,
+    val isNoPublisher: Boolean = false
+)
+
+@Immutable
 data class ReadingGuidesUiState(
     val publisherTree: List<ReadingGuidePublisherNode> = emptyList(),
     val stepsFilter: GuideStepsFilter = GuideStepsFilter.UNREAD,
@@ -57,6 +64,7 @@ data class ReadingGuidesUiState(
     val editingComic: CollectionComicEntity? = null,
     val showCreateGuideDialog: Boolean = false,
     val renamingGuide: ReadingGuideEntity? = null,
+    val renamingPublisher: RenamingPublisherTarget? = null,
     val addStepForGuide: ReadingGuideEntity? = null,
     val relinkingStep: ReadingGuideStepEntity? = null,
     val availableLibraryBooks: List<ComicBookEntity> = emptyList(),
@@ -82,6 +90,7 @@ class ReadingGuidesViewModel(
     private val editingComicId = MutableStateFlow<Long?>(null)
     private val showCreateGuideDialog = MutableStateFlow(false)
     private val renamingGuideId = MutableStateFlow<Long?>(null)
+    private val renamingPublisherTarget = MutableStateFlow<RenamingPublisherTarget?>(null)
     private val addStepGuideId = MutableStateFlow<Long?>(null)
     private val relinkingStepState = MutableStateFlow<ReadingGuideStepEntity?>(null)
     private val availableBooksForRelink = MutableStateFlow<List<ComicBookEntity>>(emptyList())
@@ -119,6 +128,7 @@ class ReadingGuidesViewModel(
         val editId: Long?,
         val showCreate: Boolean,
         val renameGuideId: Long?,
+        val renamePublisher: RenamingPublisherTarget?,
         val addGuideId: Long?,
         val relinkingStep: ReadingGuideStepEntity?,
         val availableBooks: List<ComicBookEntity>,
@@ -129,14 +139,16 @@ class ReadingGuidesViewModel(
         combine(editingComicId, showCreateGuideDialog, renamingGuideId, addStepGuideId) { a, b, c, d ->
             GuideModalIds(editId = a, showCreate = b, renameGuideId = c, addGuideId = d)
         },
+        renamingPublisherTarget,
         relinkingStepState,
         availableBooksForRelink,
         statusMessage
-    ) { modals, relinkStep, books, msg ->
+    ) { modals, renamePub, relinkStep, books, msg ->
         GuideDialogState(
             editId = modals.editId,
             showCreate = modals.showCreate,
             renameGuideId = modals.renameGuideId,
+            renamePublisher = renamePub,
             addGuideId = modals.addGuideId,
             relinkingStep = relinkStep,
             availableBooks = books,
@@ -173,6 +185,7 @@ class ReadingGuidesViewModel(
             editingComic = editingComic,
             showCreateGuideDialog = dialogs.showCreate,
             renamingGuide = renamingGuide,
+            renamingPublisher = dialogs.renamePublisher,
             addStepForGuide = addStepGuide,
             relinkingStep = dialogs.relinkingStep,
             availableLibraryBooks = dialogs.availableBooks,
@@ -358,6 +371,41 @@ class ReadingGuidesViewModel(
             if (repository.renameGuide(guideId, cleanName)) {
                 renamingGuideId.value = null
                 statusMessage.value = str(R.string.msg_guide_renamed, cleanName)
+            }
+        }
+    }
+
+    fun openRenamePublisherDialog(publisherNode: ReadingGuidePublisherNode) {
+        renamingPublisherTarget.value = RenamingPublisherTarget(
+            publisherKey = publisherNode.publisherKey,
+            currentName = if (publisherNode.isNoPublisher) "" else publisherNode.publisherName,
+            isNoPublisher = publisherNode.isNoPublisher
+        )
+    }
+
+    fun closeRenamePublisherDialog() {
+        renamingPublisherTarget.value = null
+    }
+
+    fun renamePublisher(target: RenamingPublisherTarget, newName: String) {
+        val cleanNew = newName.trim()
+        if (cleanNew.isEmpty()) return
+        viewModelScope.launch {
+            val updated = repository.renamePublisher(
+                oldPublisher = target.currentName,
+                isNoPublisher = target.isNoPublisher,
+                newPublisher = cleanNew
+            )
+            if (updated) {
+                val newKey = cleanNew.lowercase()
+                collapsedPublisherKeys.update { current ->
+                    val next = current.toMutableSet()
+                    val wasCollapsed = next.remove(target.publisherKey)
+                    if (wasCollapsed) next.add(newKey) else next.remove(newKey)
+                    next
+                }
+                renamingPublisherTarget.value = null
+                statusMessage.value = str(R.string.msg_publisher_renamed, cleanNew)
             }
         }
     }

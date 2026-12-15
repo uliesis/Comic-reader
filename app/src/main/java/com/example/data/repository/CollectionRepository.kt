@@ -395,6 +395,21 @@ class CollectionRepository(
         return true
     }
 
+    suspend fun renamePublisher(
+        oldPublisher: String,
+        isNoPublisher: Boolean,
+        newPublisher: String
+    ): Boolean {
+        val cleanNew = newPublisher.trim()
+        if (cleanNew.isEmpty()) return false
+        return dao.renamePublisherTransactional(
+            oldPublisher = oldPublisher,
+            isNoPublisher = isNoPublisher,
+            newPublisher = cleanNew,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
     suspend fun deleteGuide(guideId: Long) {
         dao.deleteGuideById(guideId)
     }

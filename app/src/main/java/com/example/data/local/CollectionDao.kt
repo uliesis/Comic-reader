@@ -145,6 +145,27 @@ interface CollectionDao {
     @Query("UPDATE reading_guides SET name = :newName, updatedAt = :nowMs WHERE id = :guideId")
     suspend fun renameGuide(guideId: Long, newName: String, nowMs: Long)
 
+    @Query("UPDATE reading_guides SET publisher = :newPublisher, updatedAt = :nowMs WHERE id = :guideId")
+    suspend fun updateGuidePublisher(guideId: Long, newPublisher: String, nowMs: Long)
+
+    @Query(
+        """
+        UPDATE reading_guide_steps
+        SET publisher = :newPublisher, updatedAt = :nowMs
+        WHERE guideId = :guideId
+          AND (TRIM(publisher) = '' OR LOWER(TRIM(publisher)) = LOWER(TRIM(:oldPublisher)))
+        """
+    )
+    suspend fun updateGuideStepsPublisherForGuide(
+        guideId: Long,
+        oldPublisher: String,
+        newPublisher: String,
+        nowMs: Long
+    )
+
+    @Query("UPDATE collection_comics SET publisher = :newPublisher, updatedAt = :nowMs WHERE id = :comicId")
+    suspend fun updateCollectionComicPublisher(comicId: Long, newPublisher: String, nowMs: Long)
+
     @Query("UPDATE reading_guides SET updatedAt = :nowMs WHERE id = :guideId")
     suspend fun touchGuideUpdatedAt(guideId: Long, nowMs: Long)
 
@@ -1134,6 +1155,64 @@ interface CollectionDao {
             alreadyInGuideCount = alreadyTitles.size,
             alreadyInGuideTitles = alreadyTitles
         )
+    }
+
+    @Transaction
+    suspend fun renamePublisherTransactional(
+        oldPublisher: String,
+        isNoPublisher: Boolean,
+        newPublisher: String,
+        nowMs: Long
+    ): Boolean {
+        val cleanNew = newPublisher.trim()
+        if (cleanNew.isEmpty()) return false
+        val cleanOld = oldPublisher.trim()
+
+        val allGuides = getAllGuidesOnce()
+        val matchingGuides = allGuides.filter { guide ->
+            if (isNoPublisher) guide.publisher.isBlank()
+            else guide.publisher.trim().equals(cleanOld, ignoreCase = true)
+        }
+        if (matchingGuides.isEmpty()) return false
+
+        val matchingGuideIds = matchingGuides.mapTo(HashSet()) { it.id }
+        val affectedComicIds = HashSet<Long>()
+        val stepMatchOld = if (isNoPublisher) "" else cleanOld
+
+        for (guide in matchingGuides) {
+            updateGuidePublisher(guide.id, cleanNew, nowMs)
+            updateGuideStepsPublisherForGuide(
+                guideId = guide.id,
+                oldPublisher = stepMatchOld,
+                newPublisher = cleanNew,
+                nowMs = nowMs
+            )
+            val steps = getStepsForGuideOnce(guide.id)
+            for (step in steps) {
+                step.linkedComicId?.let { affectedComicIds.add(it) }
+            }
+        }
+
+        val links = getAllComicLinksOnce()
+        for (link in links) {
+            if (link.guideId in matchingGuideIds) {
+                link.collectionComicId?.let { affectedComicIds.add(it) }
+            }
+        }
+
+        val allComics = getAllComicsOnce()
+        for (comic in allComics) {
+            val shouldUpdate = if (isNoPublisher) {
+                comic.id in affectedComicIds && comic.publisher.isBlank()
+            } else {
+                comic.publisher.trim().equals(cleanOld, ignoreCase = true) ||
+                    (comic.id in affectedComicIds && comic.publisher.isBlank())
+            }
+            if (shouldUpdate) {
+                updateCollectionComicPublisher(comic.id, cleanNew, nowMs)
+            }
+        }
+        return true
     }
 }
 

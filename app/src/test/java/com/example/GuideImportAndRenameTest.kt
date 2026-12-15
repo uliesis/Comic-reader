@@ -41,10 +41,13 @@ import com.example.ui.guides.ReadingGuidePublisherNode
 import com.example.ui.guides.ReadingGuidesScreen
 import com.example.ui.guides.ReadingGuidesUiState
 import com.example.ui.guides.ReadingGuidesViewModel
+import com.example.ui.guides.RenamingPublisherTarget
 import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.LibraryDisplayItem
+import com.example.ui.library.groupLibraryItemsByPublisherAndGuide
 import com.example.ui.library.groupLibraryItemsByReadingGuides
 import com.example.ui.theme.PanelFlowTheme
+import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -448,7 +451,12 @@ class GuideImportAndRenameTest {
         composeRule.waitForIdle()
         val renameBounds = composeRule.onNodeWithTag("guide_rename_button").getUnclippedBoundsInRoot()
         val expandBounds = composeRule.onNodeWithTag("guide_expand_toggle_button").getUnclippedBoundsInRoot()
-        assertTrue(renameBounds.right <= expandBounds.left + 1.dp)
+        val addStepBounds = composeRule.onNodeWithTag("guide_add_step_button").getUnclippedBoundsInRoot()
+        val deleteBounds = composeRule.onNodeWithTag("guide_delete_button").getUnclippedBoundsInRoot()
+        // Guide rename pencil moved down to bottom action row with Add (+) and Delete (trash), below top expand toggle
+        assertTrue(renameBounds.top >= expandBounds.bottom - 2.dp)
+        assertTrue(abs((renameBounds.top - addStepBounds.top).value) < 4f)
+        assertTrue(abs((renameBounds.top - deleteBounds.top).value) < 4f)
 
         composeRule.onNodeWithTag("guide_rename_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -479,5 +487,226 @@ class GuideImportAndRenameTest {
 
         assertEquals(42L, savedId)
         assertEquals("Renamed Guide Order", savedName)
+    }
+
+    @Test
+    fun readingGuidesScreen_renamePublisherButton_leftOfArrow_validatesEmptyCancelsAndSaves() {
+        val guide = ReadingGuideEntity(id = 42L, name = "Original Guide", publisher = "DC Comics")
+        var uiState by mutableStateOf(
+            ReadingGuidesUiState(
+                publisherTree = listOf(
+                    ReadingGuidePublisherNode(
+                        publisherKey = "dc comics",
+                        publisherName = "DC Comics",
+                        guides = listOf(
+                            ReadingGuideNode(
+                                guide = guide,
+                                allSteps = emptyList<ReadingGuideStepEntity>(),
+                                visibleSteps = emptyList(),
+                                totalSteps = 0,
+                                readStepsCount = 0,
+                                isCompleted = false,
+                                isExpanded = false,
+                                showingReadStepsForGuide = false
+                            )
+                        ),
+                        isExpanded = false
+                    )
+                ),
+                totalGuidesCount = 1
+            )
+        )
+        var savedTarget: RenamingPublisherTarget? = null
+        var savedPublisher: String? = null
+
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.ENGLISH) {
+                PanelFlowTheme {
+                    ReadingGuidesScreen(
+                        state = uiState,
+                        onBack = {},
+                        onOpenCollection = {},
+                        onStepsFilterChange = {},
+                        onTogglePublisherExpanded = {},
+                        onToggleGuideExpanded = {},
+                        onExpandAll = {},
+                        onCollapseAll = {},
+                        onToggleShowReadStepsForGuide = {},
+                        onToggleStepRead = {},
+                        onToggleStepReading = {},
+                        onMoveStepUp = { _, _ -> },
+                        onMoveStepDown = { _, _ -> },
+                        onOpenStepEditor = {},
+                        onCloseComicEditor = {},
+                        onSaveEditedComic = { _, _, _, _, _, _, _, _ -> },
+                        onDeleteEditedComic = {},
+                        onOpenCreateGuideDialog = {},
+                        onCloseCreateGuideDialog = {},
+                        onCreateManualGuide = { _, _, _ -> },
+                        onOpenRenamePublisherDialog = { pub ->
+                            uiState = uiState.copy(
+                                renamingPublisher = RenamingPublisherTarget(
+                                    publisherKey = pub.publisherKey,
+                                    currentName = pub.publisherName,
+                                    isNoPublisher = pub.isNoPublisher
+                                )
+                            )
+                        },
+                        onCloseRenamePublisherDialog = { uiState = uiState.copy(renamingPublisher = null) },
+                        onRenamePublisher = { target, newName ->
+                            savedTarget = target
+                            savedPublisher = newName
+                            uiState = uiState.copy(renamingPublisher = null)
+                        },
+                        onOpenAddStepDialog = {},
+                        onCloseAddStepDialog = {},
+                        onAddStepToGuide = { _, _, _, _ -> },
+                        onDeleteGuide = {},
+                        onDeleteStep = {},
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val pubRenameBounds = composeRule.onNodeWithTag("publisher_rename_button").getUnclippedBoundsInRoot()
+        val pubToggleBounds = composeRule.onNodeWithTag("guides_publisher_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue(pubRenameBounds.right <= pubToggleBounds.left + 1.dp)
+        assertTrue(abs((pubRenameBounds.top - pubToggleBounds.top).value) < 4f)
+
+        composeRule.onNodeWithTag("publisher_rename_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_publisher_name_input")
+            .assertIsDisplayed()
+            .assertTextContains("DC Comics")
+
+        // Spaces-only name refuses to save and shows inline error
+        composeRule.onNodeWithTag("rename_publisher_name_input").performTextClearance()
+        composeRule.onNodeWithTag("rename_publisher_name_input").performTextInput("   ")
+        composeRule.onNodeWithTag("confirm_rename_publisher_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_publisher_empty_error").assertIsDisplayed()
+        assertNull(savedPublisher)
+
+        // Cancel closes without saving
+        composeRule.onNodeWithTag("cancel_rename_publisher_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag("rename_publisher_name_input").fetchSemanticsNodes().isEmpty())
+        assertNull(savedPublisher)
+
+        // Re-open, type valid publisher name, and save
+        composeRule.onNodeWithTag("publisher_rename_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_publisher_name_input").performTextClearance()
+        composeRule.onNodeWithTag("rename_publisher_name_input").performTextInput("DC Universe")
+        composeRule.onNodeWithTag("confirm_rename_publisher_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("dc comics", savedTarget?.publisherKey)
+        assertEquals("DC Universe", savedPublisher)
+    }
+
+    @Test
+    fun renamePublisher_updatesGuidesTrackingAndLibraryWithoutLosingGuidesStepsLinksOrProgress() = runBlocking {
+        val series = sampleSeries()
+        val issues = sampleIssues()
+        val docUri1 = "content://book/batman_01.cbz"
+        val docUri2 = "content://book/batman_02.cbz"
+
+        val importResult = repository.importRemoteIssues(
+            series = series,
+            issues = issues,
+            createGuide = true,
+            matchesByIssueId = mapOf(
+                "${series.externalId}-1" to docUri1,
+                "${series.externalId}-2" to docUri2
+            )
+        )
+        val guideId = importResult.createdGuideId!!
+        val initialSteps = db.collectionDao().getStepsForGuideOnce(guideId)
+        assertEquals(2, initialSteps.size)
+
+        // Mark step 1 as read and step 2 as reading with progress, plus an unlinked comic of same publisher
+        repository.toggleStepRead(initialSteps[0].id, markAsRead = true)
+        db.collectionDao().markStepReadingStarted(docUri2, currentPage = 11, pageCount = 28, nowMs = 2_000L)
+        repository.addManualComic(
+            title = "Superman Special",
+            issueNumber = "1",
+            publisher = "DC Comics",
+            seriesName = "Superman",
+            format = com.example.model.CollectionFormat.DIGITAL,
+            status = com.example.model.CollectionStatus.LO_QUIERO,
+            customCoverUrl = null
+        )
+
+        val renamed = repository.renamePublisher(
+            oldPublisher = "DC Comics",
+            isNoPublisher = false,
+            newPublisher = "DC Universe"
+        )
+        assertTrue(renamed)
+
+        val guides = repository.allGuides.first()
+        val steps = repository.allGuideSteps.first()
+        val comics = repository.allComics.first()
+        val links = repository.allComicLinks.first()
+
+        // 1. Guides reflects new publisher and keeps guide, steps, links, and progress
+        val (guidesTree, _) = ReadingGuidesViewModel.buildGuidesTree(
+            guides = guides,
+            steps = steps,
+            stepsFilter = GuideStepsFilter.ALL
+        )
+        assertEquals(1, guidesTree.size)
+        val pubNode = guidesTree.single()
+        assertEquals("DC Universe", pubNode.publisherName)
+        val guideNode = pubNode.guides.single()
+        assertEquals(2, guideNode.totalSteps)
+        assertEquals(1, guideNode.readStepsCount)
+        assertTrue(guideNode.allSteps[0].isRead)
+        assertTrue(guideNode.allSteps[1].isReading)
+        assertEquals(11, guideNode.allSteps[1].currentPage)
+        assertEquals(28, guideNode.allSteps[1].pageCount)
+
+        // 2. Tracking / Collection updates both guide-linked and unlinked comics to new publisher
+        val collectionTree = CollectionViewModel.buildCollectionTree(
+            comics = comics,
+            guides = guides,
+            steps = steps,
+            readFilter = CollectionReadFilter.ALL
+        )
+        assertEquals(1, collectionTree.size)
+        assertEquals("DC Universe", collectionTree.single().publisherName)
+        assertEquals(3, collectionTree.single().totalComicsCount)
+
+        // 3. Library hierarchy & guide sections reflect new publisher name and preserve linked books
+        val localBook = ComicBookEntity(
+            documentUri = docUri2,
+            folderUri = "content://folder/dc",
+            fileName = "Batman 02.cbz",
+            title = "Batman 02",
+            format = "CBZ",
+            fileSizeBytes = 1024L,
+            pageCount = 28,
+            currentPage = 11
+        )
+        val hierarchy = groupLibraryItemsByPublisherAndGuide(
+            filteredBooks = listOf(localBook),
+            guides = guides,
+            steps = steps,
+            links = links
+        )
+        assertEquals(1, hierarchy.publisherGroups.size)
+        assertEquals("DC Universe", hierarchy.publisherGroups.single().publisherName)
+        assertEquals(1, hierarchy.publisherGroups.single().totalBooksCount)
+
+        val legacySections = groupLibraryItemsByReadingGuides(
+            items = listOf(LibraryDisplayItem.BookItem(localBook)),
+            guides = guides,
+            steps = steps,
+            links = links
+        )
+        assertEquals("DC Universe - Batman", legacySections.single().title)
     }
 }

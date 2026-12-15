@@ -1002,6 +1002,12 @@
     <string name="cd_rename_guide">Editar nombre de la guía</string>
     <string name="guides_rename_dialog_title">Editar nombre de la guía</string>
     <string name="guides_rename_empty_error">El nombre de la guía no puede estar vacío.</string>
+    <string name="cd_rename_publisher">Editar nombre de la editorial</string>
+    <string name="guides_rename_publisher_dialog_title">Editar nombre de la editorial</string>
+    <string name="guides_rename_publisher_label">Nombre de la editorial</string>
+    <string name="guides_rename_publisher_empty_error">El nombre de la editorial no puede estar vacío.</string>
+    <string name="msg_publisher_renamed">Editorial renombrada a \"%1$s\"</string>
+    <string name="reader_edit_panels_portrait_only">Gira el dispositivo a vertical para editar las viñetas.</string>
 
     <!-- Detalle del cómic: Buscar en Comic Vine -->
     <string name="detail_search_comic_vine">Buscar información en Comic Vine</string>

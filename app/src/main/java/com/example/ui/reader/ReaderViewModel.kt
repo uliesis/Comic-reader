@@ -1506,6 +1506,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (state.readingMode != ReadingMode.PANEL_BY_PANEL || state.bitmap == null || state.isLoading) {
             return
         }
+        if (viewportWidthPx > 0 && viewportHeightPx > 0 && viewportWidthPx > viewportHeightPx) {
+            _uiState.update {
+                it.copy(directionToastMessage = str(R.string.reader_edit_panels_portrait_only))
+            }
+            return
+        }
         val basePanels = state.analysis?.panels
             ?.map { it.bounds.clamped() }
             ?.takeIf { it.isNotEmpty() }
