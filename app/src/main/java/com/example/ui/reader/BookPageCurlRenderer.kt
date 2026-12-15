@@ -878,25 +878,53 @@ private fun drawSpreadVisualInBox(
 
 private fun drawSpreadBacksideForFlap(
     canvas: Canvas,
-    destVisual: SpreadCurlVisual,
-    useLeftSide: Boolean,
+    destVisual: SpreadCurlVisual?,
+    fallbackTurningVisual: SpreadCurlVisual?,
+    destSideIsLeft: Boolean,
     boxW: Float,
     boxH: Float,
     flapEdgeX: Float,
-    anchorToFlapEdge: Boolean,
     buffers: BookCurlScratchBuffers,
     paint: Paint
 ) {
-    if (!anchorToFlapEdge) {
-        drawSpreadVisualInBox(
+    if (destVisual == null) {
+        // Graceful fallback if adjacent spread is not yet decoded during a fast finger drag:
+        // render mirrored & attenuated ink of the turning page over warm paper so flap is never blank.
+        val fallbackBmp = if (destSideIsLeft) {
+            fallbackTurningVisual?.rightBitmap?.takeIf { !it.isRecycled }
+                ?: fallbackTurningVisual?.referenceBitmap
+        } else {
+            fallbackTurningVisual?.leftBitmap?.takeIf { !it.isRecycled }
+                ?: fallbackTurningVisual?.referenceBitmap
+        } ?: return
+
+        val fallbackMetrics = computeSpreadBoxMetrics(fallbackTurningVisual ?: return, boxW, boxH) ?: return
+        val halfW = fallbackMetrics.width * 0.5f
+        val spineX = fallbackMetrics.left + halfW
+        val bW = fallbackBmp.width.toFloat().coerceAtLeast(1f)
+        val bH = fallbackBmp.height.toFloat().coerceAtLeast(1f)
+        val scale = min(halfW / bW, fallbackMetrics.height / bH)
+        val drawW = bW * scale
+        val drawH = bH * scale
+        val drawTop = fallbackMetrics.top + (fallbackMetrics.height - drawH) * 0.5f
+        val drawLeft = if (destSideIsLeft) {
+            flapEdgeX.coerceAtLeast(spineX - drawW)
+        } else {
+            flapEdgeX.coerceAtMost(spineX + drawW) - drawW
+        }
+
+        buffers.reflectedInkPaint.alpha = (BOOK_BACKSIDE_INK_ALPHA * 255f).roundToInt().coerceIn(0, 255)
+        nativeDrawMirroredHalf(
             canvas = canvas,
-            visual = destVisual,
-            boxW = boxW,
-            boxH = boxH,
+            bitmap = fallbackBmp,
+            srcIsLeftHalf = !destSideIsLeft,
+            isWideSinglePage = fallbackTurningVisual.isWideSinglePage,
+            drawLeft = drawLeft,
+            drawTop = drawTop,
+            drawW = drawW,
+            drawH = drawH,
             buffers = buffers,
-            paint = paint,
-            drawSpineGutter = false,
-            gutterWidthPx = 0f
+            paint = buffers.reflectedInkPaint
         )
         return
     }
@@ -909,7 +937,7 @@ private fun drawSpreadBacksideForFlap(
     if (destVisual.isWideSinglePage) {
         val wideBmp = destVisual.referenceBitmap ?: return
         val halfSrcW = (wideBmp.width / 2).coerceAtLeast(1)
-        if (useLeftSide) {
+        if (destSideIsLeft) {
             buffers.srcRect.set(0, 0, halfSrcW, wideBmp.height)
             val drawLeft = flapEdgeX.coerceAtLeast(destMetrics.left)
             buffers.dstRect.set(
@@ -933,7 +961,7 @@ private fun drawSpreadBacksideForFlap(
         return
     }
 
-    val targetBmp = if (useLeftSide) {
+    val targetBmp = if (destSideIsLeft) {
         destVisual.leftBitmap?.takeIf { !it.isRecycled }
     } else {
         destVisual.rightBitmap?.takeIf { !it.isRecycled }
@@ -946,7 +974,7 @@ private fun drawSpreadBacksideForFlap(
     val drawH = bH * scale
     val drawTop = destMetrics.top + (destMetrics.height - drawH) * 0.5f
 
-    val drawLeft = if (useLeftSide) {
+    val drawLeft = if (destSideIsLeft) {
         flapEdgeX.coerceAtLeast(destSpineX - drawW)
     } else {
         val drawRight = flapEdgeX.coerceAtMost(destSpineX + drawW)
@@ -958,9 +986,42 @@ private fun drawSpreadBacksideForFlap(
     canvas.drawBitmap(targetBmp, buffers.srcRect, buffers.dstRect, paint)
 }
 
+private fun nativeDrawMirroredHalf(
+    canvas: Canvas,
+    bitmap: Bitmap,
+    srcIsLeftHalf: Boolean,
+    isWideSinglePage: Boolean,
+    drawLeft: Float,
+    drawTop: Float,
+    drawW: Float,
+    drawH: Float,
+    buffers: BookCurlScratchBuffers,
+    paint: Paint
+) {
+    if (bitmap.isRecycled) return
+    val halfSrcW = (bitmap.width / 2).coerceAtLeast(1)
+    if (isWideSinglePage) {
+        if (srcIsLeftHalf) {
+            buffers.srcRect.set(0, 0, halfSrcW, bitmap.height)
+        } else {
+            buffers.srcRect.set(halfSrcW, 0, bitmap.width, bitmap.height)
+        }
+    } else {
+        buffers.srcRect.set(0, 0, bitmap.width, bitmap.height)
+    }
+    canvas.save()
+    val pivotX = drawLeft + drawW * 0.5f
+    canvas.scale(-1f, 1f, pivotX, drawTop)
+    buffers.dstRect.set(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+    canvas.drawBitmap(bitmap, buffers.srcRect, buffers.dstRect, paint)
+    canvas.restore()
+}
+
 /**
  * Draws the realistic semi-rigid book page-turn curl over a 2-page landscape spread.
- * Preserves both left and right pages of each spread with opaque destination backside and soft drop shadow.
+ * Only the active half-page leaf turns around the center spine while the opposite page of the spread
+ * stays stationary until covered progressively by the opaque, softly shaded backside revealing the
+ * destination page across the full half-page leaf width.
  */
 fun DrawScope.drawRealisticBookSpreadCurl(
     buffers: BookCurlScratchBuffers,
@@ -979,8 +1040,14 @@ fun DrawScope.drawRealisticBookSpreadCurl(
     val validTurning = turningVisual?.takeIf { it.hasValidBitmap() }
     val validUnderneath = underneathVisual?.takeIf { it.hasValidBitmap() }
     val validLive = liveVisual.takeIf { it.hasValidBitmap() }
-    val refVisual = validTurning ?: validUnderneath ?: validLive ?: return
+
+    val isAdvancingTurn = (movingRightToLeft == turningOnLeftSide)
+    val beforeSpread = if (isAdvancingTurn) validTurning else validUnderneath
+    val afterSpread = if (isAdvancingTurn) validUnderneath else validTurning
+
+    val refVisual = beforeSpread ?: afterSpread ?: validLive ?: return
     val refMetrics = computeSpreadBoxMetrics(refVisual, boxW, boxH) ?: return
+    val afterMetrics = afterSpread?.let { computeSpreadBoxMetrics(it, boxW, boxH) }
 
     buffers.bgMaskPaint.color = backgroundColor.toArgb()
 
@@ -990,41 +1057,53 @@ fun DrawScope.drawRealisticBookSpreadCurl(
     val pageTop = refMetrics.top
     val pageRight = pageLeft + pageW
     val pageBottom = pageTop + pageH
+    val halfW = (pageW * 0.5f).coerceAtLeast(1f)
+    val spineX = pageLeft + halfW
 
     val p = progress.coerceIn(0f, 1f)
     val smoothP = p * p * (3f - 2f * p)
-    val sweepT = (p * 0.65f + smoothP * 0.35f).coerceIn(0f, 1f)
+    val sweepT = (p * 0.55f + smoothP * 0.45f).coerceIn(0f, 1f)
     val liftSin = sin(p * PI.toFloat()).coerceIn(0f, 1f)
-    val liftEnvelope = liftSin.pow(1.6f).coerceIn(0f, 1f)
+    val liftEnvelope = liftSin.pow(1.4f).coerceIn(0f, 1f)
+
+    // Phase 1 (0..0.65): peel the turning half-page leaf from outer edge toward the center spine
+    // Phase 2 (0.65..1.0): hinge at the spine and unfold/settle the full half-width leaf flat onto the destination half
+    val peelEndT = 0.65f
+    val peelT = (sweepT / peelEndT).coerceIn(0f, 1f)
+    val settleT = ((sweepT - peelEndT) / (1f - peelEndT)).coerceIn(0f, 1f)
 
     val stiffness = BOOK_PAGE_STIFFNESS.coerceIn(0f, 1f)
     val radiusRatio = BOOK_CURL_RADIUS_RATIO.coerceIn(0.35f, 0.50f)
-    val curveRadius = pageW * radiusRatio
+    val curveRadius = halfW * radiusRatio
 
     val offsetBias = ((grabYFraction.coerceIn(0.08f, 0.92f) - 0.5f) * 2f).coerceIn(-0.84f, 0.84f)
-    val maxHalfSlant = min(pageW * 0.11f, pageH * 0.10f) * (1.12f - 0.35f * stiffness)
-    val halfSlant = maxHalfSlant * offsetBias * liftEnvelope
+    val maxHalfSlant = min(halfW * 0.14f, pageH * 0.08f) * (1.12f - 0.35f * stiffness)
+    val activeSlantFactor = liftEnvelope * (1f - settleT)
+    val halfSlant = maxHalfSlant * offsetBias * activeSlantFactor
 
     val foldMidX: Float
     val topX: Float
     val bottomX: Float
     if (movingRightToLeft) {
-        foldMidX = pageRight - sweepT * pageW
-        topX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
-        bottomX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
+        foldMidX = pageRight - peelT * halfW
+        topX = (foldMidX + halfSlant).coerceIn(spineX, pageRight)
+        bottomX = (foldMidX - halfSlant).coerceIn(spineX, pageRight)
     } else {
-        foldMidX = pageLeft + sweepT * pageW
-        topX = (foldMidX - halfSlant).coerceIn(pageLeft, pageRight)
-        bottomX = (foldMidX + halfSlant).coerceIn(pageLeft, pageRight)
+        foldMidX = pageLeft + peelT * halfW
+        topX = (foldMidX - halfSlant).coerceIn(pageLeft, spineX)
+        bottomX = (foldMidX + halfSlant).coerceIn(pageLeft, spineX)
     }
 
     val bowSign = if (movingRightToLeft) -1f else 1f
-    val bowAmount = min(pageW * 0.020f, 10.dp.toPx()) * (1.1f - 0.55f * stiffness) * liftEnvelope * bowSign
-    val creaseCtrlX = ((topX + bottomX) * 0.5f + bowAmount)
-        .coerceIn(pageLeft - 16f, pageRight + 16f)
+    val bowAmount = min(halfW * 0.032f, 10.dp.toPx()) * (1.1f - 0.55f * stiffness) * activeSlantFactor * bowSign
+    val creaseCtrlX = if (movingRightToLeft) {
+        ((topX + bottomX) * 0.5f + bowAmount).coerceIn(spineX - 8f, pageRight + 12f)
+    } else {
+        ((topX + bottomX) * 0.5f + bowAmount).coerceIn(pageLeft - 12f, spineX + 8f)
+    }
     val creaseCtrlY = pageTop + pageH * 0.5f
 
-    // Extend outer edges of clipping polygons to viewport bounds so adjacent spreads with slightly different aspect ratios never clip
+    // Partition screen along the active crease (0..foldX vs foldX..boxW)
     buffers.leftPolyPath.apply {
         reset()
         moveTo(0f, 0f)
@@ -1046,25 +1125,27 @@ fun DrawScope.drawRealisticBookSpreadCurl(
         close()
     }
 
-    val underneathComposePath = if (turningOnLeftSide) buffers.rightPolyPath else buffers.leftPolyPath
-    val androidTurning = if (turningOnLeftSide) buffers.androidLeftPoly else buffers.androidRightPoly
-    val androidUnderneath = if (turningOnLeftSide) buffers.androidRightPoly else buffers.androidLeftPoly
+    // When movingRightToLeft: left side (0..foldX) holds stationary left page + unpeeled right stub;
+    // right side (foldX..boxW) reveals afterSpread's right page underneath.
+    val underneathComposePath = if (movingRightToLeft) buffers.rightPolyPath else buffers.leftPolyPath
+    val androidTurning = if (movingRightToLeft) buffers.androidLeftPoly else buffers.androidRightPoly
+    val androidUnderneath = if (movingRightToLeft) buffers.androidRightPoly else buffers.androidLeftPoly
     val gutterW = 14.dp.toPx()
 
-    // 1. Preserve background & render underneath spread cleanly
-    val useExplicitUnderneath = (validUnderneath != null && !validUnderneath.hasSameBitmaps(liveVisual)) ||
+    // 1. Preserve background & render newly uncovered half of afterSpread on the source side
+    val useExplicitUnderneath = (afterSpread != null && !afterSpread.hasSameBitmaps(liveVisual)) ||
         !allowLiveViewportUnderneath
 
     if (useExplicitUnderneath) {
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
             native.drawRect(0f, 0f, boxW, boxH, buffers.bgMaskPaint)
-            if (validUnderneath != null) {
+            if (afterSpread != null) {
                 native.save()
                 native.clipPath(androidUnderneath)
                 drawSpreadVisualInBox(
                     canvas = native,
-                    visual = validUnderneath,
+                    visual = afterSpread,
                     boxW = boxW,
                     boxH = boxH,
                     buffers = buffers,
@@ -1094,14 +1175,14 @@ fun DrawScope.drawRealisticBookSpreadCurl(
     val ny = ux
     val midCreaseX = (pTop.x + pBot.x) * 0.5f
     val midCreaseY = (pTop.y + pBot.y) * 0.5f
-    val toRevealedSign = if (turningOnLeftSide) -1f else 1f
-    val toTurningX = if (turningOnLeftSide) -1f else 1f
+    val toRevealedSign = if (movingRightToLeft) -1f else 1f
+    val toTurningX = if (movingRightToLeft) -1f else 1f
 
     drawIntoCanvas { canvas ->
         val native = canvas.nativeCanvas
 
-        // 2. Wide, soft feathered shadow cast onto the revealed spread underneath
-        val shadowWidth = (pageW * (0.11f + 0.11f * liftEnvelope)).coerceAtLeast(24.dp.toPx())
+        // 2. Wide, soft feathered shadow cast onto the newly uncovered page underneath
+        val shadowWidth = (halfW * (0.14f + 0.12f * liftEnvelope)).coerceAtLeast(20.dp.toPx())
         native.save()
         native.clipPath(androidUnderneath)
         val shadowStartX = midCreaseX - nx * (toRevealedSign * 2f)
@@ -1116,18 +1197,19 @@ fun DrawScope.drawRealisticBookSpreadCurl(
             endX = shadowEndX,
             endY = shadowEndY
         )
-        buffers.revealedShadowPaint.alpha = (255f * (0.18f + 0.82f * liftEnvelope)).roundToInt().coerceIn(0, 255)
+        buffers.revealedShadowPaint.alpha = (255f * (0.14f + 0.86f * liftEnvelope)).roundToInt().coerceIn(0, 255)
         native.drawRect(0f, 0f, boxW, boxH, buffers.revealedShadowPaint)
         native.restore()
 
-        // 3. Draw both pages of the turning spread inside androidTurning
-        if (validTurning != null) {
+        // 3. Draw beforeSpread inside androidTurning so the opposite page of the pair stays stationary and visible
+        if (beforeSpread != null) {
             native.save()
             native.clipPath(androidTurning)
             native.drawRect(0f, 0f, boxW, boxH, buffers.bgMaskPaint)
+            buffers.pageBitmapPaint.alpha = 255
             drawSpreadVisualInBox(
                 canvas = native,
-                visual = validTurning,
+                visual = beforeSpread,
                 boxW = boxW,
                 boxH = boxH,
                 buffers = buffers,
@@ -1138,15 +1220,13 @@ fun DrawScope.drawRealisticBookSpreadCurl(
             native.restore()
         }
 
-        // 4. Semi-rigid lifted leaf flap with opaque backside revealing the incoming destination page
-        val hingeDistance = if (movingRightToLeft) (pageRight - midCreaseX) else (midCreaseX - pageLeft)
-        val peeledSpan = (if (movingRightToLeft == turningOnLeftSide) hingeDistance else (pageW - hingeDistance))
-            .coerceAtLeast(0f)
-
-        val flatCarryRatio = 0.78f + 0.16f * stiffness
-        val curveAllowance = curveRadius * 0.15f * (1f - 0.30f * stiffness) * liftEnvelope
-        val flapWidth = (peeledSpan * flatCarryRatio - curveAllowance * (peeledSpan / pageW))
-            .coerceAtLeast(peeledSpan * 0.68f)
+        // 4. Semi-rigid lifted half-page flap with wide curve radius and full half-page width on settle
+        val peeledSpan = (peelT * halfW).coerceAtLeast(0f)
+        val flatCarryRatio = 0.86f + 0.10f * stiffness
+        val curveAllowance = curveRadius * 0.12f * (1f - 0.30f * stiffness) * liftEnvelope
+        val peelFlapWidth = (peeledSpan * flatCarryRatio - curveAllowance * (peeledSpan / halfW))
+            .coerceAtLeast(peeledSpan * 0.80f)
+        val flapWidth = peelFlapWidth + (halfW - peelFlapWidth) * settleT
 
         if (flapWidth > 2.5f) {
             val flapTopX = pTop.x + toTurningX * flapWidth
@@ -1162,7 +1242,7 @@ fun DrawScope.drawRealisticBookSpreadCurl(
 
             val midOuterX = (flapTopX + flapBotX) * 0.5f
             val midOuterY = (flapTopY + flapBotY) * 0.5f
-            val outerBow = min(pageW * 0.008f, 3.dp.toPx()) * (1f - 0.5f * stiffness) * liftEnvelope
+            val outerBow = min(halfW * 0.012f, 3.dp.toPx()) * (1f - 0.5f * stiffness) * liftEnvelope
             val outerCtrlX = midOuterX + toTurningX * outerBow
             val outerCtrlY = midOuterY
 
@@ -1190,16 +1270,16 @@ fun DrawScope.drawRealisticBookSpreadCurl(
             }
 
             val clipPadY = 20.dp.toPx()
+            val clipLeft = min(pageLeft, afterMetrics?.left ?: pageLeft)
+            val clipRight = max(pageRight, (afterMetrics?.let { it.left + it.width } ?: pageRight))
+            val clipTop = (min(pageTop, afterMetrics?.top ?: pageTop) - clipPadY).coerceAtLeast(0f)
+            val clipBottom = (max(pageBottom, (afterMetrics?.let { it.top + it.height } ?: pageBottom)) + clipPadY).coerceAtMost(boxH)
+
             native.save()
-            buffers.clipBounds.set(
-                pageLeft,
-                (pageTop - clipPadY).coerceAtLeast(0f),
-                pageRight,
-                (pageBottom + clipPadY).coerceAtMost(boxH)
-            )
+            buffers.clipBounds.set(clipLeft, clipTop, clipRight, clipBottom)
             native.clipRect(buffers.clipBounds)
 
-            // 4a. Soft ambient shadow cast by lifted leaf onto the unpeeled turning spread
+            // 4a. Soft ambient shadow cast by lifted leaf onto the stationary/unpeeled turning spread underneath
             val underShadowReach = (34.dp.toPx() * liftEnvelope + 8f)
             val underShadowEndX = outerCtrlX + toTurningX * underShadowReach
             native.save()
@@ -1212,44 +1292,42 @@ fun DrawScope.drawRealisticBookSpreadCurl(
                 endX = underShadowEndX,
                 endY = outerCtrlY
             )
-            buffers.underFlapShadowPaint.alpha = (255f * (0.15f + 0.85f * liftEnvelope)).roundToInt().coerceIn(0, 255)
-            native.drawRect(pageLeft, pageTop, pageRight, pageBottom, buffers.underFlapShadowPaint)
+            buffers.underFlapShadowPaint.alpha = (255f * (0.10f + 0.90f * liftEnvelope)).roundToInt().coerceIn(0, 255)
+            native.drawRect(clipLeft, clipTop, clipRight, clipBottom, buffers.underFlapShadowPaint)
             native.restore()
 
-            // 4b. Opaque backside leaf progressively displaying the destination page (left for Comic LTR, right for Manga RTL)
+            // 4b. Opaque warm-paper backside revealing the destination page cleanly across the flap
             native.save()
             native.clipPath(buffers.androidFlap)
 
             buffers.paperWashPaint.alpha = 255
             native.drawRect(
-                pageLeft - 24f,
-                (pageTop - clipPadY).coerceAtLeast(0f),
-                pageRight + 24f,
-                (pageBottom + clipPadY).coerceAtMost(boxH),
+                clipLeft - 24f,
+                clipTop,
+                clipRight + 24f,
+                clipBottom,
                 buffers.paperWashPaint
             )
 
-            val isAdvancingTurn = (movingRightToLeft == turningOnLeftSide)
-            val destVisual = if (isAdvancingTurn) validUnderneath else validTurning
-            if (destVisual != null) {
-                val flapEdgeX = if (turningOnLeftSide) {
-                    min(flapTopX, min(flapBotX, outerCtrlX))
-                } else {
-                    max(flapTopX, max(flapBotX, outerCtrlX))
-                }
-                buffers.pageBitmapPaint.alpha = 255
-                drawSpreadBacksideForFlap(
-                    canvas = native,
-                    destVisual = destVisual,
-                    useLeftSide = turningOnLeftSide,
-                    boxW = boxW,
-                    boxH = boxH,
-                    flapEdgeX = flapEdgeX,
-                    anchorToFlapEdge = isAdvancingTurn,
-                    buffers = buffers,
-                    paint = buffers.pageBitmapPaint
-                )
+            val flapEdgeX = if (movingRightToLeft) {
+                min(flapTopX, min(flapBotX, outerCtrlX))
+            } else {
+                max(flapTopX, max(flapBotX, outerCtrlX))
             }
+            // Gently paper-attenuated while lifted, easing smoothly to full crisp opacity (255) at settle
+            buffers.pageBitmapPaint.alpha = (224f + 31f * (1f - liftEnvelope)).roundToInt().coerceIn(224, 255)
+            drawSpreadBacksideForFlap(
+                canvas = native,
+                destVisual = afterSpread,
+                fallbackTurningVisual = beforeSpread,
+                destSideIsLeft = movingRightToLeft,
+                boxW = boxW,
+                boxH = boxH,
+                flapEdgeX = flapEdgeX,
+                buffers = buffers,
+                paint = buffers.pageBitmapPaint
+            )
+            buffers.pageBitmapPaint.alpha = 255
 
             updateLinearShaderTransform(
                 shader = buffers.cylinderShadeShader,
@@ -1259,11 +1337,11 @@ fun DrawScope.drawRealisticBookSpreadCurl(
                 endX = midOuterX,
                 endY = midOuterY
             )
-            buffers.cylinderShadePaint.alpha = (255f * (0.35f + 0.65f * liftEnvelope)).roundToInt().coerceIn(0, 255)
+            buffers.cylinderShadePaint.alpha = (255f * 0.85f * liftEnvelope).roundToInt().coerceIn(0, 255)
             native.drawPath(buffers.androidFlap, buffers.cylinderShadePaint)
             native.restore()
 
-            // 4c. Subtle outer edge highlight
+            // 4c. Whisper-thin outer edge highlight fading smoothly on settle
             buffers.outerRimPath.apply {
                 reset()
                 moveTo(flapTopX, flapTopY)

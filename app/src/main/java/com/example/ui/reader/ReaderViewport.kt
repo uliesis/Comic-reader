@@ -253,11 +253,21 @@ fun ReaderViewport(
             // Finger-drag turn already committed and animating toward 1f; reveal live viewport bitmap/spread seamlessly
             pendingCommitTargetPage = null
             curlAllowLiveViewportUnderneath = true
-            if (curlTurningBitmap == null) {
-                curlTurningBitmap = bitmap
-            }
-            if (curlTurningSpreadVisual == null) {
-                curlTurningSpreadVisual = currentVisual
+            val isAdvancingCommit = (curlMovingRightToLeft == curlTurningOnLeftSide)
+            if (isAdvancingCommit) {
+                if (curlUnderneathBitmap == null) {
+                    curlUnderneathBitmap = bitmap
+                }
+                if (curlUnderneathSpreadVisual == null) {
+                    curlUnderneathSpreadVisual = currentVisual
+                }
+            } else {
+                if (curlTurningBitmap == null) {
+                    curlTurningBitmap = bitmap
+                }
+                if (curlTurningSpreadVisual == null) {
+                    curlTurningSpreadVisual = currentVisual
+                }
             }
             return@LaunchedEffect
         }
