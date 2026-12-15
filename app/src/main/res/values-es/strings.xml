@@ -230,6 +230,7 @@
 
     <string name="prefs_section_about">Acerca de</string>
     <string name="prefs_about_version">PanelFlow v%1$s (build %2$d)</string>
+    <string name="prefs_buy_me_a_coffee">Invítame un café</string>
 
     <!-- Diálogos de actualización -->
     <string name="update_available_title">Actualización disponible</string>

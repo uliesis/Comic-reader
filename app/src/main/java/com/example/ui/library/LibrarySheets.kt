@@ -1,5 +1,7 @@
 package com.example.ui.library
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -81,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.text.KeyboardOptions
@@ -762,6 +766,7 @@ fun PreferencesBottomSheet(
     onSendBackupToOtherDevice: () -> Unit = {},
     onReceiveBackupFromOtherDevice: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showResetSeriesConfirm by remember { mutableStateOf(false) }
     var comicVineKeyInput by remember { mutableStateOf("") }
@@ -1216,7 +1221,7 @@ fun PreferencesBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_about_section"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PreferenceSectionHeader(stringResource(R.string.prefs_section_about))
                 Text(
@@ -1225,6 +1230,27 @@ fun PreferencesBottomSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("settings_about_version_text")
                 )
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://buymeacoffee.com/uliesis")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_buy_me_a_coffee_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Coffee,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.prefs_buy_me_a_coffee))
+                }
             }
         }
         }

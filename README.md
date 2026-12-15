@@ -8,6 +8,8 @@ A comic reader for Android. Read your CBZ, CBR and PDF files the way you want, p
 
 Vibe-coded with Google AI Studio: I built it by telling AI what I wanted and testing it by reading comics. (Tested on a TCL 70 and a Bigme B7 reader)
 
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/uliesis)
+
 ## How to start
 
 1. Open Library and tap the folder icon at the top to link a folder with your comics.
@@ -138,6 +140,10 @@ Sync your progress and settings to another device without a Google account and w
 - Auto-update for the release version: the app checks GitHub for a new version once a day when you open it, only on WiFi if you turn on Only on WiFi, tells you, and lets you download and install it from the app.
 - In Settings, Updates, you can see the real installed version, turn on or off Check for updates automatically, turn on or off Only on WiFi, and tap Check for updates to check manually. The installed version always comes from the app itself, and the latest available version comes from GitHub.
 
+## Support
+
+If you like PanelFlow, [buy me a coffee](https://buymeacoffee.com/uliesis).
+
 ---
 
 <a id="espanol"></a>
@@ -149,6 +155,8 @@ Sync your progress and settings to another device without a Google account and w
 Un lector de cómics para Android. Lee tus archivos CBZ, CBR y PDF como tú quieras, página por página o panel por panel.
 
 Hecho con Google AI Studio contándole a la IA lo que quería y probándolo leyendo cómics. (Probado en un TCL 70 y en un lector Bigme B7)
+
+[![Invítame un café](https://img.shields.io/badge/Inv%C3%ADtame%20un%20caf%C3%A9-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/uliesis)
 
 ## Cómo empezar
 
@@ -279,3 +287,7 @@ Sincroniza tu progreso y tus ajustes a otro dispositivo sin cuenta de Google y s
 
 - Auto-actualización para la versión release: la app revisa en GitHub si hay una versión nueva una vez al día al abrirla, solo con WiFi si prendes Solo con WiFi, te avisa, y te deja descargarla e instalarla desde la app.
 - En Ajustes, Actualizaciones, puedes ver la versión real instalada, prender o apagar Buscar actualizaciones automáticamente, prender o apagar Solo con WiFi, y tocar Buscar actualizaciones para revisar a mano. La versión instalada siempre sale de la app misma, y la última versión disponible sale de GitHub.
+
+## Apoyo
+
+Si te gusta PanelFlow, [invítame un café](https://buymeacoffee.com/uliesis).

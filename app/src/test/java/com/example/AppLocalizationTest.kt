@@ -1,6 +1,8 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -182,6 +185,54 @@ class AppLocalizationTest {
         composeRule.onNodeWithText("Preferences").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
         composeRule.onNodeWithText("Preferencias").assertDoesNotExist()
+    }
+
+    @Test
+    fun buyMeACoffeeButtonSwitchesLanguageAndOpensBrowserIntent() {
+        var currentLanguage by mutableStateOf(AppLanguage.ENGLISH)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).clearNextStartedActivities()
+
+        composeRule.setContent {
+            ProvideAppLocale(language = currentLanguage) {
+                PanelFlowTheme {
+                    PreferencesBottomSheet(
+                        preferences = ReaderPreferences(appLanguage = currentLanguage),
+                        onDismiss = {},
+                        onDefaultModeChange = {},
+                        onDefaultTypeChange = {},
+                        onShowGuidesChange = {},
+                        onDimOutsideChange = {},
+                        onAutoRotateWidePanelsChange = {},
+                        onPanelSwipeActionChange = {},
+                        onThemeModeChange = {},
+                        onDoubleTapZoomChange = {},
+                        onPageTurnAnimationChange = {},
+                        onPanelTransitionAnimatedChange = {},
+                        onAppLanguageChange = { currentLanguage = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // English label in About section
+        composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Buy me a coffee").assertIsDisplayed()
+
+        // Switch live to Spanish -> label updates immediately
+        composeRule.onNodeWithTag("language_spanish_option").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Invítame un café").assertIsDisplayed()
+
+        // Clicking opens https://buymeacoffee.com/uliesis with ACTION_VIEW
+        composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").performClick()
+        composeRule.waitForIdle()
+
+        val startedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedIntent.action)
+        assertEquals("https://buymeacoffee.com/uliesis", startedIntent.dataString)
     }
 
     @Test
