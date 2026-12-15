@@ -15,8 +15,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.LegacyStorageCleanup
 import com.example.model.AppLanguage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.model.AppThemeMode
 import com.example.ui.i18n.AppLocaleManager
 import com.example.ui.i18n.ProvideAppLocale
@@ -70,6 +74,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch(Dispatchers.IO) {
+            LegacyStorageCleanup.runOnce(applicationContext)
+        }
         enableEdgeToEdge()
         setContent {
             val libraryViewModel: LibraryViewModel = viewModel()

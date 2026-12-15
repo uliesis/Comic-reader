@@ -71,8 +71,7 @@ class AppLocalizationTest {
                 LibraryTab.READING,
                 LibraryTab.LIBRARY,
                 LibraryTab.COLLECTION,
-                LibraryTab.STATS,
-                LibraryTab.TELEGRAM
+                LibraryTab.STATS
             ),
             LibraryTab.entries
         )
