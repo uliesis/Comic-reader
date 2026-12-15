@@ -1166,4 +1166,7 @@
     <string name="telegram_groups_searching">Searching in Telegram…</string>
     <string name="telegram_group_not_found">Could not find \'%1$s\'. Check that the group exists in your Telegram account and is not archived</string>
     <string name="telegram_group_picker_cancel">Cancel</string>
+    <string name="telegram_files_loading_overlay">Loading Telegram files…</string>
+    <string name="telegram_files_offline_showing_cache">Offline, showing last saved list</string>
+    <string name="tab_telegram">Telegram</string>
 </resources>

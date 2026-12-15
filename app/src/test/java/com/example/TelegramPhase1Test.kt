@@ -2,11 +2,14 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,10 +17,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.example.ui.library.LibraryScreen
+import com.example.ui.library.LibraryUiState
 import com.example.ui.telegram.TelegramFloatingGroupPickerDialog
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.telegram.EncryptedTelegramStore
 import com.example.data.telegram.TelegramAuthState
+import com.example.data.telegram.TelegramCacheStore
+import com.example.data.telegram.TelegramCachedGroupFiles
 import com.example.data.telegram.TelegramClientGateway
 import com.example.data.telegram.TelegramComicFile
 import com.example.data.telegram.TelegramComicFormat
@@ -26,6 +33,7 @@ import com.example.data.telegram.TelegramGroupInfo
 import com.example.data.telegram.TelegramHistoryBatch
 import com.example.data.telegram.TelegramMessageGrouper
 import com.example.data.telegram.TelegramRawMessage
+import com.example.data.telegram.TelegramSelectedGroupPref
 import com.example.data.telegram.TelegramSeriesGroup
 import com.example.ui.telegram.TelegramErrorKind
 import com.example.ui.telegram.TelegramFilesScreen
@@ -34,6 +42,8 @@ import com.example.ui.telegram.TelegramSettingsSection
 import com.example.ui.telegram.TelegramUiState
 import com.example.ui.telegram.TelegramViewModel
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
@@ -242,7 +252,8 @@ class TelegramPhase1Test {
             gatewayFactory = {
                 gatewayCreatedCount++
                 fakeGateway
-            }
+            },
+            cacheStore = FakeTelegramCacheStore()
         )
 
         // CRITICAL: TDLib gateway MUST NOT be created on startup / ViewModel init
@@ -327,7 +338,8 @@ class TelegramPhase1Test {
             gatewayFactory = {
                 gatewayCreatedCount++
                 fakeGateway
-            }
+            },
+            cacheStore = FakeTelegramCacheStore()
         )
 
         // 1. api_id with space -> INVALID_API_ID, TDLib never created
@@ -424,7 +436,8 @@ class TelegramPhase1Test {
         val viewModel = TelegramViewModel(
             application = app,
             store = store,
-            gatewayFactory = { fakeGateway }
+            gatewayFactory = { fakeGateway },
+            cacheStore = FakeTelegramCacheStore()
         )
 
         // Connect first
@@ -582,6 +595,319 @@ class TelegramPhase1Test {
         composeRule.onNodeWithTag("telegram_series_unassigned").assertIsDisplayed()
     }
 
+    @Test
+    fun `connected settings hides view files button even when a group is selected`() {
+        composeRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    TelegramSettingsSection(
+                        state = TelegramUiState(
+                            authState = TelegramAuthState.Connected("Maria"),
+                            selectedChatId = -1002L,
+                            selectedChatTitle = "Comics"
+                        ),
+                        actions = TelegramSettingsActions(),
+                        eInkMode = false,
+                        onDismissSheet = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_connection_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_selected_group_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_choose_group_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_disconnect_button").performScrollTo().assertIsDisplayed()
+        // View files button is removed from Settings because Telegram lives in the bottom bar
+        composeRule.onNodeWithTag("telegram_view_files_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_groups_list").assertDoesNotExist()
+    }
+
+    @Test
+    fun `cache loads immediately without blocking overlay shows overlay on first load and handles offline cache`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences(EncryptedTelegramStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val store = EncryptedTelegramStore(app)
+        val cacheStore = FakeTelegramCacheStore()
+        val fakeGateway = FakeTelegramGateway()
+
+        val vm1 = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = { fakeGateway },
+            cacheStore = cacheStore
+        )
+
+        // Disconnected -> bottom nav icon MUST be hidden
+        assertFalse(vm1.uiState.value.showBottomNavEntry)
+
+        // Connect and select Comics group -> bottom nav icon appears immediately
+        vm1.onApiIdChange("123456")
+        vm1.onApiHashChange("0123456789abcdef0123456789abcdef")
+        vm1.onPhoneNumberChange("+525511223344")
+        vm1.connect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        vm1.onAuthCodeChange("54321")
+        vm1.submitAuthCode()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(vm1.uiState.value.showBottomNavEntry)
+
+        // First open with NO cache -> shows blocking overlay until first batch arrives, then caches
+        val gate = CompletableDeferred<Unit>()
+        fakeGateway.historyGate = gate
+        vm1.onEnterTelegramFilesScreen()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(vm1.uiState.value.isInitialBlockingLoad)
+        assertTrue(vm1.uiState.value.seriesGroups.isEmpty())
+
+        gate.complete(Unit)
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertFalse(vm1.uiState.value.isInitialBlockingLoad)
+        assertEquals(1, vm1.uiState.value.seriesGroups.size)
+        assertNotNull(cacheStore.cachedByChat[-1002L])
+
+        // Second session (new ViewModel) with cache & OFFLINE -> renders cached list + offline banner, no error crash
+        val fakeGateway2 = FakeTelegramGateway().apply { online = false }
+        val vm2 = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = { fakeGateway2 },
+            cacheStore = cacheStore
+        )
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertTrue(vm2.uiState.value.showBottomNavEntry)
+        vm2.onEnterTelegramFilesScreen()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertFalse(vm2.uiState.value.isInitialBlockingLoad)
+        assertTrue(vm2.uiState.value.isShowingOfflineCache)
+        assertEquals(TelegramErrorKind.NONE, vm2.uiState.value.errorKind)
+        assertEquals(1, vm2.uiState.value.seriesGroups.size)
+
+        // Second session with cache & ONLINE -> renders cached list immediately WITHOUT blocking overlay
+        val gate3 = CompletableDeferred<Unit>()
+        val fakeGateway3 = FakeTelegramGateway().apply {
+            online = true
+            historyGate = gate3
+        }
+        val vm3 = TelegramViewModel(
+            application = app,
+            store = store,
+            gatewayFactory = { fakeGateway3 },
+            cacheStore = cacheStore
+        )
+        Shadows.shadowOf(app.mainLooper).idle()
+        vm3.onEnterTelegramFilesScreen()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertFalse(vm3.uiState.value.isInitialBlockingLoad)
+        assertEquals(1, vm3.uiState.value.seriesGroups.size)
+        gate3.complete(Unit)
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertEquals(1, vm3.uiState.value.seriesGroups.size)
+
+        // Disconnect hides bottom nav icon immediately
+        vm3.disconnect()
+        Shadows.shadowOf(app.mainLooper).idle()
+        assertFalse(vm3.uiState.value.showBottomNavEntry)
+    }
+
+    @Test
+    fun `telegram files screen shows blocking loading overlay and offline cache banner`() {
+        composeRule.setContent {
+            MaterialTheme {
+                TelegramFilesScreen(
+                    state = TelegramUiState(
+                        authState = TelegramAuthState.Connected("Maria"),
+                        selectedChatId = -1002L,
+                        selectedChatTitle = "Comics",
+                        isInitialBlockingLoad = true,
+                        isLoadingHistory = true
+                    ),
+                    eInkMode = false,
+                    onBack = null,
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onSelectGroup = {},
+                    onRefreshGroups = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("telegram_loading_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_back_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("telegram_files_empty_state").assertDoesNotExist()
+    }
+
+    @Test
+    fun `telegram files screen renders offline cache banner above cached series`() {
+        val sampleSeries = TelegramSeriesGroup(
+            normalizedTag = "batman",
+            displayHashtag = "#Batman",
+            title = "Batman",
+            authors = "",
+            synopsis = "",
+            headerMessageId = 1L,
+            files = listOf(
+                TelegramComicFile(
+                    messageId = 2L,
+                    fileId = 2,
+                    displayName = "Batman 01",
+                    originalFileName = "Batman 01.cbz",
+                    sizeBytes = 1_048_576L,
+                    format = TelegramComicFormat.CBZ,
+                    messageDateSec = 100,
+                    issueNumber = 1.0
+                )
+            )
+        )
+        // Also verify JSON cache serialization round-trip used by TelegramLocalDataStore
+        val encoded = com.example.data.telegram.TelegramLocalDataStore.encodePayload(
+            chatId = -1002L,
+            loadedAtMs = 123456789L,
+            series = listOf(sampleSeries)
+        )
+        val decoded = com.example.data.telegram.TelegramLocalDataStore.decodePayload(encoded)
+        assertEquals(-1002L, decoded.chatId)
+        assertEquals(123456789L, decoded.loadedAtMs)
+        assertEquals(1, decoded.seriesGroups.size)
+        assertEquals("#Batman", decoded.seriesGroups.first().displayHashtag)
+        assertEquals("Batman 01", decoded.seriesGroups.first().files.first().displayName)
+        assertEquals(TelegramComicFormat.CBZ, decoded.seriesGroups.first().files.first().format)
+        composeRule.setContent {
+            MaterialTheme {
+                TelegramFilesScreen(
+                    state = TelegramUiState(
+                        authState = TelegramAuthState.Connected("Maria"),
+                        selectedChatId = -1002L,
+                        selectedChatTitle = "Comics",
+                        isShowingOfflineCache = true,
+                        seriesGroups = listOf(sampleSeries)
+                    ),
+                    eInkMode = false,
+                    onBack = null,
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onSelectGroup = {},
+                    onRefreshGroups = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("telegram_offline_cache_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("#Batman").assertIsDisplayed()
+    }
+
+    @Test
+    fun `library bottom navigation shows 5th Telegram icon only when connected with group selected`() {
+        val showTelegram = androidx.compose.runtime.mutableStateOf(false)
+
+        composeRule.setContent {
+            MaterialTheme {
+                LibraryScreen(
+                    state = LibraryUiState(),
+                    onLinkFolder = {},
+                    onRescanFolders = {},
+                    onUnlinkFolder = {},
+                    onDeleteBook = { _, _ -> },
+                    onImportSingleFile = { _, _ -> },
+                    onOpenBook = {},
+                    onOpenBookSetup = {},
+                    onCloseBookSetup = {},
+                    onUpdateBookSettings = { _, _, _, _, _ -> },
+                    onSearchQueryChange = {},
+                    onFilterChange = {},
+                    onStatusFilterChange = {},
+                    onSortOrderChange = {},
+                    onLibraryViewModeChange = {},
+                    onOpenSeries = {},
+                    onCloseSeries = {},
+                    onMoveBookToSeries = { _, _ -> },
+                    onRemoveBookFromSeries = {},
+                    onRenameSeries = { _, _ -> },
+                    onResetSeriesGrouping = {},
+                    onStartSelection = {},
+                    onToggleBookSelection = {},
+                    onSelectAllVisible = {},
+                    onClearSelection = {},
+                    onMoveSelectedToSeries = { _, _ -> },
+                    onRemoveSelectedFromSeries = {},
+                    onDeleteSelectedBooks = {},
+                    onDefaultModeChange = {},
+                    onDefaultTypeChange = {},
+                    onShowGuidesChange = {},
+                    onDimOutsideChange = {},
+                    onAutoRotateWidePanelsChange = {},
+                    onPanelSwipeActionChange = {},
+                    onThemeModeChange = {},
+                    onDoubleTapZoomChange = {},
+                    onPageTurnAnimationChange = {},
+                    onPanelTransitionAnimatedChange = {},
+                    onEInkModeChange = {},
+                    onKeepScreenOnChange = {},
+                    onAppLanguageChange = {},
+                    onRequestCover = { _, _, _, _ -> },
+                    onCancelImport = {},
+                    onOpenStats = {},
+                    onOpenExplore = {},
+                    onOpenGuides = {},
+                    showTelegramTab = showTelegram.value,
+                    telegramContent = {
+                        Box(modifier = Modifier.testTag("embedded_telegram_tab_content")) {
+                            Text("Telegram tab content")
+                        }
+                    },
+                    onClearStatus = {}
+                )
+            }
+        }
+
+        // Hidden by default when disconnected or no group selected (only 4 tabs)
+        composeRule.onNodeWithTag("nav_tab_reading").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_library").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_collection").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_stats").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_telegram").assertDoesNotExist()
+
+        // Appears reactively when connected + group selected, and tapping opens Telegram content
+        composeRule.runOnIdle { showTelegram.value = true }
+        composeRule.onNodeWithTag("nav_tab_telegram").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("embedded_telegram_tab_content").assertIsDisplayed()
+
+        // Disconnecting hides the 5th icon cleanly and falls back out of Telegram tab
+        composeRule.runOnIdle { showTelegram.value = false }
+        composeRule.onNodeWithTag("nav_tab_telegram").assertDoesNotExist()
+        composeRule.onNodeWithTag("embedded_telegram_tab_content").assertDoesNotExist()
+    }
+
+    private class FakeTelegramCacheStore : TelegramCacheStore {
+        private val selectedFlow = MutableStateFlow<TelegramSelectedGroupPref?>(null)
+        val cachedByChat = LinkedHashMap<Long, TelegramCachedGroupFiles>()
+
+        override val selectedGroupFlow: Flow<TelegramSelectedGroupPref?> = selectedFlow
+
+        override suspend fun saveSelectedGroup(chatId: Long, title: String) {
+            selectedFlow.value = TelegramSelectedGroupPref(chatId, title)
+        }
+
+        override suspend fun clearSelectedGroup() {
+            selectedFlow.value = null
+        }
+
+        override suspend fun readCachedSeries(chatId: Long): TelegramCachedGroupFiles? {
+            return cachedByChat[chatId]
+        }
+
+        override suspend fun saveCachedSeries(
+            chatId: Long,
+            series: List<TelegramSeriesGroup>,
+            loadedAtMs: Long
+        ) {
+            cachedByChat[chatId] = TelegramCachedGroupFiles(chatId, loadedAtMs, series)
+        }
+
+        override suspend fun clearAllCaches() {
+            selectedFlow.value = null
+            cachedByChat.clear()
+        }
+    }
+
     private class FakeTelegramGateway : TelegramClientGateway {
         private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Disconnected)
         override val authState: StateFlow<TelegramAuthState> = _authState
@@ -593,6 +919,7 @@ class TelegramPhase1Test {
         var nextCodeResult: TelegramGatewayResult<Unit> = TelegramGatewayResult.Success(Unit)
         var disconnectCalled: Boolean = false
         var searchCallCount: Int = 0
+        var historyGate: CompletableDeferred<Unit>? = null
         var initialGroups: List<TelegramGroupInfo> = listOf(
             TelegramGroupInfo(-1001L, "Family", 5, false),
             TelegramGroupInfo(-1002L, "Comics", 14, false)
@@ -663,6 +990,7 @@ class TelegramPhase1Test {
             fromMessageId: Long,
             limit: Int
         ): TelegramGatewayResult<TelegramHistoryBatch> {
+            historyGate?.await()
             if (!online) return TelegramGatewayResult.NoInternet
             if (fromMessageId != 0L) {
                 return TelegramGatewayResult.Success(

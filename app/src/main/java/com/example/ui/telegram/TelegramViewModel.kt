@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.telegram.EncryptedTelegramStore
 import com.example.data.telegram.TdLibClientGateway
 import com.example.data.telegram.TelegramAuthState
+import com.example.data.telegram.TelegramCacheStore
 import com.example.data.telegram.TelegramClientGateway
 import com.example.data.telegram.TelegramGroupInfo
+import com.example.data.telegram.TelegramLocalDataStore
 import com.example.data.telegram.TelegramMessageGrouper
 import com.example.data.telegram.TelegramRawMessage
 import com.example.data.telegram.TelegramSeriesGroup
@@ -54,10 +56,16 @@ data class TelegramUiState(
     val selectedChatTitle: String? = null,
     val seriesGroups: List<TelegramSeriesGroup> = emptyList(),
     val isLoadingHistory: Boolean = false,
+    val isInitialBlockingLoad: Boolean = false,
     val isRefreshingHistory: Boolean = false,
+    val isShowingOfflineCache: Boolean = false,
+    val lastCacheLoadedAtMs: Long? = null,
     val hasMoreHistory: Boolean = true,
     val totalLoadedMessages: Int = 0
-)
+) {
+    val showBottomNavEntry: Boolean
+        get() = authState is TelegramAuthState.Connected && selectedChatId != null
+}
 
 /**
  * Manages Telegram connection, encrypted credential persistence, private group selection,
@@ -69,7 +77,8 @@ data class TelegramUiState(
 class TelegramViewModel @JvmOverloads constructor(
     application: Application,
     private val store: EncryptedTelegramStore = EncryptedTelegramStore(application),
-    private val gatewayFactory: () -> TelegramClientGateway = { TdLibClientGateway(application) }
+    private val gatewayFactory: () -> TelegramClientGateway = { TdLibClientGateway(application) },
+    private val cacheStore: TelegramCacheStore = TelegramLocalDataStore(application)
 ) : AndroidViewModel(application) {
 
     private var gatewayInstance: TelegramClientGateway? = null
@@ -84,6 +93,37 @@ class TelegramViewModel @JvmOverloads constructor(
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<TelegramUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            var migratedLegacyGroup = false
+            cacheStore.selectedGroupFlow.collect { pref ->
+                if (pref != null) {
+                    migratedLegacyGroup = true
+                    _uiState.update { cur ->
+                        if (cur.authState is TelegramAuthState.Disconnected && !store.readCredentials().isSessionAuthorized) {
+                            cur
+                        } else if (cur.selectedChatId == pref.chatId && cur.selectedChatTitle == pref.title) {
+                            cur
+                        } else {
+                            cur.copy(
+                                selectedChatId = pref.chatId,
+                                selectedChatTitle = pref.title
+                            )
+                        }
+                    }
+                } else if (!migratedLegacyGroup) {
+                    migratedLegacyGroup = true
+                    val saved = store.readCredentials()
+                    val savedId = saved.selectedChatId
+                    val savedTitle = saved.selectedChatTitle?.trim()
+                    if (saved.isSessionAuthorized && savedId != null && !savedTitle.isNullOrEmpty()) {
+                        cacheStore.saveSelectedGroup(savedId, savedTitle)
+                    }
+                }
+            }
+        }
+    }
 
     private fun buildInitialState(): TelegramUiState {
         val saved = store.readCredentials()
@@ -373,9 +413,11 @@ class TelegramViewModel @JvmOverloads constructor(
             _uiState.update { it.copy(isDisconnecting = true, errorKind = TelegramErrorKind.NONE, errorDetail = null) }
             gatewayInstance?.disconnect()
             store.clearSessionData()
+            cacheStore.clearSelectedGroup()
             rawMessagesById.clear()
             oldestFetchedMessageId = 0L
             hasInitializedHistoryForChatId = null
+            pendingFilesScreenLoad = false
             _uiState.update {
                 it.copy(
                     authState = TelegramAuthState.Disconnected,
@@ -393,7 +435,10 @@ class TelegramViewModel @JvmOverloads constructor(
                     selectedChatTitle = null,
                     seriesGroups = emptyList(),
                     isLoadingHistory = false,
+                    isInitialBlockingLoad = false,
                     isRefreshingHistory = false,
+                    isShowingOfflineCache = false,
+                    lastCacheLoadedAtMs = null,
                     hasMoreHistory = true,
                     totalLoadedMessages = 0
                 )
@@ -621,6 +666,9 @@ class TelegramViewModel @JvmOverloads constructor(
 
     fun selectGroup(group: TelegramGroupInfo) {
         store.saveSelectedChat(group.chatId, group.title)
+        viewModelScope.launch {
+            cacheStore.saveSelectedGroup(group.chatId, group.title)
+        }
         val chatChanged = _uiState.value.selectedChatId != group.chatId
         _uiState.update {
             it.copy(
@@ -637,6 +685,9 @@ class TelegramViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     seriesGroups = emptyList(),
+                    isInitialBlockingLoad = false,
+                    isShowingOfflineCache = false,
+                    lastCacheLoadedAtMs = null,
                     hasMoreHistory = true,
                     totalLoadedMessages = 0
                 )
@@ -647,34 +698,122 @@ class TelegramViewModel @JvmOverloads constructor(
     fun onEnterTelegramFilesScreen() {
         val state = _uiState.value
         val saved = store.readCredentials()
-        val gw = getOrCreateGateway()
-        if (!gw.isNetworkAvailable()) {
-            _uiState.update { it.copy(errorKind = TelegramErrorKind.NO_INTERNET, errorDetail = null) }
-            return
-        }
+        val initialChatId = state.selectedChatId ?: saved.selectedChatId
 
-        pendingFilesScreenLoad = true
         viewModelScope.launch {
+            // 1. Read local DataStore cache first so returning visits render immediately without blocking.
+            val cached = if (initialChatId != null) cacheStore.readCachedSeries(initialChatId) else null
+            val hasCachedList = cached != null && cached.seriesGroups.isNotEmpty()
+            if (hasCachedList && (_uiState.value.seriesGroups.isEmpty() || hasInitializedHistoryForChatId != initialChatId)) {
+                _uiState.update {
+                    it.copy(
+                        seriesGroups = cached!!.seriesGroups,
+                        lastCacheLoadedAtMs = cached.loadedAtMs,
+                        isInitialBlockingLoad = false,
+                        errorKind = TelegramErrorKind.NONE,
+                        errorDetail = null
+                    )
+                }
+            }
+
+            val hasVisibleData = _uiState.value.seriesGroups.isNotEmpty()
+            val gw = getOrCreateGateway()
+            if (!gw.isNetworkAvailable()) {
+                if (hasVisibleData) {
+                    _uiState.update {
+                        it.copy(
+                            isInitialBlockingLoad = false,
+                            isLoadingHistory = false,
+                            isRefreshingHistory = false,
+                            isShowingOfflineCache = true,
+                            errorKind = TelegramErrorKind.NONE,
+                            errorDetail = null
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isInitialBlockingLoad = false,
+                            isLoadingHistory = false,
+                            isRefreshingHistory = false,
+                            isShowingOfflineCache = false,
+                            errorKind = TelegramErrorKind.NO_INTERNET,
+                            errorDetail = null
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            _uiState.update { it.copy(isShowingOfflineCache = false) }
+            val needBlockingOverlay = !hasVisibleData && initialChatId != null
+            pendingFilesScreenLoad = true
+
             val currentGatewayAuth = gw.authState.value
             if (currentGatewayAuth !is TelegramAuthState.Connected && saved.isSessionAuthorized) {
                 val apiIdInt = saved.apiId.toIntOrNull()
                 if (apiIdInt != null && saved.apiHash.isNotBlank()) {
-                    _uiState.update { it.copy(isLoadingHistory = true, errorKind = TelegramErrorKind.NONE, errorDetail = null) }
-                    gw.resumeExistingSession(apiIdInt, saved.apiHash, store.getOrCreateDatabaseEncryptionKey())
+                    _uiState.update {
+                        it.copy(
+                            isInitialBlockingLoad = needBlockingOverlay,
+                            isLoadingHistory = needBlockingOverlay,
+                            errorKind = TelegramErrorKind.NONE,
+                            errorDetail = null
+                        )
+                    }
+                    val resumeResult = gw.resumeExistingSession(
+                        apiIdInt,
+                        saved.apiHash,
+                        store.getOrCreateDatabaseEncryptionKey()
+                    )
+                    if (resumeResult !is TelegramGatewayResult.Success) {
+                        pendingFilesScreenLoad = false
+                        val stillHasData = _uiState.value.seriesGroups.isNotEmpty()
+                        _uiState.update {
+                            it.copy(
+                                isInitialBlockingLoad = false,
+                                isLoadingHistory = false,
+                                isShowingOfflineCache = resumeResult == TelegramGatewayResult.NoInternet && stillHasData,
+                                errorKind = when {
+                                    resumeResult == TelegramGatewayResult.NoInternet && stillHasData -> TelegramErrorKind.NONE
+                                    resumeResult == TelegramGatewayResult.NoInternet -> TelegramErrorKind.NO_INTERNET
+                                    else -> TelegramErrorKind.GENERIC
+                                },
+                                errorDetail = (resumeResult as? TelegramGatewayResult.Failure)?.message?.takeIf { m -> m.isNotBlank() }
+                            )
+                        }
+                    }
+                } else {
+                    pendingFilesScreenLoad = false
                 }
                 return@launch
+            }
+
+            if (needBlockingOverlay) {
+                _uiState.update {
+                    it.copy(
+                        isInitialBlockingLoad = true,
+                        isLoadingHistory = true,
+                        errorKind = TelegramErrorKind.NONE,
+                        errorDetail = null
+                    )
+                }
             }
 
             if (_uiState.value.groups.isEmpty() && currentGatewayAuth is TelegramAuthState.Connected) {
                 loadPrivateGroupsInternal(autoSelectIfUnset = true)
             }
 
-            val chatId = _uiState.value.selectedChatId ?: state.selectedChatId
-            if (chatId != null && hasInitializedHistoryForChatId != chatId && !_uiState.value.isLoadingHistory) {
+            val chatId = _uiState.value.selectedChatId ?: initialChatId
+            if (chatId != null && hasInitializedHistoryForChatId != chatId) {
                 pendingFilesScreenLoad = false
-                loadInitialHistory(chatId)
+                loadInitialHistory(
+                    chatId = chatId,
+                    showBlockingOverlay = _uiState.value.seriesGroups.isEmpty()
+                )
             } else {
                 pendingFilesScreenLoad = false
+                _uiState.update { it.copy(isInitialBlockingLoad = false) }
             }
         }
     }
@@ -683,11 +822,14 @@ class TelegramViewModel @JvmOverloads constructor(
         val chatId = _uiState.value.selectedChatId ?: return
         val gw = getOrCreateGateway()
         if (!gw.isNetworkAvailable()) {
+            val hasData = _uiState.value.seriesGroups.isNotEmpty()
             _uiState.update {
                 it.copy(
                     isRefreshingHistory = false,
                     isLoadingHistory = false,
-                    errorKind = TelegramErrorKind.NO_INTERNET,
+                    isInitialBlockingLoad = false,
+                    isShowingOfflineCache = hasData,
+                    errorKind = if (hasData) TelegramErrorKind.NONE else TelegramErrorKind.NO_INTERNET,
                     errorDetail = null
                 )
             }
@@ -699,53 +841,69 @@ class TelegramViewModel @JvmOverloads constructor(
                 it.copy(
                     isRefreshingHistory = true,
                     isLoadingHistory = false,
+                    isInitialBlockingLoad = false,
+                    isShowingOfflineCache = false,
                     errorKind = TelegramErrorKind.NONE,
                     errorDetail = null
                 )
             }
-            rawMessagesById.clear()
-            oldestFetchedMessageId = 0L
             hasInitializedHistoryForChatId = chatId
-            fetchBatchInternal(gw, chatId, isRefresh = true)
+            fetchBatchInternal(gw, chatId, isFreshLoad = true)
         }
     }
 
     fun loadMoreHistory() {
         val state = _uiState.value
         val chatId = state.selectedChatId ?: return
-        if (state.isLoadingHistory || state.isRefreshingHistory || !state.hasMoreHistory) return
+        if (state.isLoadingHistory || state.isRefreshingHistory || state.isInitialBlockingLoad || !state.hasMoreHistory) return
         val gw = getOrCreateGateway()
         if (!gw.isNetworkAvailable()) {
-            _uiState.update { it.copy(errorKind = TelegramErrorKind.NO_INTERNET, errorDetail = null) }
+            val hasData = _uiState.value.seriesGroups.isNotEmpty()
+            _uiState.update {
+                it.copy(
+                    isShowingOfflineCache = hasData,
+                    errorKind = if (hasData) TelegramErrorKind.NONE else TelegramErrorKind.NO_INTERNET,
+                    errorDetail = null
+                )
+            }
             return
         }
         historyLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingHistory = true, errorKind = TelegramErrorKind.NONE, errorDetail = null) }
-            fetchBatchInternal(gw, chatId, isRefresh = false)
+            fetchBatchInternal(gw, chatId, isFreshLoad = false)
         }
     }
 
-    private fun loadInitialHistory(chatId: Long) {
+    private fun loadInitialHistory(chatId: Long, showBlockingOverlay: Boolean = true) {
         val gw = getOrCreateGateway()
         if (!gw.isNetworkAvailable()) {
-            _uiState.update { it.copy(errorKind = TelegramErrorKind.NO_INTERNET, errorDetail = null) }
+            val hasData = _uiState.value.seriesGroups.isNotEmpty()
+            _uiState.update {
+                it.copy(
+                    isInitialBlockingLoad = false,
+                    isLoadingHistory = false,
+                    isShowingOfflineCache = hasData,
+                    errorKind = if (hasData) TelegramErrorKind.NONE else TelegramErrorKind.NO_INTERNET,
+                    errorDetail = null
+                )
+            }
             return
         }
         historyLoadJob?.cancel()
         historyLoadJob = viewModelScope.launch {
-            rawMessagesById.clear()
-            oldestFetchedMessageId = 0L
             hasInitializedHistoryForChatId = chatId
             _uiState.update {
                 it.copy(
-                    isLoadingHistory = true,
+                    isInitialBlockingLoad = showBlockingOverlay,
+                    isLoadingHistory = showBlockingOverlay,
                     isRefreshingHistory = false,
+                    isShowingOfflineCache = false,
                     hasMoreHistory = true,
                     errorKind = TelegramErrorKind.NONE,
                     errorDetail = null
                 )
             }
-            fetchBatchInternal(gw, chatId, isRefresh = false)
+            fetchBatchInternal(gw, chatId, isFreshLoad = true)
         }
     }
 
@@ -770,6 +928,7 @@ class TelegramViewModel @JvmOverloads constructor(
                 }
                 if (defaultPick != null) {
                     store.saveSelectedChat(defaultPick.chatId, defaultPick.title)
+                    cacheStore.saveSelectedGroup(defaultPick.chatId, defaultPick.title)
                 }
                 _uiState.update {
                     it.copy(
@@ -782,59 +941,77 @@ class TelegramViewModel @JvmOverloads constructor(
                 val targetChatId = defaultPick?.chatId ?: _uiState.value.selectedChatId
                 if (pendingFilesScreenLoad && targetChatId != null && hasInitializedHistoryForChatId != targetChatId) {
                     pendingFilesScreenLoad = false
-                    loadInitialHistory(targetChatId)
+                    loadInitialHistory(
+                        chatId = targetChatId,
+                        showBlockingOverlay = _uiState.value.seriesGroups.isEmpty()
+                    )
                 } else if (pendingFilesScreenLoad && targetChatId == null) {
                     pendingFilesScreenLoad = false
-                    _uiState.update { it.copy(isLoadingHistory = false) }
+                    _uiState.update { it.copy(isLoadingHistory = false, isInitialBlockingLoad = false) }
                 }
             }
             TelegramGatewayResult.NoInternet -> {
+                val hasData = _uiState.value.seriesGroups.isNotEmpty()
+                pendingFilesScreenLoad = false
                 _uiState.update {
                     it.copy(
                         isLoadingGroups = false,
-                        errorKind = TelegramErrorKind.NO_INTERNET,
+                        isLoadingHistory = false,
+                        isInitialBlockingLoad = false,
+                        isShowingOfflineCache = hasData,
+                        errorKind = if (hasData) TelegramErrorKind.NONE else TelegramErrorKind.NO_INTERNET,
                         errorDetail = null
                     )
                 }
             }
             is TelegramGatewayResult.Failure -> {
+                pendingFilesScreenLoad = false
                 _uiState.update {
                     it.copy(
                         isLoadingGroups = false,
+                        isLoadingHistory = false,
+                        isInitialBlockingLoad = false,
                         errorKind = TelegramErrorKind.GENERIC,
                         errorDetail = res.message.takeIf { m -> m.isNotBlank() }
                     )
                 }
             }
-            else -> _uiState.update { it.copy(isLoadingGroups = false) }
+            else -> _uiState.update { it.copy(isLoadingGroups = false, isInitialBlockingLoad = false) }
         }
     }
 
     private suspend fun fetchBatchInternal(
         gw: TelegramClientGateway,
         chatId: Long,
-        isRefresh: Boolean
+        isFreshLoad: Boolean
     ) {
         var reachedEnd = false
         var fetchedCount = 0
         var attempts = 0
         var errorResult: TelegramGatewayResult<*>? = null
 
+        val workingMessages = if (isFreshLoad) {
+            LinkedHashMap()
+        } else {
+            LinkedHashMap(rawMessagesById)
+        }
+        var workingOldestId = if (isFreshLoad) 0L else oldestFetchedMessageId
+
         // TDLib GetChatHistory can return a tiny cached priming batch (e.g. 1 message) before
         // fetching from server; up to 3 calls fill a 50-message batch cleanly without over-fetching.
         while (fetchedCount < HISTORY_BATCH_SIZE && !reachedEnd && attempts < 3) {
             attempts++
             val remaining = (HISTORY_BATCH_SIZE - fetchedCount).coerceAtLeast(1)
-            when (val res = gw.loadChatHistoryBatch(chatId, oldestFetchedMessageId, remaining)) {
+            when (val res = gw.loadChatHistoryBatch(chatId, workingOldestId, remaining)) {
                 is TelegramGatewayResult.Success -> {
                     val batch = res.data
                     for (msg in batch.messages) {
-                        rawMessagesById[msg.messageId] = msg
+                        workingMessages[msg.messageId] = msg
                     }
                     if (batch.oldestMessageId > 0L &&
-                        (oldestFetchedMessageId == 0L || batch.oldestMessageId < oldestFetchedMessageId)
+                        (workingOldestId == 0L || batch.oldestMessageId < workingOldestId)
                     ) {
-                        oldestFetchedMessageId = batch.oldestMessageId
+                        workingOldestId = batch.oldestMessageId
                     }
                     if (batch.reachedEnd || batch.messages.isEmpty()) {
                         reachedEnd = true
@@ -849,22 +1026,49 @@ class TelegramViewModel @JvmOverloads constructor(
             }
         }
 
-        val grouped = TelegramMessageGrouper.groupMessages(rawMessagesById.values)
-        _uiState.update { cur ->
-            val errKind = when (errorResult) {
-                TelegramGatewayResult.NoInternet -> TelegramErrorKind.NO_INTERNET
-                is TelegramGatewayResult.Failure -> TelegramErrorKind.GENERIC
-                else -> cur.errorKind
+        if (errorResult == null) {
+            rawMessagesById.clear()
+            rawMessagesById.putAll(workingMessages)
+            oldestFetchedMessageId = workingOldestId
+            val grouped = TelegramMessageGrouper.groupMessages(rawMessagesById.values)
+            val loadedAt = System.currentTimeMillis()
+            cacheStore.saveCachedSeries(chatId, grouped, loadedAt)
+            _uiState.update { cur ->
+                cur.copy(
+                    seriesGroups = grouped,
+                    isLoadingHistory = false,
+                    isInitialBlockingLoad = false,
+                    isRefreshingHistory = false,
+                    isShowingOfflineCache = false,
+                    lastCacheLoadedAtMs = loadedAt,
+                    hasMoreHistory = !reachedEnd,
+                    totalLoadedMessages = rawMessagesById.size,
+                    errorKind = TelegramErrorKind.NONE,
+                    errorDetail = null
+                )
             }
-            val errDetail = (errorResult as? TelegramGatewayResult.Failure)?.message?.takeIf { it.isNotBlank() }
+            return
+        }
+
+        val hasExistingData = _uiState.value.seriesGroups.isNotEmpty()
+        val isNoInternet = errorResult == TelegramGatewayResult.NoInternet
+        val errKind = when {
+            isNoInternet && hasExistingData -> TelegramErrorKind.NONE
+            isNoInternet -> TelegramErrorKind.NO_INTERNET
+            errorResult is TelegramGatewayResult.Failure -> TelegramErrorKind.GENERIC
+            else -> _uiState.value.errorKind
+        }
+        val errDetail = (errorResult as? TelegramGatewayResult.Failure)?.message?.takeIf { it.isNotBlank() }
+
+        _uiState.update { cur ->
             cur.copy(
-                seriesGroups = grouped,
                 isLoadingHistory = false,
+                isInitialBlockingLoad = false,
                 isRefreshingHistory = false,
-                hasMoreHistory = !reachedEnd && errorResult == null,
-                totalLoadedMessages = rawMessagesById.size,
-                errorKind = if (errorResult != null) errKind else TelegramErrorKind.NONE,
-                errorDetail = if (errorResult != null) errDetail else null
+                isShowingOfflineCache = isNoInternet && hasExistingData,
+                hasMoreHistory = false,
+                errorKind = errKind,
+                errorDetail = errDetail
             )
         }
     }

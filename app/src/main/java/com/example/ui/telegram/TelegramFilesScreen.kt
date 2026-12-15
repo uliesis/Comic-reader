@@ -1,7 +1,9 @@
 package com.example.ui.telegram
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Refresh
@@ -49,11 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.telegram.TelegramAuthState
@@ -68,7 +73,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun TelegramFilesScreen(
     state: TelegramUiState,
     eInkMode: Boolean,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    bottomContentPadding: Dp = 14.dp,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onSelectGroup: (TelegramGroupInfo) -> Unit,
@@ -83,128 +89,192 @@ fun TelegramFilesScreen(
 
     val isConnected = state.authState is TelegramAuthState.Connected
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("telegram_files_screen"),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.telegram_screen_title),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subtitle = state.selectedChatTitle
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("telegram_selected_group_subtitle")
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("telegram_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.telegram_screen_back)
-                        )
-                    }
-                },
-                actions = {
-                    if (isConnected) {
-                        IconButton(
-                            onClick = {
-                                if (state.groups.isEmpty()) {
-                                    onRefreshGroups()
-                                }
-                                showGroupPicker = true
-                            },
-                            modifier = Modifier.testTag("telegram_switch_group_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Group,
-                                contentDescription = stringResource(R.string.telegram_screen_switch_group)
-                            )
-                        }
-                        IconButton(
-                            onClick = onRefresh,
-                            enabled = !state.isRefreshingHistory,
-                            modifier = Modifier.testTag("telegram_refresh_files_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.telegram_screen_refresh)
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
-    ) { innerPadding ->
-        Box(
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            if (!isConnected) {
-                TelegramCenteredStatus(
-                    title = stringResource(R.string.telegram_files_not_connected_title),
-                    body = stringResource(R.string.telegram_files_not_connected_body),
-                    actionLabel = stringResource(R.string.telegram_screen_back),
-                    onAction = onBack,
-                    modifier = Modifier.testTag("telegram_not_connected_state")
-                )
-            } else if (state.selectedChatId == null) {
-                TelegramCenteredStatus(
-                    title = stringResource(R.string.telegram_screen_title),
-                    body = stringResource(R.string.telegram_files_no_group_selected),
-                    actionLabel = stringResource(R.string.telegram_groups_refresh),
-                    onAction = {
-                        onRefreshGroups()
-                        showGroupPicker = true
+                .testTag("telegram_files_screen"),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.telegram_screen_title),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitle = state.selectedChatTitle
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("telegram_selected_group_subtitle")
+                                )
+                            }
+                        }
                     },
-                    modifier = Modifier.testTag("telegram_no_group_state")
-                )
-            } else {
-                val content: @Composable () -> Unit = {
-                    TelegramSeriesListContent(
-                        state = state,
-                        eInkMode = eInkMode,
-                        locale = currentLocale,
-                        onRefresh = onRefresh,
-                        onLoadMore = onLoadMore
+                    navigationIcon = {
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("telegram_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.telegram_screen_back)
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (isConnected) {
+                            IconButton(
+                                onClick = {
+                                    if (state.groups.isEmpty()) {
+                                        onRefreshGroups()
+                                    }
+                                    showGroupPicker = true
+                                },
+                                modifier = Modifier.testTag("telegram_switch_group_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Group,
+                                    contentDescription = stringResource(R.string.telegram_screen_switch_group)
+                                )
+                            }
+                            IconButton(
+                                onClick = onRefresh,
+                                enabled = !state.isRefreshingHistory && !state.isInitialBlockingLoad,
+                                modifier = Modifier.testTag("telegram_refresh_files_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.telegram_screen_refresh)
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
                     )
-                }
-
-                if (eInkMode) {
-                    // In E-Ink mode, skip PullToRefresh animations for zero-flicker static rendering
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        content()
-                    }
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                if (!isConnected) {
+                    TelegramCenteredStatus(
+                        title = stringResource(R.string.telegram_files_not_connected_title),
+                        body = stringResource(R.string.telegram_files_not_connected_body),
+                        actionLabel = stringResource(R.string.telegram_screen_back),
+                        onAction = { onBack?.invoke() },
+                        modifier = Modifier.testTag("telegram_not_connected_state")
+                    )
+                } else if (state.selectedChatId == null) {
+                    TelegramCenteredStatus(
+                        title = stringResource(R.string.telegram_screen_title),
+                        body = stringResource(R.string.telegram_files_no_group_selected),
+                        actionLabel = stringResource(R.string.telegram_groups_refresh),
+                        onAction = {
+                            onRefreshGroups()
+                            showGroupPicker = true
+                        },
+                        modifier = Modifier.testTag("telegram_no_group_state")
+                    )
                 } else {
-                    PullToRefreshBox(
-                        isRefreshing = state.isRefreshingHistory,
-                        onRefresh = onRefresh,
+                    val content: @Composable () -> Unit = {
+                        TelegramSeriesListContent(
+                            state = state,
+                            eInkMode = eInkMode,
+                            locale = currentLocale,
+                            bottomContentPadding = bottomContentPadding,
+                            onRefresh = onRefresh,
+                            onLoadMore = onLoadMore
+                        )
+                    }
+
+                    if (eInkMode) {
+                        // In E-Ink mode, skip PullToRefresh animations for zero-flicker static rendering
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            content()
+                        }
+                    } else {
+                        PullToRefreshBox(
+                            isRefreshing = state.isRefreshingHistory,
+                            onRefresh = onRefresh,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("telegram_pull_to_refresh")
+                        ) {
+                            content()
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-screen dark blocking loading overlay shown on first load when no cached list exists
+        if (state.isInitialBlockingLoad) {
+            val blockerInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (eInkMode) {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                        } else {
+                            Color.Black.copy(alpha = 0.62f)
+                        }
+                    )
+                    .clickable(
+                        interactionSource = blockerInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("telegram_loading_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = if (eInkMode) 0.dp else 6.dp,
+                    shadowElevation = if (eInkMode) 0.dp else 8.dp,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (eInkMode) {
+                            MaterialTheme.colorScheme.outline
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
+                ) {
+                    Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("telegram_pull_to_refresh")
+                            .widthIn(min = 220.dp, max = 300.dp)
+                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        content()
+                        if (!eInkMode) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(34.dp),
+                                strokeWidth = 3.dp
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.telegram_files_loading_overlay),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -232,6 +302,7 @@ private fun TelegramSeriesListContent(
     state: TelegramUiState,
     eInkMode: Boolean,
     locale: Locale,
+    bottomContentPadding: Dp,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit
 ) {
@@ -266,9 +337,60 @@ private fun TelegramSeriesListContent(
             .fillMaxSize()
             .widthIn(max = 720.dp)
             .testTag("telegram_series_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 14.dp,
+            bottom = bottomContentPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (state.isShowingOfflineCache && state.seriesGroups.isNotEmpty()) {
+            item(key = "telegram_offline_cache_row") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("telegram_offline_cache_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = if (eInkMode) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    } else {
+                        null
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.telegram_files_offline_showing_cache),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("telegram_offline_retry_button")
+                        ) {
+                            Text(stringResource(R.string.telegram_files_retry))
+                        }
+                    }
+                }
+            }
+        }
+
         if (errorMessage != null) {
             item(key = "telegram_error_row") {
                 Surface(
@@ -310,7 +432,12 @@ private fun TelegramSeriesListContent(
             }
         }
 
-        if (state.seriesGroups.isEmpty() && !state.isLoadingHistory && !state.isRefreshingHistory) {
+        if (
+            state.seriesGroups.isEmpty() &&
+            !state.isLoadingHistory &&
+            !state.isInitialBlockingLoad &&
+            !state.isRefreshingHistory
+        ) {
             item(key = "telegram_empty_row") {
                 TelegramCenteredStatus(
                     title = stringResource(R.string.telegram_files_empty_title),
@@ -339,7 +466,7 @@ private fun TelegramSeriesListContent(
             )
         }
 
-        if (state.isLoadingHistory || state.isRefreshingHistory) {
+        if ((state.isLoadingHistory || state.isRefreshingHistory) && !state.isInitialBlockingLoad) {
             item(key = "telegram_loading_footer") {
                 Row(
                     modifier = Modifier

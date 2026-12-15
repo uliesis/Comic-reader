@@ -147,6 +147,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.data.local.CollectionComicEntity
@@ -174,14 +175,17 @@ import kotlin.math.roundToInt
 enum class LibraryTab(
     val label: String,
     @StringRes val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val selectedIcon: ImageVector? = null,
+    val unselectedIcon: ImageVector? = null,
+    @DrawableRes val iconRes: Int? = null,
+    val iconOnly: Boolean = false,
     val testTag: String
 ) {
-    READING("Reading", R.string.tab_reading, Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_tab_reading"),
-    LIBRARY("Library", R.string.tab_library, Icons.Filled.GridView, Icons.Outlined.GridView, "nav_tab_library"),
-    COLLECTION("Tracking", R.string.tab_collection, Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, "nav_tab_collection"),
-    STATS("Stats", R.string.tab_stats, Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats")
+    READING("Reading", R.string.tab_reading, Icons.Filled.MenuBook, Icons.Outlined.MenuBook, testTag = "nav_tab_reading"),
+    LIBRARY("Library", R.string.tab_library, Icons.Filled.GridView, Icons.Outlined.GridView, testTag = "nav_tab_library"),
+    COLLECTION("Tracking", R.string.tab_collection, Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, testTag = "nav_tab_collection"),
+    STATS("Stats", R.string.tab_stats, Icons.Filled.BarChart, Icons.Outlined.BarChart, testTag = "nav_tab_stats"),
+    TELEGRAM("Telegram", R.string.tab_telegram, iconRes = R.drawable.ic_telegram, iconOnly = true, testTag = "nav_tab_telegram")
 }
 
 @Composable
@@ -300,6 +304,8 @@ fun LibraryScreen(
     onDismissLibraryComicVineDialogs: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     statsContent: @Composable () -> Unit = {},
+    showTelegramTab: Boolean = false,
+    telegramContent: @Composable () -> Unit = {},
     telegramState: com.example.ui.telegram.TelegramUiState? = null,
     telegramActions: com.example.ui.telegram.TelegramSettingsActions? = null,
     onClearStatus: () -> Unit
@@ -356,6 +362,12 @@ fun LibraryScreen(
         onClearSelection()
         onClearSeriesSelection()
         onClearReadingSelection()
+    }
+
+    LaunchedEffect(showTelegramTab) {
+        if (!showTelegramTab && activeTab == LibraryTab.TELEGRAM) {
+            activeTab = LibraryTab.READING
+        }
     }
 
     val inSeriesDetail = activeTab == LibraryTab.LIBRARY && state.selectedSeries != null
@@ -598,6 +610,10 @@ fun LibraryScreen(
                     LibraryTab.STATS -> {
                         statsContent()
                     }
+
+                    LibraryTab.TELEGRAM -> {
+                        telegramContent()
+                    }
                 }
             }
 
@@ -607,6 +623,7 @@ fun LibraryScreen(
                     (activeTab == LibraryTab.LIBRARY && (isSelectionMode || isSeriesSelectionMode))
             FloatingBottomNavigationPill(
                 activeTab = activeTab,
+                showTelegramTab = showTelegramTab,
                 enabled = !isSelectionLockActive,
                 onSelectTab = { newTab ->
                     if (isSelectionMode && newTab != activeTab) {
@@ -3279,11 +3296,19 @@ private fun ReadingTabContent(
 @Composable
 private fun FloatingBottomNavigationPill(
     activeTab: LibraryTab,
+    showTelegramTab: Boolean = false,
     onSelectTab: (LibraryTab) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val visibleTabs = remember(showTelegramTab) {
+        if (showTelegramTab) {
+            LibraryTab.entries
+        } else {
+            LibraryTab.entries.filter { it != LibraryTab.TELEGRAM }
+        }
+    }
     Surface(
         shape = CircleShape,
         color = colorScheme.surface.copy(alpha = 0.96f),
@@ -3302,8 +3327,20 @@ private fun FloatingBottomNavigationPill(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LibraryTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val selected = tab == activeTab
+                val tabLabel = stringResource(tab.labelRes)
+                val itemModifier = if (tab.iconOnly) {
+                    Modifier
+                        .width(52.dp)
+                        .heightIn(min = 52.dp)
+                        .testTag(tab.testTag)
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .testTag(tab.testTag)
+                }
                 Surface(
                     onClick = { onSelectTab(tab) },
                     enabled = enabled,
@@ -3313,33 +3350,61 @@ private fun FloatingBottomNavigationPill(
                     } else {
                         Color.Transparent
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag(tab.testTag)
+                    modifier = itemModifier
                 ) {
-                    val tabLabel = stringResource(tab.labelRes)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tabLabel,
-                            tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        Text(
-                            text = tabLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (tab.iconOnly) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val drawableRes = tab.iconRes
+                            if (drawableRes != null) {
+                                Icon(
+                                    painter = painterResource(drawableRes),
+                                    contentDescription = tabLabel,
+                                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            } else {
+                                val vec = if (selected) tab.selectedIcon else tab.unselectedIcon
+                                if (vec != null) {
+                                    Icon(
+                                        imageVector = vec,
+                                        contentDescription = tabLabel,
+                                        tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            val vec = if (selected) tab.selectedIcon else tab.unselectedIcon
+                            if (vec != null) {
+                                Icon(
+                                    imageVector = vec,
+                                    contentDescription = tabLabel,
+                                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

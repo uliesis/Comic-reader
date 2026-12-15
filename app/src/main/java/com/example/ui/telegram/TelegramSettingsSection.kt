@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Search
@@ -419,7 +419,7 @@ fun TelegramSettingsSection(
                 }
             }
         } else {
-            // Compact connected state: status + selected group + Choose group + View files (if selected) + Disconnect
+            // Compact connected state: ONLY status, selected group, Choose group, and Disconnect
             val selectedTitle = state.selectedChatTitle?.takeIf { it.isNotBlank() }
             val hasSelectedGroup = state.selectedChatId != null && selectedTitle != null
             val selectedGroupDisplay = selectedTitle ?: stringResource(R.string.telegram_group_none)
@@ -490,27 +490,6 @@ fun TelegramSettingsSection(
                 Text(stringResource(R.string.telegram_choose_group_button))
             }
 
-            if (hasSelectedGroup) {
-                Button(
-                    onClick = {
-                        onDismissSheet()
-                        actions.onOpenTelegramFiles()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("telegram_view_files_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.telegram_view_files_button))
-                }
-            }
-
             OutlinedButton(
                 onClick = actions.onDisconnect,
                 enabled = !state.isDisconnecting,
@@ -569,30 +548,35 @@ fun TelegramFloatingGroupPickerDialog(
         )
     ) {
         ProvideAppLocale {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 520.dp)
-                    .testTag("telegram_group_picker_modal"),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = if (eInkMode) 0.dp else 6.dp,
-                shadowElevation = if (eInkMode) 0.dp else 10.dp,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (eInkMode) {
-                        MaterialTheme.colorScheme.outline
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                )
+            BoxWithConstraints(
+                contentAlignment = Alignment.Center
             ) {
-                Column(
+                val modalMaxHeight = (maxHeight * 0.70f).coerceAtLeast(240.dp)
+                Surface(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 520.dp)
+                        .heightIn(max = modalMaxHeight)
+                        .testTag("telegram_group_picker_modal"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = if (eInkMode) 0.dp else 6.dp,
+                    shadowElevation = if (eInkMode) 0.dp else 10.dp,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (eInkMode) {
+                            MaterialTheme.colorScheme.outline
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    )
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 18.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                     // Header: Title + Total count
                     Column(
                         modifier = Modifier
@@ -683,11 +667,12 @@ fun TelegramFloatingGroupPickerDialog(
                         }
                     )
 
-                    // Independently scrollable list inside the floating modal
+                    // Independently scrollable list inside the floating modal (constrained by 70% max height)
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 340.dp)
+                            .weight(1f, fill = false)
+                            .heightIn(min = 100.dp)
                             .testTag("telegram_group_picker_list"),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -834,6 +819,7 @@ fun TelegramFloatingGroupPickerDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

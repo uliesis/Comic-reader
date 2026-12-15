@@ -297,6 +297,25 @@ fun PanelFlowNavHost(
                         onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
+                showTelegramTab = telegramState.showBottomNavEntry,
+                telegramContent = {
+                    LaunchedEffect(telegramState.selectedChatId) {
+                        telegramViewModel.onEnterTelegramFilesScreen()
+                    }
+                    TelegramFilesScreen(
+                        state = telegramState,
+                        eInkMode = libraryState.preferences.eInkMode,
+                        onBack = null,
+                        bottomContentPadding = 112.dp,
+                        onRefresh = telegramViewModel::refreshHistory,
+                        onLoadMore = telegramViewModel::loadMoreHistory,
+                        onSelectGroup = { group ->
+                            telegramViewModel.selectGroup(group)
+                            telegramViewModel.onEnterTelegramFilesScreen()
+                        },
+                        onRefreshGroups = telegramViewModel::refreshPrivateGroups
+                    )
+                },
                 telegramState = telegramState,
                 telegramActions = telegramSettingsActions,
                 onClearStatus = libraryViewModel::clearStatusMessage

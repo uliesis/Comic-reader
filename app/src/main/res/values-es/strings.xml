@@ -1166,4 +1166,7 @@
     <string name="telegram_groups_searching">Buscando en Telegram…</string>
     <string name="telegram_group_not_found">No se encontró \'%1$s\'. Revisa que el grupo exista en tu cuenta de Telegram y que no esté archivado</string>
     <string name="telegram_group_picker_cancel">Cancelar</string>
+    <string name="telegram_files_loading_overlay">Cargando archivos de Telegram…</string>
+    <string name="telegram_files_offline_showing_cache">Sin conexión, mostrando última lista</string>
+    <string name="tab_telegram">Telegram</string>
 </resources>

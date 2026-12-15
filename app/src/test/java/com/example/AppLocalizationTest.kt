@@ -67,7 +67,13 @@ class AppLocalizationTest {
     @Test
     fun bottomNavDoesNotContainFoldersTabAndUsesTrackingLabel() {
         assertEquals(
-            listOf(LibraryTab.READING, LibraryTab.LIBRARY, LibraryTab.COLLECTION, LibraryTab.STATS),
+            listOf(
+                LibraryTab.READING,
+                LibraryTab.LIBRARY,
+                LibraryTab.COLLECTION,
+                LibraryTab.STATS,
+                LibraryTab.TELEGRAM
+            ),
             LibraryTab.entries
         )
         assertFalse(LibraryTab.entries.any { it.testTag == "nav_tab_folders" })
