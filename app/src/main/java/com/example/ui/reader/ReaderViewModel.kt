@@ -387,18 +387,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val needHighRes = snapshot.readingMode == ReadingMode.PANEL_BY_PANEL &&
             session.detectedFormat != ArchiveFormat.PDF
         val secBmp = if (secPage != null) {
-            try {
-                repository.decodePage(
-                    session = session,
-                    pageIndex = secPage,
-                    targetWidth = viewportWidthPx,
-                    targetHeight = viewportHeightPx,
-                    highRes = needHighRes
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
+            val cachedSec = repository.getCachedPageBitmap(session, secPage)?.takeIf { !it.isRecycled }
+            if (cachedSec != null && !needHighRes) {
+                cachedSec
+            } else {
+                try {
+                    repository.decodePage(
+                        session = session,
+                        pageIndex = secPage,
+                        targetWidth = viewportWidthPx,
+                        targetHeight = viewportHeightPx,
+                        highRes = needHighRes
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
             }
         } else {
             null
@@ -702,6 +707,50 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         endOfComicJob?.cancel()
     }
 
+    /**
+     * Ensures the bitmap for [pageIndex] is decoded and present in the in-memory cache
+     * without mutating [uiState] or showing a loading spinner, so double-buffered page turns
+     * can keep the current page visible until the destination bitmap is ready.
+     */
+    suspend fun ensurePageBitmapReady(pageIndex: Int): Bitmap? {
+        val session = activeSession ?: return null
+        if (pageIndex !in 0 until session.pageCount) return null
+        val cached = repository.getCachedPageBitmap(session, pageIndex)?.takeIf { !it.isRecycled }
+        if (cached != null) {
+            if (SpreadLayoutCalculator.isWideSpreadDimensions(cached.width, cached.height)) {
+                widePageIndices.add(pageIndex)
+            } else {
+                widePageIndices.remove(pageIndex)
+            }
+            return cached
+        }
+        val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL &&
+            session.detectedFormat != ArchiveFormat.PDF
+        return try {
+            val decoded = repository.decodePage(
+                session = session,
+                pageIndex = pageIndex,
+                targetWidth = viewportWidthPx,
+                targetHeight = viewportHeightPx,
+                highRes = needHighRes
+            )
+            if (!decoded.isRecycled) {
+                if (SpreadLayoutCalculator.isWideSpreadDimensions(decoded.width, decoded.height)) {
+                    widePageIndices.add(pageIndex)
+                } else {
+                    widePageIndices.remove(pageIndex)
+                }
+                decoded
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private suspend fun loadPageInternal(
         session: OpenedBookSession,
         pageIndex: Int,
@@ -716,43 +765,22 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         highResJob?.cancel()
         sharpenJob?.cancel()
 
-        val initialCachedBmp = repository.getCachedPageBitmap(session, safePage)
-        val cachedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
-        val cachedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
-
-        _uiState.update {
-            it.copy(
-                currentPage = safePage,
-                bitmap = initialCachedBmp ?: it.bitmap,
-                sharpenedBitmap = null,
-                adjacentPrevBitmap = cachedPrev,
-                adjacentNextBitmap = cachedNext,
-                analysis = null,
-                currentStepIndex = 0,
-                totalStepsOnPage = 1,
-                isLoading = initialCachedBmp == null,
-                isAnalyzing = false,
-                isFullPagePeek = false,
-                isEditingPanels = false,
-                editablePanels = emptyList(),
-                selectedEditPanelIndex = -1,
-                hasPendingRedetectClear = false,
-                isRedetectingPanels = false,
-                hasCustomPanelsOnPage = false,
-                errorMessage = null
-            )
-        }
-
         try {
-            val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL &&
+            val beforeSnapshot = _uiState.value
+            val needHighRes = beforeSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL &&
                 session.detectedFormat != ArchiveFormat.PDF
-            val bitmap = repository.decodePage(
-                session = session,
-                pageIndex = safePage,
-                targetWidth = viewportWidthPx,
-                targetHeight = viewportHeightPx,
-                highRes = needHighRes
-            )
+            val cachedPrimary = repository.getCachedPageBitmap(session, safePage)?.takeIf { !it.isRecycled }
+            val bitmap = if (cachedPrimary != null && !needHighRes) {
+                cachedPrimary
+            } else {
+                repository.decodePage(
+                    session = session,
+                    pageIndex = safePage,
+                    targetWidth = viewportWidthPx,
+                    targetHeight = viewportHeightPx,
+                    highRes = needHighRes
+                )
+            }
             if (SpreadLayoutCalculator.isWideSpreadDimensions(bitmap.width, bitmap.height)) {
                 widePageIndices.add(safePage)
             } else {
@@ -761,23 +789,188 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
             val refreshedPrev = if (safePage > 0) repository.getCachedPageBitmap(session, safePage - 1) else null
             val refreshedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
-
-            _uiState.update {
-                it.copy(
-                    bitmap = bitmap,
-                    adjacentPrevBitmap = refreshedPrev,
-                    adjacentNextBitmap = refreshedNext,
-                    isLoading = false,
-                    endOfComicCard = EndOfComicCardState()
-                )
-            }
-
-            trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
-
-            scheduleSharpenCurrentPage(safePage, bitmap)
-
             val currentSnapshot = _uiState.value
-            if (currentSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL) {
+
+            if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE) {
+                val twoPageActive = isLandscapeTwoPageActiveNow(currentSnapshot.twoPageLandscapeEnabled)
+                if (twoPageActive) {
+                    // Probe cached neighbors so spread layout reflects known wide double-pages
+                    for (probeIdx in (safePage - 2)..(safePage + 2)) {
+                        if (probeIdx in 0 until session.pageCount) {
+                            val cachedProbe = repository.getCachedPageBitmap(session, probeIdx)
+                            if (cachedProbe != null && !cachedProbe.isRecycled) {
+                                if (SpreadLayoutCalculator.isWideSpreadDimensions(cachedProbe.width, cachedProbe.height)) {
+                                    widePageIndices.add(probeIdx)
+                                } else {
+                                    widePageIndices.remove(probeIdx)
+                                }
+                            }
+                        }
+                    }
+
+                    var spread = SpreadLayoutCalculator.findSpreadForPage(
+                        pageIndex = safePage,
+                        pageCount = session.pageCount,
+                        comicType = currentSnapshot.comicType,
+                        widePageIndices = widePageIndices
+                    )
+                    val secPage = spread?.let {
+                        if (it.primaryPageIndex == safePage) it.secondaryPageIndex else it.primaryPageIndex
+                    }?.takeIf { it != safePage && it in 0 until session.pageCount }
+
+                    var secBmp = if (secPage != null) {
+                        val cachedSec = repository.getCachedPageBitmap(session, secPage)?.takeIf { !it.isRecycled }
+                        cachedSec ?: try {
+                            repository.decodePage(
+                                session = session,
+                                pageIndex = secPage,
+                                targetWidth = viewportWidthPx,
+                                targetHeight = viewportHeightPx,
+                                highRes = false
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                    if (secPage != null && secBmp != null && !secBmp.isRecycled &&
+                        SpreadLayoutCalculator.isWideSpreadDimensions(secBmp.width, secBmp.height)
+                    ) {
+                        widePageIndices.add(secPage)
+                        spread = SpreadLayoutCalculator.findSpreadForPage(
+                            pageIndex = safePage,
+                            pageCount = session.pageCount,
+                            comicType = currentSnapshot.comicType,
+                            widePageIndices = widePageIndices
+                        )
+                        if (spread?.isPaired != true) {
+                            secBmp = null
+                        }
+                    }
+
+                    val allSpreads = SpreadLayoutCalculator.buildSpreads(
+                        pageCount = session.pageCount,
+                        comicType = currentSnapshot.comicType,
+                        widePageIndices = widePageIndices
+                    )
+                    val resolvedSpread = allSpreads.firstOrNull { safePage in it.readingOrderPages } ?: spread
+                    val prevSpread = resolvedSpread?.let { allSpreads.getOrNull(it.spreadIndex - 1) }
+                    val nextSpread = resolvedSpread?.let { allSpreads.getOrNull(it.spreadIndex + 1) }
+                    val prevSpreadPriBmp = prevSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                    val prevSpreadSecBmp = prevSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                    val nextSpreadPriBmp = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+                    val nextSpreadSecBmp = nextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+
+                    _uiState.update { cur ->
+                        val keepPrevPri = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadPrimaryBitmap?.takeIf { !it.isRecycled } else null
+                        val keepPrevSec = if (cur.adjacentPrevSpread == prevSpread) cur.adjacentPrevSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
+                        val keepNextPri = if (cur.adjacentNextSpread == nextSpread) cur.adjacentNextSpreadPrimaryBitmap?.takeIf { !it.isRecycled } else null
+                        val keepNextSec = if (cur.adjacentNextSpread == nextSpread) cur.adjacentNextSpreadSecondaryBitmap?.takeIf { !it.isRecycled } else null
+                        cur.copy(
+                            currentPage = safePage,
+                            bitmap = bitmap,
+                            sharpenedBitmap = null,
+                            adjacentPrevBitmap = refreshedPrev,
+                            adjacentNextBitmap = refreshedNext,
+                            analysis = null,
+                            currentStepIndex = 0,
+                            totalStepsOnPage = 1,
+                            isLoading = false,
+                            isAnalyzing = false,
+                            isFullPagePeek = false,
+                            isEditingPanels = false,
+                            editablePanels = emptyList(),
+                            selectedEditPanelIndex = -1,
+                            hasPendingRedetectClear = false,
+                            isRedetectingPanels = false,
+                            hasCustomPanelsOnPage = false,
+                            errorMessage = null,
+                            endOfComicCard = EndOfComicCardState(),
+                            isTwoPageSpreadActive = true,
+                            activeSpread = resolvedSpread,
+                            spreadSecondaryBitmap = if (resolvedSpread?.isPaired == true) secBmp else null,
+                            adjacentPrevSpread = prevSpread,
+                            adjacentPrevSpreadPrimaryBitmap = prevSpreadPriBmp ?: keepPrevPri,
+                            adjacentPrevSpreadSecondaryBitmap = prevSpreadSecBmp ?: keepPrevSec,
+                            adjacentNextSpread = nextSpread,
+                            adjacentNextSpreadPrimaryBitmap = nextSpreadPriBmp ?: keepNextPri,
+                            adjacentNextSpreadSecondaryBitmap = nextSpreadSecBmp ?: keepNextSec,
+                            spreadPanelSteps = emptyList(),
+                            currentSpreadStepIndex = 0
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            currentPage = safePage,
+                            bitmap = bitmap,
+                            sharpenedBitmap = null,
+                            adjacentPrevBitmap = refreshedPrev,
+                            adjacentNextBitmap = refreshedNext,
+                            analysis = null,
+                            currentStepIndex = 0,
+                            totalStepsOnPage = 1,
+                            isLoading = false,
+                            isAnalyzing = false,
+                            isFullPagePeek = false,
+                            isEditingPanels = false,
+                            editablePanels = emptyList(),
+                            selectedEditPanelIndex = -1,
+                            hasPendingRedetectClear = false,
+                            isRedetectingPanels = false,
+                            hasCustomPanelsOnPage = false,
+                            errorMessage = null,
+                            endOfComicCard = EndOfComicCardState(),
+                            isTwoPageSpreadActive = false,
+                            activeSpread = null,
+                            spreadSecondaryBitmap = null,
+                            adjacentPrevSpread = null,
+                            adjacentPrevSpreadPrimaryBitmap = null,
+                            adjacentPrevSpreadSecondaryBitmap = null,
+                            adjacentNextSpread = null,
+                            adjacentNextSpreadPrimaryBitmap = null,
+                            adjacentNextSpreadSecondaryBitmap = null,
+                            spreadPanelSteps = emptyList(),
+                            currentSpreadStepIndex = 0
+                        )
+                    }
+                }
+
+                trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                scheduleSharpenCurrentPage(safePage, bitmap)
+                preloadAdjacentPages(session, safePage)
+                persistProgress(safePage, 0, session.pageCount)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        currentPage = safePage,
+                        bitmap = bitmap,
+                        sharpenedBitmap = null,
+                        adjacentPrevBitmap = refreshedPrev,
+                        adjacentNextBitmap = refreshedNext,
+                        analysis = null,
+                        currentStepIndex = 0,
+                        totalStepsOnPage = 1,
+                        isLoading = false,
+                        isAnalyzing = false,
+                        isFullPagePeek = false,
+                        isEditingPanels = false,
+                        editablePanels = emptyList(),
+                        selectedEditPanelIndex = -1,
+                        hasPendingRedetectClear = false,
+                        isRedetectingPanels = false,
+                        hasCustomPanelsOnPage = false,
+                        errorMessage = null,
+                        endOfComicCard = EndOfComicCardState()
+                    )
+                }
+
+                trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                scheduleSharpenCurrentPage(safePage, bitmap)
                 preloadAdjacentPages(session, safePage)
                 runPanelAnalysisForPage(
                     session = session,
@@ -787,19 +980,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     targetStep = targetStep,
                     landOnLastStep = landOnLastStep
                 )
-            } else {
-                // Full Page mode skips ML panel detection until user switches to Panel Mode
-                syncSpreadForCurrentPage(
-                    session = session,
-                    primaryPage = safePage,
-                    primaryAnalysis = null,
-                    targetPageStepIndex = 0,
-                    landOnLastStep = landOnLastStep
-                )
-                if (!isLandscapeTwoPageActiveNow(_uiState.value.twoPageLandscapeEnabled)) {
-                    preloadAdjacentPages(session, safePage)
-                }
-                persistProgress(safePage, 0, session.pageCount)
             }
         } catch (e: CancellationException) {
             throw e
@@ -994,13 +1174,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 ensureActive()
                 if (_uiState.value.currentPage != currentPage) return@launch
                 try {
-                    val decoded = repository.decodePage(
-                        session = session,
-                        pageIndex = targetPage,
-                        targetWidth = targetW,
-                        targetHeight = targetH,
-                        highRes = useHighRes
-                    )
+                    val cachedTarget = repository.getCachedPageBitmap(session, targetPage)?.takeIf { !it.isRecycled }
+                    val decoded = if (cachedTarget != null && !useHighRes) {
+                        cachedTarget
+                    } else {
+                        repository.decodePage(
+                            session = session,
+                            pageIndex = targetPage,
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                            highRes = useHighRes
+                        )
+                    }
                     if (_uiState.value.currentPage == currentPage) {
                         val isTargetWide = SpreadLayoutCalculator.isWideSpreadDimensions(decoded.width, decoded.height)
                         val wideChanged = if (isTargetWide) {

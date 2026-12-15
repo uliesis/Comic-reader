@@ -1,6 +1,21 @@
 package com.example.ui.reader
 
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
+
+/**
+ * Direct handle into [ReaderViewport]'s unified [turnPage] flow so hardware volume buttons
+ * trigger the exact same animated double-buffered page turn as finger swipes and edge taps
+ * without mutating state or triggering recomposition in [ReaderScreen].
+ */
+@Stable
+class PageTurnHandle {
+    internal var onTurnPage: ((Int) -> Unit)? = null
+
+    fun turnPage(direction: Int) {
+        onTurnPage?.invoke(direction)
+    }
+}
 
 class VolumeKeyController {
     private var onNext: (() -> Unit)? = null

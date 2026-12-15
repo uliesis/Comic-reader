@@ -531,6 +531,25 @@ fun DrawScope.drawPlayBooksSinglePageFlip(
     }
 
     val p = progress.coerceIn(0f, 1f)
+    if (p >= 0.999f) {
+        val settledMetrics = computeSinglePageMetrics(afterBitmap, boxW, boxH)
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            native.drawRect(0f, 0f, boxW, boxH, buffers.bgMaskPaint)
+            buffers.pageBitmapPaint.alpha = 255
+            drawBitmapFittedInRect(
+                canvas = native,
+                bitmap = afterBitmap,
+                rectLeft = settledMetrics.left,
+                rectTop = settledMetrics.top,
+                rectWidth = settledMetrics.width,
+                rectHeight = settledMetrics.height,
+                buffers = buffers,
+                paint = buffers.pageBitmapPaint
+            )
+        }
+        return
+    }
     val angleDeg = if (isAdvancing) {
         p * maxAngleDeg
     } else {

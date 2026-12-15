@@ -93,6 +93,7 @@ private data class CameraPose(
 @Composable
 fun ReaderViewport(
     bitmap: Bitmap,
+    comicId: String = "",
     currentPage: Int,
     pageCount: Int = 1,
     isLoading: Boolean = false,
@@ -130,6 +131,8 @@ fun ReaderViewport(
     accentColor: Color,
     onAccentColor: Color,
     secondaryAccentColor: Color,
+    pageTurnHandle: PageTurnHandle? = null,
+    onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
     onPageNext: () -> Unit = {},
@@ -178,12 +181,65 @@ fun ReaderViewport(
     var panelExtraTy by remember { mutableFloatStateOf(0f) }
     var panelHasManualPan by remember { mutableStateOf(false) }
 
-    // Book page-turn flip state (shared by interactive finger drag & automatic/panel page turns)
-    var lastSettledPage by remember { mutableIntStateOf(currentPage) }
-    var lastSettledBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var lastSettledSpread by remember { mutableStateOf<SpreadSlot?>(null) }
-    var lastSettledSpreadVisual by remember { mutableStateOf<SpreadFlipVisual?>(null) }
-    var lastSettledTwoPageActive by remember { mutableStateOf(isTwoPageSpreadActive) }
+    // In-memory double-buffer page bitmap cache keyed by comicId and pageIndex
+    val pageBitmapCache = remember(comicId) {
+        object : LinkedHashMap<Int, Bitmap>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean {
+                return size > 12
+            }
+        }
+    }
+    if (!bitmap.isRecycled) {
+        pageBitmapCache[currentPage] = bitmap
+    }
+    prevPageBitmap?.takeIf { !it.isRecycled }?.let {
+        if (currentPage > 0) pageBitmapCache[currentPage - 1] = it
+    }
+    nextPageBitmap?.takeIf { !it.isRecycled }?.let {
+        if (currentPage + 1 < pageCount) pageBitmapCache[currentPage + 1] = it
+    }
+    activeSpread?.let { spread ->
+        val secIdx = if (spread.primaryPageIndex == currentPage) spread.secondaryPageIndex else spread.primaryPageIndex
+        if (secIdx != null && validSecondaryBitmap != null) {
+            pageBitmapCache[secIdx] = validSecondaryBitmap
+        }
+    }
+    prevSpread?.let { spread ->
+        prevSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[spread.primaryPageIndex] = it }
+        spread.secondaryPageIndex?.let { secIdx ->
+            prevSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[secIdx] = it }
+        }
+    }
+    nextSpread?.let { spread ->
+        nextSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[spread.primaryPageIndex] = it }
+        spread.secondaryPageIndex?.let { secIdx ->
+            nextSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { pageBitmapCache[secIdx] = it }
+        }
+    }
+
+    val latestOnEnsurePageBitmapReady by rememberUpdatedState(onEnsurePageBitmapReady)
+    LaunchedEffect(comicId, currentPage, pageCount, activeSpread, isTwoPageSpreadActive) {
+        val loader = latestOnEnsurePageBitmapReady ?: return@LaunchedEffect
+        val preloadTargets = buildList {
+            if (isTwoPageSpreadActive) {
+                nextSpread?.readingOrderPages?.let { addAll(it) }
+                prevSpread?.readingOrderPages?.let { addAll(it) }
+            }
+            if (currentPage + 1 < pageCount) add(currentPage + 1)
+            if (currentPage - 1 >= 0) add(currentPage - 1)
+        }.distinct().filter { it in 0 until pageCount && it != currentPage }
+        for (idx in preloadTargets) {
+            val existing = pageBitmapCache[idx]
+            if (existing == null || existing.isRecycled) {
+                val loaded = loader(idx)
+                if (loaded != null && !loaded.isRecycled) {
+                    pageBitmapCache[idx] = loaded
+                }
+            }
+        }
+    }
+
+    // Book page-turn double-buffer state (unified across finger swipe, edge taps, and volume buttons)
     var curlActive by remember { mutableStateOf(false) }
     var curlIsSpreadMode by remember { mutableStateOf(false) }
     var curlTurningBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -192,7 +248,9 @@ fun ReaderViewport(
     var curlUnderneathSpreadVisual by remember { mutableStateOf<SpreadFlipVisual?>(null) }
     var curlMovingRightToLeft by remember { mutableStateOf(true) }
     var curlTurningOnLeftSide by remember { mutableStateOf(true) }
-    var pendingCommitTargetPage by remember { mutableStateOf<Int?>(null) }
+    var awaitingCommittedPage by remember { mutableStateOf<Int?>(null) }
+    var isTurningPage by remember { mutableStateOf(false) }
+    var activeTurnToken by remember { mutableIntStateOf(0) }
     var interactiveDragProgress by remember { mutableStateOf<Float?>(null) }
     var curlAnimationJob by remember { mutableStateOf<Job?>(null) }
     val pageTurnProgress = remember { Animatable(1f) }
@@ -218,126 +276,23 @@ fun ReaderViewport(
         }
     }
 
+    // Seamless double-buffer handoff: once the committed page arrives on the base canvas,
+    // drop the settled flip overlay on the exact same frame with zero flash or reload.
     LaunchedEffect(
         bitmap,
         currentPage,
         activeSpread,
         validSecondaryBitmap,
         isTwoPageSpreadActive,
-        alwaysShowInPairs,
-        readingMode,
         isLoading,
-        pageTurnAnimation,
         eInkMode
     ) {
         if (isLoading || bitmap.isRecycled) return@LaunchedEffect
         if (isTwoPageSpreadActive && (activeSpread == null || currentPage !in activeSpread.readingOrderPages)) {
             return@LaunchedEffect
         }
-
-        val currentVisual = buildActiveSpreadCurlVisual(
-            isTwoPageSpreadActive = isTwoPageSpreadActive,
-            activeSpread = activeSpread,
-            currentPage = currentPage,
-            primaryBitmap = bitmap,
-            secondaryBitmap = validSecondaryBitmap,
-            alwaysShowInPairs = alwaysShowInPairs,
-            readingMode = readingMode
-        )
-
-        val previousBmp = lastSettledBitmap
-        val previousPage = lastSettledPage
-        val previousSpread = lastSettledSpread
-        val previousVisual = lastSettledSpreadVisual
-        val wasTwoPage = lastSettledTwoPageActive
-
-        lastSettledBitmap = bitmap
-        lastSettledPage = currentPage
-        lastSettledSpread = activeSpread
-        lastSettledSpreadVisual = currentVisual
-        lastSettledTwoPageActive = isTwoPageSpreadActive
-
-        if (pendingCommitTargetPage == currentPage) {
-            // Finger-drag turn already committed and animating toward 1f; ensure destination visual is populated
-            pendingCommitTargetPage = null
-            val isAdvancingCommit = (curlMovingRightToLeft == curlTurningOnLeftSide)
-            if (isAdvancingCommit) {
-                if (curlUnderneathBitmap == null) {
-                    curlUnderneathBitmap = bitmap
-                }
-                if (currentVisual.hasValidBitmap()) {
-                    curlUnderneathSpreadVisual = currentVisual
-                }
-            } else {
-                if (curlTurningBitmap == null) {
-                    curlTurningBitmap = bitmap
-                }
-                if (currentVisual.hasValidBitmap()) {
-                    curlTurningSpreadVisual = currentVisual
-                }
-            }
-            return@LaunchedEffect
-        }
-        pendingCommitTargetPage = null
-        interactiveDragProgress = null
-
-        val layoutChanged = wasTwoPage != isTwoPageSpreadActive
-        val transitionChanged = if (isTwoPageSpreadActive) {
-            previousSpread != null &&
-                activeSpread != null &&
-                previousSpread.spreadIndex != activeSpread.spreadIndex &&
-                previousVisual != null &&
-                !previousVisual.hasSameBitmaps(currentVisual)
-        } else {
-            previousBmp != null &&
-                previousBmp !== bitmap &&
-                !previousBmp.isRecycled &&
-                previousPage != currentPage
-        }
-
-        if (!eInkMode &&
-            !layoutChanged &&
-            transitionChanged &&
-            pageTurnAnimation == PageTurnAnimation.BOOK_FLIP
-        ) {
-            curlAnimationJob?.cancel()
-            curlAnimationJob = null
-            val advancing = if (isTwoPageSpreadActive && previousSpread != null && activeSpread != null) {
-                activeSpread.spreadIndex > previousSpread.spreadIndex
-            } else {
-                currentPage > previousPage
-            }
-            val movingRtoL = if (comicType == ComicType.MANGA) !advancing else advancing
-            val turningOnLeft = (comicType == ComicType.COMIC)
-            curlIsSpreadMode = isTwoPageSpreadActive
-            curlMovingRightToLeft = movingRtoL
-            curlTurningOnLeftSide = turningOnLeft
-            if (advancing) {
-                // Turning the old page/spread away to uncover the newly loaded page/spread underneath
-                curlTurningBitmap = previousBmp
-                curlUnderneathBitmap = bitmap
-                curlTurningSpreadVisual = previousVisual
-                curlUnderneathSpreadVisual = currentVisual
-            } else {
-                // Unfolding the newly loaded previous page/spread over the old page/spread
-                curlTurningBitmap = bitmap
-                curlUnderneathBitmap = previousBmp
-                curlTurningSpreadVisual = currentVisual
-                curlUnderneathSpreadVisual = previousVisual
-            }
-            curlActive = true
-            pageTurnProgress.snapTo(0f)
-            pageTurnProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-            )
-            curlActive = false
-            curlIsSpreadMode = false
-            curlTurningBitmap = null
-            curlUnderneathBitmap = null
-            curlTurningSpreadVisual = null
-            curlUnderneathSpreadVisual = null
-        } else {
+        if (awaitingCommittedPage != null && awaitingCommittedPage == currentPage) {
+            awaitingCommittedPage = null
             curlAnimationJob?.cancel()
             curlAnimationJob = null
             curlActive = false
@@ -346,6 +301,20 @@ fun ReaderViewport(
             curlUnderneathBitmap = null
             curlTurningSpreadVisual = null
             curlUnderneathSpreadVisual = null
+            isTurningPage = false
+            pageTurnProgress.snapTo(1f)
+        } else if (eInkMode && curlActive) {
+            awaitingCommittedPage = null
+            interactiveDragProgress = null
+            curlAnimationJob?.cancel()
+            curlAnimationJob = null
+            curlActive = false
+            curlIsSpreadMode = false
+            curlTurningBitmap = null
+            curlUnderneathBitmap = null
+            curlTurningSpreadVisual = null
+            curlUnderneathSpreadVisual = null
+            isTurningPage = false
             pageTurnProgress.snapTo(1f)
         }
     }
@@ -664,7 +633,12 @@ fun ReaderViewport(
         val latestNextSpreadPrimaryBitmap by rememberUpdatedState(nextSpreadPrimaryBitmap)
         val latestNextSpreadSecondaryBitmap by rememberUpdatedState(nextSpreadSecondaryBitmap)
         val latestPageTurnAnimation by rememberUpdatedState(pageTurnAnimation)
+        val latestEInkMode by rememberUpdatedState(eInkMode)
         val latestReadingMode by rememberUpdatedState(readingMode)
+        val latestAnalysis by rememberUpdatedState(analysis)
+        val latestCurrentStepIndex by rememberUpdatedState(currentStepIndex)
+        val latestSpreadPanelSteps by rememberUpdatedState(spreadPanelSteps)
+        val latestCurrentSpreadStepIndex by rememberUpdatedState(currentSpreadStepIndex)
         val latestIsNormalFullPageMode by rememberUpdatedState(isNormalFullPageMode)
         val latestIsFullPagePeek by rememberUpdatedState(isFullPagePeek)
         val latestComicType by rememberUpdatedState(comicType)
@@ -679,6 +653,228 @@ fun ReaderViewport(
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
         val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+
+        fun resolveCachedPageBitmap(pageIdx: Int): Bitmap? {
+            pageBitmapCache[pageIdx]?.takeIf { !it.isRecycled }?.let { return it }
+            if (pageIdx == latestCurrentPage && !latestBitmap.isRecycled) return latestBitmap
+            if (pageIdx == latestCurrentPage + 1) latestNextPageBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (pageIdx == latestCurrentPage - 1) latestPrevPageBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (latestActiveSpread?.secondaryPageIndex == pageIdx) latestSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (latestNextSpread?.primaryPageIndex == pageIdx) latestNextSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (latestNextSpread?.secondaryPageIndex == pageIdx) latestNextSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (latestPrevSpread?.primaryPageIndex == pageIdx) latestPrevSpreadPrimaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            if (latestPrevSpread?.secondaryPageIndex == pageIdx) latestPrevSpreadSecondaryBitmap?.takeIf { !it.isRecycled }?.let { return it }
+            return null
+        }
+
+        // Single unified page-turn path shared by finger swipe, edge taps, and volume buttons
+        val turnPage: (Int, Float, (() -> Unit)?) -> Unit = turnPage@{ rawDirection, startProgress, explicitCommit ->
+            val direction = if (rawDirection >= 0) 1 else -1
+            val isFromInteractiveDrag = startProgress > 0f
+
+            // Preserve Panel-by-Panel intra-page / intra-spread stepping order
+            if (explicitCommit == null && !isFromInteractiveDrag) {
+                if (latestIsFullPagePeek) {
+                    if (direction > 0) latestOnStepNext() else latestOnStepPrev()
+                    return@turnPage
+                }
+                if (latestReadingMode == ReadingMode.PANEL_BY_PANEL) {
+                    if (latestIsTwoPageSpreadActive && latestSpreadPanelSteps.isNotEmpty()) {
+                        if (direction > 0 && latestCurrentSpreadStepIndex + 1 < latestSpreadPanelSteps.size) {
+                            latestOnStepNext()
+                            return@turnPage
+                        }
+                        if (direction < 0 && latestCurrentSpreadStepIndex > 0) {
+                            latestOnStepPrev()
+                            return@turnPage
+                        }
+                    } else {
+                        val totalSteps = latestAnalysis?.panelSteps?.size?.coerceAtLeast(1) ?: 1
+                        if (direction > 0 && latestCurrentStepIndex + 1 < totalSteps) {
+                            latestOnStepNext()
+                            return@turnPage
+                        }
+                        if (direction < 0 && latestCurrentStepIndex > 0) {
+                            latestOnStepPrev()
+                            return@turnPage
+                        }
+                    }
+                }
+            }
+
+            if (isTurningPage && !isFromInteractiveDrag) {
+                return@turnPage
+            }
+
+            val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
+            val targetSpread = if (spreadMode) {
+                if (direction > 0) latestNextSpread else latestPrevSpread
+            } else {
+                null
+            }
+            val targetPage = if (spreadMode) {
+                targetSpread?.primaryPageIndex
+            } else {
+                (latestCurrentPage + direction).takeIf { it in 0 until latestPageCount }
+            }
+
+            if (targetPage == null) {
+                if (direction > 0) {
+                    explicitCommit?.invoke() ?: latestOnStepNext()
+                }
+                return@turnPage
+            }
+
+            val commit: () -> Unit = explicitCommit ?: {
+                if (direction > 0) latestOnStepNext() else latestOnStepPrev()
+            }
+
+            val instantTurn = latestEInkMode || latestPageTurnAnimation == PageTurnAnimation.NONE
+            val curBmp = latestBitmap
+            val curSpread = latestActiveSpread
+            val curSecBmp = latestSpreadSecondaryBitmap
+            val curReadingMode = latestReadingMode
+            val curAlwaysShowInPairs = latestAlwaysShowInPairs
+            val curComicType = latestComicType
+            val curPageSnapshot = latestCurrentPage
+            val myToken = ++activeTurnToken
+
+            isTurningPage = true
+            curlAnimationJob?.cancel()
+            curlAnimationJob = coroutineScope.launch {
+                try {
+                    // Double-buffer guarantee: keep current page visible until destination bitmap(s) are ready
+                    val loader = latestOnEnsurePageBitmapReady
+                    if (spreadMode && targetSpread != null) {
+                        var destPri = resolveCachedPageBitmap(targetSpread.primaryPageIndex)
+                        if (destPri == null && loader != null) {
+                            destPri = loader(targetSpread.primaryPageIndex)?.takeIf { !it.isRecycled }
+                            if (destPri != null) pageBitmapCache[targetSpread.primaryPageIndex] = destPri
+                        }
+                        val secIdx = targetSpread.secondaryPageIndex
+                        var destSec = secIdx?.let { resolveCachedPageBitmap(it) }
+                        if (destSec == null && secIdx != null && loader != null) {
+                            destSec = loader(secIdx)?.takeIf { !it.isRecycled }
+                            if (destSec != null) pageBitmapCache[secIdx] = destSec
+                        }
+
+                        if (instantTurn) {
+                            interactiveDragProgress = null
+                            curlActive = false
+                            curlIsSpreadMode = false
+                            awaitingCommittedPage = null
+                            commit()
+                            return@launch
+                        }
+
+                        val advancing = direction > 0
+                        val movingRtoL = if (curComicType == ComicType.MANGA) !advancing else advancing
+                        val turningOnLeft = (curComicType == ComicType.COMIC)
+                        val curVisual = buildActiveSpreadCurlVisual(
+                            isTwoPageSpreadActive = true,
+                            activeSpread = curSpread,
+                            currentPage = curPageSnapshot,
+                            primaryBitmap = curBmp,
+                            secondaryBitmap = curSecBmp,
+                            alwaysShowInPairs = curAlwaysShowInPairs,
+                            readingMode = curReadingMode
+                        )
+                        val destVisual = buildAdjacentSpreadCurlVisual(
+                            spread = targetSpread,
+                            primaryBitmap = destPri,
+                            secondaryBitmap = destSec,
+                            alwaysShowInPairs = curAlwaysShowInPairs,
+                            readingMode = curReadingMode
+                        )
+
+                        curlIsSpreadMode = true
+                        curlMovingRightToLeft = movingRtoL
+                        curlTurningOnLeftSide = turningOnLeft
+                        if (advancing) {
+                            curlTurningSpreadVisual = curVisual
+                            curlUnderneathSpreadVisual = destVisual
+                        } else {
+                            curlTurningSpreadVisual = destVisual
+                            curlUnderneathSpreadVisual = curVisual
+                        }
+                        curlTurningBitmap = null
+                        curlUnderneathBitmap = null
+                    } else {
+                        var destBmp = resolveCachedPageBitmap(targetPage)
+                        if (destBmp == null && loader != null) {
+                            destBmp = loader(targetPage)?.takeIf { !it.isRecycled }
+                            if (destBmp != null) pageBitmapCache[targetPage] = destBmp
+                        }
+
+                        if (instantTurn) {
+                            interactiveDragProgress = null
+                            curlActive = false
+                            curlIsSpreadMode = false
+                            awaitingCommittedPage = null
+                            commit()
+                            return@launch
+                        }
+
+                        val advancing = direction > 0
+                        val movingRtoL = if (curComicType == ComicType.MANGA) !advancing else advancing
+                        val turningOnLeft = (curComicType == ComicType.COMIC)
+
+                        curlIsSpreadMode = false
+                        curlMovingRightToLeft = movingRtoL
+                        curlTurningOnLeftSide = turningOnLeft
+                        curlTurningSpreadVisual = null
+                        curlUnderneathSpreadVisual = null
+                        if (advancing) {
+                            curlTurningBitmap = curBmp
+                            curlUnderneathBitmap = destBmp
+                        } else {
+                            curlTurningBitmap = destBmp
+                            curlUnderneathBitmap = curBmp
+                        }
+                    }
+
+                    val clampedStart = startProgress.coerceIn(0f, 0.99f)
+                    val remainingMs = ((1f - clampedStart) * 320f).roundToInt().coerceIn(85, 320)
+                    pageTurnProgress.snapTo(clampedStart)
+                    interactiveDragProgress = null
+                    curlActive = true
+                    pageTurnProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = remainingMs, easing = FastOutSlowInEasing)
+                    )
+
+                    // Commit the page index ONLY at the end of the flip while holding the settled destination frame
+                    awaitingCommittedPage = targetPage
+                    commit()
+
+                    // Safety cleanup if parent didn't mutate currentPage (e.g. standalone test callback)
+                    delay(64L)
+                    if (activeTurnToken == myToken && awaitingCommittedPage == targetPage) {
+                        awaitingCommittedPage = null
+                        curlActive = false
+                        curlIsSpreadMode = false
+                        curlTurningBitmap = null
+                        curlUnderneathBitmap = null
+                        curlTurningSpreadVisual = null
+                        curlUnderneathSpreadVisual = null
+                    }
+                } finally {
+                    if (activeTurnToken == myToken) {
+                        isTurningPage = false
+                    }
+                }
+            }
+        }
+        val latestTurnPage by rememberUpdatedState(turnPage)
+
+        DisposableEffect(pageTurnHandle) {
+            pageTurnHandle?.onTurnPage = { dir ->
+                latestTurnPage(dir, 0f, null)
+            }
+            onDispose {
+                pageTurnHandle?.onTurnPage = null
+            }
+        }
 
         val volumeController = LocalVolumeKeyController.current
         DisposableEffect(volumeController) {
@@ -806,18 +1002,12 @@ fun ReaderViewport(
 
                         when {
                             axisFrac < 0.28f -> {
-                                if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) {
-                                    latestOnStepNext()
-                                } else {
-                                    latestOnStepPrev()
-                                }
+                                val dir = if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                                latestTurnPage(dir, 0f, null)
                             }
                             axisFrac > 0.72f -> {
-                                if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) {
-                                    latestOnStepPrev()
-                                } else {
-                                    latestOnStepNext()
-                                }
+                                val dir = if (curComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
+                                latestTurnPage(dir, 0f, null)
                             }
                             else -> latestOnToggleHud()
                         }
@@ -952,7 +1142,8 @@ fun ReaderViewport(
                                                 interactiveProgress = (abs(swipeX) / pageSwipeSpan).coerceIn(0f, 0.99f)
 
                                                 val curBmp = latestBitmap
-                                                val targetBmp = if (requestedDelta > 0) latestNextPageBitmap else latestPrevPageBitmap
+                                                val targetSingleIdx = latestCurrentPage + requestedDelta
+                                                val targetBmp = resolveCachedPageBitmap(targetSingleIdx)
                                                 val turningOnLeft = (latestComicType == ComicType.COMIC)
 
                                                 curlAnimationJob?.cancel()
@@ -972,8 +1163,8 @@ fun ReaderViewport(
                                                     )
                                                     val targetSpreadVisual = buildAdjacentSpreadCurlVisual(
                                                         spread = targetSpread,
-                                                        primaryBitmap = if (requestedDelta > 0) latestNextSpreadPrimaryBitmap else latestPrevSpreadPrimaryBitmap,
-                                                        secondaryBitmap = if (requestedDelta > 0) latestNextSpreadSecondaryBitmap else latestPrevSpreadSecondaryBitmap,
+                                                        primaryBitmap = targetSpread?.primaryPageIndex?.let { resolveCachedPageBitmap(it) },
+                                                        secondaryBitmap = targetSpread?.secondaryPageIndex?.let { resolveCachedPageBitmap(it) },
                                                         alwaysShowInPairs = latestAlwaysShowInPairs,
                                                         readingMode = latestReadingMode
                                                     )
@@ -1018,32 +1209,7 @@ fun ReaderViewport(
                             val shouldCommit = interactiveProgress >= 0.28f ||
                                 (interactiveProgress >= 0.10f && sameDirFlick)
                             if (shouldCommit) {
-                                val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
-                                val committedSpread = if (spreadMode) {
-                                    if (interactiveDelta > 0) latestNextSpread else latestPrevSpread
-                                } else {
-                                    null
-                                }
-                                val targetPage = committedSpread?.primaryPageIndex ?: (latestCurrentPage + interactiveDelta)
-                                    .coerceIn(0, (latestPageCount - 1).coerceAtLeast(0))
-                                pendingCommitTargetPage = targetPage
-                                if (interactiveDelta > 0) latestOnStepNext() else latestOnStepPrev()
-                                val remainingMs = ((1f - interactiveProgress) * 320f).roundToInt().coerceIn(85, 320)
-                                curlAnimationJob?.cancel()
-                                curlAnimationJob = coroutineScope.launch {
-                                    pageTurnProgress.snapTo(interactiveProgress)
-                                    interactiveDragProgress = null
-                                    pageTurnProgress.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = tween(durationMillis = remainingMs, easing = FastOutSlowInEasing)
-                                    )
-                                    curlActive = false
-                                    curlIsSpreadMode = false
-                                    curlTurningBitmap = null
-                                    curlUnderneathBitmap = null
-                                    curlTurningSpreadVisual = null
-                                    curlUnderneathSpreadVisual = null
-                                }
+                                latestTurnPage(interactiveDelta, interactiveProgress, null)
                             } else {
                                 val returnMs = (interactiveProgress * 260f).roundToInt().coerceIn(90, 240)
                                 curlAnimationJob?.cancel()
@@ -1063,11 +1229,12 @@ fun ReaderViewport(
                                 }
                             }
                         } else if (!didZoomOrPan && manualScale <= 1.03f && abs(swipeX) > 85f) {
-                            if (swipeX > 0f) {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepNext() else latestOnStepPrev()
+                            val dir = if (swipeX > 0f) {
+                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
                             } else {
-                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) latestOnStepPrev() else latestOnStepNext()
+                                if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
                             }
+                            latestTurnPage(dir, 0f, null)
                         }
                     }
                 }
@@ -1171,10 +1338,14 @@ fun ReaderViewport(
                             }
                             when (releasedSwipeAction) {
                                 PanelSwipeAction.CHANGE_PAGE -> {
-                                    if (moveForward) latestOnPageNext() else latestOnPagePrev()
+                                    val dir = if (moveForward) 1 else -1
+                                    latestTurnPage(dir, 0f) {
+                                        if (moveForward) latestOnPageNext() else latestOnPagePrev()
+                                    }
                                 }
                                 PanelSwipeAction.CHANGE_PANEL -> {
-                                    if (moveForward) latestOnStepNext() else latestOnStepPrev()
+                                    val dir = if (moveForward) 1 else -1
+                                    latestTurnPage(dir, 0f, null)
                                 }
                                 PanelSwipeAction.DRAG_TO_PAN -> Unit
                             }
@@ -1409,7 +1580,7 @@ fun ReaderViewport(
 
             // Play Books-style 3D flat hinged page flip overlay (single-page & 2-page spread; instant in E-Ink mode)
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
-            if (!eInkMode && curlActive && flipP < 0.999f) {
+            if (!eInkMode && curlActive) {
                 val flipBuffers = remember { BookFlipScratchBuffers() }
                 val readerBackgroundColor = MaterialTheme.colorScheme.background
                 val liveSpreadVisual = buildActiveSpreadCurlVisual(

@@ -96,6 +96,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -121,6 +126,7 @@ import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
+import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
 import com.example.model.ScanPreset
 import com.example.ui.i18n.ProvideAppLocale
@@ -164,6 +170,7 @@ fun ReaderScreen(
     onResetCoverToFirstPage: () -> Unit = {},
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
+    onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
     onToggleGuidedMode: () -> Unit,
     onClearDirectionToast: () -> Unit,
     onEnterPanelEditMode: () -> Unit,
@@ -244,15 +251,26 @@ fun ReaderScreen(
         }
     }
 
-    // Register hardware Volume Up / Volume Down buttons to step panels/pages
+    // Register hardware Volume Up / Volume Down buttons to call the unified turnPage directly
+    // (Comic LTR: VolDown = +1, VolUp = -1; Manga RTL: reversed).
     val volumeController = LocalVolumeKeyController.current
-    val currentStepNext by rememberUpdatedState(onStepNext)
-    val currentStepPrev by rememberUpdatedState(onStepPrev)
+    val pageTurnHandle = remember { PageTurnHandle() }
+    val currentComicType by rememberUpdatedState(state.comicType)
     val currentIsEditingPanels by rememberUpdatedState(state.isEditingPanels)
-    DisposableEffect(volumeController) {
+    DisposableEffect(volumeController, pageTurnHandle) {
         volumeController.register(
-            onNextPage = { if (!currentIsEditingPanels) currentStepNext() },
-            onPrevPage = { if (!currentIsEditingPanels) currentStepPrev() }
+            onNextPage = {
+                if (!currentIsEditingPanels) {
+                    val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
+                    pageTurnHandle.turnPage(dir)
+                }
+            },
+            onPrevPage = {
+                if (!currentIsEditingPanels) {
+                    val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                    pageTurnHandle.turnPage(dir)
+                }
+            }
         )
         onDispose {
             volumeController.unregister()
@@ -294,6 +312,23 @@ fun ReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
+            .onKeyEvent { keyEvent ->
+                when (keyEvent.key) {
+                    Key.VolumeDown -> {
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                            volumeController.dispatchNext()
+                        }
+                        true
+                    }
+                    Key.VolumeUp -> {
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                            volumeController.dispatchPrev()
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -362,6 +397,7 @@ fun ReaderScreen(
             bmp != null && !bmp.isRecycled -> {
                 ReaderViewport(
                     bitmap = bmp,
+                    comicId = state.documentUri,
                     currentPage = state.currentPage,
                     pageCount = state.pageCount,
                     isLoading = state.isLoading,
@@ -399,6 +435,8 @@ fun ReaderScreen(
                     accentColor = colorScheme.primary,
                     onAccentColor = colorScheme.onPrimary,
                     secondaryAccentColor = colorScheme.tertiary,
+                    pageTurnHandle = pageTurnHandle,
+                    onEnsurePageBitmapReady = onEnsurePageBitmapReady,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,
                     onPageNext = onPageNext,
@@ -412,7 +450,7 @@ fun ReaderScreen(
             }
         }
 
-        if (state.isLoading) {
+        if (state.isLoading && bmp == null) {
             Surface(
                 shape = CircleShape,
                 color = colorScheme.surface.copy(alpha = 0.92f),
