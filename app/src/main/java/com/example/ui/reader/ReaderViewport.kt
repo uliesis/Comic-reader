@@ -91,6 +91,7 @@ fun ReaderViewport(
     bitmap: Bitmap,
     currentPage: Int,
     pageCount: Int = 1,
+    isLoading: Boolean = false,
     prevPageBitmap: Bitmap? = null,
     nextPageBitmap: Bitmap? = null,
     analysis: PageAnalysisResult?,
@@ -113,6 +114,12 @@ fun ReaderViewport(
     isTwoPageSpreadActive: Boolean = false,
     activeSpread: SpreadSlot? = null,
     spreadSecondaryBitmap: Bitmap? = null,
+    prevSpread: SpreadSlot? = null,
+    prevSpreadPrimaryBitmap: Bitmap? = null,
+    prevSpreadSecondaryBitmap: Bitmap? = null,
+    nextSpread: SpreadSlot? = null,
+    nextSpreadPrimaryBitmap: Bitmap? = null,
+    nextSpreadSecondaryBitmap: Bitmap? = null,
     spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
     currentSpreadStepIndex: Int = 0,
     accentColor: Color,
@@ -168,9 +175,15 @@ fun ReaderViewport(
     // Book page-turn curl state (shared by interactive finger drag & automatic/panel page turns)
     var lastSettledPage by remember { mutableIntStateOf(currentPage) }
     var lastSettledBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastSettledSpread by remember { mutableStateOf<SpreadSlot?>(null) }
+    var lastSettledSpreadVisual by remember { mutableStateOf<SpreadCurlVisual?>(null) }
+    var lastSettledTwoPageActive by remember { mutableStateOf(isTwoPageSpreadActive) }
     var curlActive by remember { mutableStateOf(false) }
+    var curlIsSpreadMode by remember { mutableStateOf(false) }
     var curlTurningBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var curlUnderneathBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var curlTurningSpreadVisual by remember { mutableStateOf<SpreadCurlVisual?>(null) }
+    var curlUnderneathSpreadVisual by remember { mutableStateOf<SpreadCurlVisual?>(null) }
     var curlMovingRightToLeft by remember { mutableStateOf(true) }
     var curlTurningOnLeftSide by remember { mutableStateOf(true) }
     var curlAllowLiveViewportUnderneath by remember { mutableStateOf(true) }
@@ -201,48 +214,101 @@ fun ReaderViewport(
         }
     }
 
-    LaunchedEffect(bitmap, pageTurnAnimation, eInkMode) {
+    LaunchedEffect(
+        bitmap,
+        currentPage,
+        activeSpread,
+        validSecondaryBitmap,
+        isTwoPageSpreadActive,
+        isLoading,
+        pageTurnAnimation,
+        eInkMode
+    ) {
+        if (isLoading || bitmap.isRecycled) return@LaunchedEffect
+        if (isTwoPageSpreadActive && (activeSpread == null || currentPage !in activeSpread.readingOrderPages)) {
+            return@LaunchedEffect
+        }
+
+        val currentVisual = buildActiveSpreadCurlVisual(
+            isTwoPageSpreadActive = isTwoPageSpreadActive,
+            activeSpread = activeSpread,
+            currentPage = currentPage,
+            primaryBitmap = bitmap,
+            secondaryBitmap = validSecondaryBitmap
+        )
+
         val previousBmp = lastSettledBitmap
         val previousPage = lastSettledPage
+        val previousSpread = lastSettledSpread
+        val previousVisual = lastSettledSpreadVisual
+        val wasTwoPage = lastSettledTwoPageActive
+
         lastSettledBitmap = bitmap
         lastSettledPage = currentPage
+        lastSettledSpread = activeSpread
+        lastSettledSpreadVisual = currentVisual
+        lastSettledTwoPageActive = isTwoPageSpreadActive
 
         if (pendingCommitTargetPage == currentPage) {
-            // Finger-drag turn already committed and animating toward 1f; reveal live viewport bitmap seamlessly
+            // Finger-drag turn already committed and animating toward 1f; reveal live viewport bitmap/spread seamlessly
             pendingCommitTargetPage = null
             curlAllowLiveViewportUnderneath = true
             if (curlTurningBitmap == null) {
                 curlTurningBitmap = bitmap
+            }
+            if (curlTurningSpreadVisual == null) {
+                curlTurningSpreadVisual = currentVisual
             }
             return@LaunchedEffect
         }
         pendingCommitTargetPage = null
         interactiveDragProgress = null
 
-        if (!eInkMode &&
+        val layoutChanged = wasTwoPage != isTwoPageSpreadActive
+        val transitionChanged = if (isTwoPageSpreadActive) {
+            previousSpread != null &&
+                activeSpread != null &&
+                previousSpread.spreadIndex != activeSpread.spreadIndex &&
+                previousVisual != null &&
+                !previousVisual.hasSameBitmaps(currentVisual)
+        } else {
             previousBmp != null &&
-            previousBmp !== bitmap &&
-            !previousBmp.isRecycled &&
-            previousPage != currentPage &&
+                previousBmp !== bitmap &&
+                !previousBmp.isRecycled &&
+                previousPage != currentPage
+        }
+
+        if (!eInkMode &&
+            !layoutChanged &&
+            transitionChanged &&
             pageTurnAnimation == PageTurnAnimation.BOOK_FLIP
         ) {
             curlAnimationJob?.cancel()
             curlAnimationJob = null
-            val advancing = currentPage > previousPage
+            val advancing = if (isTwoPageSpreadActive && previousSpread != null && activeSpread != null) {
+                activeSpread.spreadIndex > previousSpread.spreadIndex
+            } else {
+                currentPage > previousPage
+            }
             val movingRtoL = if (comicType == ComicType.MANGA) !advancing else advancing
             val turningOnLeft = (comicType == ComicType.COMIC)
+            curlIsSpreadMode = isTwoPageSpreadActive
             curlMovingRightToLeft = movingRtoL
             curlTurningOnLeftSide = turningOnLeft
             curlAllowLiveViewportUnderneath = true
             curlGrabYFraction = 0.74f
             if (advancing) {
-                // Turning the old page away to uncover the newly loaded page underneath
+                // Turning the old page/spread away to uncover the newly loaded page/spread underneath
                 curlTurningBitmap = previousBmp
                 curlUnderneathBitmap = null
+                curlTurningSpreadVisual = previousVisual
+                curlUnderneathSpreadVisual = currentVisual
             } else {
-                // Unfolding the newly loaded previous page over the old page
+                // Unfolding the newly loaded previous page/spread over the old page/spread
                 curlTurningBitmap = bitmap
                 curlUnderneathBitmap = previousBmp
+                curlTurningSpreadVisual = currentVisual
+                curlUnderneathSpreadVisual = previousVisual
             }
             curlActive = true
             pageTurnProgress.snapTo(0f)
@@ -251,14 +317,20 @@ fun ReaderViewport(
                 animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
             )
             curlActive = false
+            curlIsSpreadMode = false
             curlTurningBitmap = null
             curlUnderneathBitmap = null
+            curlTurningSpreadVisual = null
+            curlUnderneathSpreadVisual = null
         } else {
             curlAnimationJob?.cancel()
             curlAnimationJob = null
             curlActive = false
+            curlIsSpreadMode = false
             curlTurningBitmap = null
             curlUnderneathBitmap = null
+            curlTurningSpreadVisual = null
+            curlUnderneathSpreadVisual = null
             curlAllowLiveViewportUnderneath = true
             pageTurnProgress.snapTo(1f)
         }
@@ -552,6 +624,15 @@ fun ReaderViewport(
         val latestPageCount by rememberUpdatedState(pageCount)
         val latestPrevPageBitmap by rememberUpdatedState(prevPageBitmap)
         val latestNextPageBitmap by rememberUpdatedState(nextPageBitmap)
+        val latestIsTwoPageSpreadActive by rememberUpdatedState(isTwoPageSpreadActive)
+        val latestActiveSpread by rememberUpdatedState(activeSpread)
+        val latestSpreadSecondaryBitmap by rememberUpdatedState(validSecondaryBitmap)
+        val latestPrevSpread by rememberUpdatedState(prevSpread)
+        val latestPrevSpreadPrimaryBitmap by rememberUpdatedState(prevSpreadPrimaryBitmap)
+        val latestPrevSpreadSecondaryBitmap by rememberUpdatedState(prevSpreadSecondaryBitmap)
+        val latestNextSpread by rememberUpdatedState(nextSpread)
+        val latestNextSpreadPrimaryBitmap by rememberUpdatedState(nextSpreadPrimaryBitmap)
+        val latestNextSpreadSecondaryBitmap by rememberUpdatedState(nextSpreadSecondaryBitmap)
         val latestPageTurnAnimation by rememberUpdatedState(pageTurnAnimation)
         val latestReadingMode by rememberUpdatedState(readingMode)
         val latestIsNormalFullPageMode by rememberUpdatedState(isNormalFullPageMode)
@@ -821,8 +902,18 @@ fun ReaderViewport(
                                             } else {
                                                 if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
                                             }
-                                            val canTurn = (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
-                                                (requestedDelta < 0 && latestCurrentPage > 0)
+                                            val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
+                                            val targetSpread = if (spreadMode) {
+                                                if (requestedDelta > 0) latestNextSpread else latestPrevSpread
+                                            } else {
+                                                null
+                                            }
+                                            val canTurn = if (spreadMode) {
+                                                targetSpread != null
+                                            } else {
+                                                (requestedDelta > 0 && latestCurrentPage + 1 < latestPageCount) ||
+                                                    (requestedDelta < 0 && latestCurrentPage > 0)
+                                            }
                                             if (canTurn && abs(swipeX) > 2f) {
                                                 interactiveTurnActive = true
                                                 interactiveDelta = requestedDelta
@@ -840,16 +931,43 @@ fun ReaderViewport(
 
                                                 curlAnimationJob?.cancel()
                                                 curlAnimationJob = null
+                                                curlIsSpreadMode = spreadMode
                                                 curlMovingRightToLeft = movingRtoL
                                                 curlTurningOnLeftSide = turningOnLeft
-                                                if (requestedDelta > 0) {
-                                                    curlTurningBitmap = curBmp
-                                                    curlUnderneathBitmap = targetBmp
-                                                    curlAllowLiveViewportUnderneath = false
+                                                if (spreadMode) {
+                                                    val curSpreadVisual = buildActiveSpreadCurlVisual(
+                                                        isTwoPageSpreadActive = true,
+                                                        activeSpread = latestActiveSpread,
+                                                        currentPage = latestCurrentPage,
+                                                        primaryBitmap = curBmp,
+                                                        secondaryBitmap = latestSpreadSecondaryBitmap
+                                                    )
+                                                    val targetSpreadVisual = buildAdjacentSpreadCurlVisual(
+                                                        spread = targetSpread,
+                                                        primaryBitmap = if (requestedDelta > 0) latestNextSpreadPrimaryBitmap else latestPrevSpreadPrimaryBitmap,
+                                                        secondaryBitmap = if (requestedDelta > 0) latestNextSpreadSecondaryBitmap else latestPrevSpreadSecondaryBitmap
+                                                    )
+                                                    if (requestedDelta > 0) {
+                                                        curlTurningSpreadVisual = curSpreadVisual
+                                                        curlUnderneathSpreadVisual = targetSpreadVisual
+                                                        curlAllowLiveViewportUnderneath = false
+                                                    } else {
+                                                        curlTurningSpreadVisual = targetSpreadVisual
+                                                        curlUnderneathSpreadVisual = curSpreadVisual
+                                                        curlAllowLiveViewportUnderneath = true
+                                                    }
                                                 } else {
-                                                    curlTurningBitmap = targetBmp
-                                                    curlUnderneathBitmap = curBmp
-                                                    curlAllowLiveViewportUnderneath = true
+                                                    curlTurningSpreadVisual = null
+                                                    curlUnderneathSpreadVisual = null
+                                                    if (requestedDelta > 0) {
+                                                        curlTurningBitmap = curBmp
+                                                        curlUnderneathBitmap = targetBmp
+                                                        curlAllowLiveViewportUnderneath = false
+                                                    } else {
+                                                        curlTurningBitmap = targetBmp
+                                                        curlUnderneathBitmap = curBmp
+                                                        curlAllowLiveViewportUnderneath = true
+                                                    }
                                                 }
                                                 interactiveDragProgress = interactiveProgress
                                                 curlActive = true
@@ -857,6 +975,9 @@ fun ReaderViewport(
                                                 interactiveTurnActive = false
                                                 interactiveDragProgress = null
                                                 curlActive = false
+                                                curlIsSpreadMode = false
+                                                curlTurningSpreadVisual = null
+                                                curlUnderneathSpreadVisual = null
                                                 curlAllowLiveViewportUnderneath = true
                                             }
                                         }
@@ -872,7 +993,13 @@ fun ReaderViewport(
                             val shouldCommit = interactiveProgress >= 0.28f ||
                                 (interactiveProgress >= 0.10f && sameDirFlick)
                             if (shouldCommit) {
-                                val targetPage = (latestCurrentPage + interactiveDelta)
+                                val spreadMode = latestIsTwoPageSpreadActive && latestActiveSpread != null
+                                val committedSpread = if (spreadMode) {
+                                    if (interactiveDelta > 0) latestNextSpread else latestPrevSpread
+                                } else {
+                                    null
+                                }
+                                val targetPage = committedSpread?.primaryPageIndex ?: (latestCurrentPage + interactiveDelta)
                                     .coerceIn(0, (latestPageCount - 1).coerceAtLeast(0))
                                 pendingCommitTargetPage = targetPage
                                 if (interactiveDelta > 0) latestOnStepNext() else latestOnStepPrev()
@@ -886,8 +1013,11 @@ fun ReaderViewport(
                                         animationSpec = tween(durationMillis = remainingMs, easing = FastOutSlowInEasing)
                                     )
                                     curlActive = false
+                                    curlIsSpreadMode = false
                                     curlTurningBitmap = null
                                     curlUnderneathBitmap = null
+                                    curlTurningSpreadVisual = null
+                                    curlUnderneathSpreadVisual = null
                                     curlAllowLiveViewportUnderneath = true
                                 }
                             } else {
@@ -901,8 +1031,11 @@ fun ReaderViewport(
                                         animationSpec = tween(durationMillis = returnMs, easing = FastOutSlowInEasing)
                                     )
                                     curlActive = false
+                                    curlIsSpreadMode = false
                                     curlTurningBitmap = null
                                     curlUnderneathBitmap = null
+                                    curlTurningSpreadVisual = null
+                                    curlUnderneathSpreadVisual = null
                                     curlAllowLiveViewportUnderneath = true
                                 }
                             }
@@ -1235,24 +1368,50 @@ fun ReaderViewport(
                 }
             }
 
-            // Realistic non-mirrored Horizontal Book Page Turn overlay (instant 0ms swap in E-Ink mode)
+            // Realistic semi-rigid Book Page Curl overlay (vertical single-page & horizontal 2-page spread; instant in E-Ink mode)
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
             if (!eInkMode && curlActive && flipP < 0.999f) {
                 val curlBuffers = remember { BookCurlScratchBuffers() }
                 val readerBackgroundColor = MaterialTheme.colorScheme.background
+                val liveSpreadVisual = buildActiveSpreadCurlVisual(
+                    isTwoPageSpreadActive = isTwoPageSpreadActive,
+                    activeSpread = activeSpread,
+                    currentPage = currentPage,
+                    primaryBitmap = bitmap,
+                    secondaryBitmap = validSecondaryBitmap
+                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawHorizontalBookTurn(
-                        buffers = curlBuffers,
-                        boxW = boxW,
-                        boxH = boxH,
-                        progress = flipP,
-                        movingRightToLeft = curlMovingRightToLeft,
-                        allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
-                        backgroundColor = readerBackgroundColor,
-                        turningBitmap = curlTurningBitmap,
-                        underneathBitmap = curlUnderneathBitmap,
-                        liveBitmap = bitmap
-                    )
+                    if (curlIsSpreadMode) {
+                        drawRealisticBookSpreadCurl(
+                            buffers = curlBuffers,
+                            boxW = boxW,
+                            boxH = boxH,
+                            progress = flipP,
+                            grabYFraction = curlGrabYFraction,
+                            movingRightToLeft = curlMovingRightToLeft,
+                            turningOnLeftSide = curlTurningOnLeftSide,
+                            allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
+                            backgroundColor = readerBackgroundColor,
+                            turningVisual = curlTurningSpreadVisual,
+                            underneathVisual = curlUnderneathSpreadVisual,
+                            liveVisual = liveSpreadVisual
+                        )
+                    } else {
+                        drawRealisticBookPageCurl(
+                            buffers = curlBuffers,
+                            boxW = boxW,
+                            boxH = boxH,
+                            progress = flipP,
+                            grabYFraction = curlGrabYFraction,
+                            movingRightToLeft = curlMovingRightToLeft,
+                            turningOnLeftSide = curlTurningOnLeftSide,
+                            allowLiveViewportUnderneath = curlAllowLiveViewportUnderneath,
+                            backgroundColor = readerBackgroundColor,
+                            turningBitmap = curlTurningBitmap,
+                            underneathBitmap = curlUnderneathBitmap,
+                            liveBitmap = bitmap
+                        )
+                    }
                 }
             }
 
@@ -1265,6 +1424,60 @@ fun ReaderViewport(
             }
         }
     }
+}
+
+private fun buildActiveSpreadCurlVisual(
+    isTwoPageSpreadActive: Boolean,
+    activeSpread: SpreadSlot?,
+    currentPage: Int,
+    primaryBitmap: Bitmap?,
+    secondaryBitmap: Bitmap?
+): SpreadCurlVisual {
+    val validPrimary = primaryBitmap?.takeIf { !it.isRecycled }
+    val validSecondary = secondaryBitmap?.takeIf { !it.isRecycled }
+    if (!isTwoPageSpreadActive || activeSpread == null) {
+        return SpreadCurlVisual(validPrimary, null, isWideSinglePage = false)
+    }
+    if (activeSpread.isWideSinglePage) {
+        return SpreadCurlVisual(validPrimary, null, isWideSinglePage = true)
+    }
+    val leftBmp = when {
+        activeSpread.leftPageIndex == currentPage -> validPrimary
+        activeSpread.leftPageIndex != null -> validSecondary
+        else -> null
+    }
+    val rightBmp = when {
+        activeSpread.rightPageIndex == currentPage -> validPrimary
+        activeSpread.rightPageIndex != null -> validSecondary
+        else -> null
+    }
+    return SpreadCurlVisual(leftBmp, rightBmp, isWideSinglePage = false)
+}
+
+private fun buildAdjacentSpreadCurlVisual(
+    spread: SpreadSlot?,
+    primaryBitmap: Bitmap?,
+    secondaryBitmap: Bitmap?
+): SpreadCurlVisual? {
+    if (spread == null) return null
+    val validPrimary = primaryBitmap?.takeIf { !it.isRecycled }
+    val validSecondary = secondaryBitmap?.takeIf { !it.isRecycled }
+    if (spread.isWideSinglePage) {
+        val bmp = validPrimary ?: validSecondary ?: return null
+        return SpreadCurlVisual(bmp, null, isWideSinglePage = true)
+    }
+    val leftBmp = when {
+        spread.leftPageIndex == spread.primaryPageIndex -> validPrimary
+        spread.leftPageIndex == spread.secondaryPageIndex -> validSecondary
+        else -> null
+    }
+    val rightBmp = when {
+        spread.rightPageIndex == spread.primaryPageIndex -> validPrimary
+        spread.rightPageIndex == spread.secondaryPageIndex -> validSecondary
+        else -> null
+    }
+    val visual = SpreadCurlVisual(leftBmp, rightBmp, isWideSinglePage = false)
+    return if (visual.hasValidBitmap()) visual else null
 }
 
 private fun Offset.isSpecified(): Boolean = this != Offset.Unspecified && x.isFinite() && y.isFinite()

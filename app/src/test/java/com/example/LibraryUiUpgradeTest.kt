@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReaderPreferences
@@ -410,5 +411,91 @@ class LibraryUiUpgradeTest {
         assertFalse(composeRule.onAllNodesWithTag("reading_selection_action_bar").fetchSemanticsNodes().any())
         composeRule.onNodeWithTag("preferences_button").assertIsEnabled()
         composeRule.onNodeWithTag("nav_tab_library").assertIsEnabled()
+    }
+
+    @Test
+    fun libraryControls_remainAlwaysVisibleWhenScrollingUpAndDown() {
+        val books = (1..24).map { idx ->
+            sampleBook("content://scroll/$idx", "Comic Issue #$idx")
+        }
+        val hierarchy = groupLibraryItemsByPublisherAndGuide(
+            filteredBooks = books,
+            guides = emptyList(),
+            steps = emptyList(),
+            links = emptyList(),
+            libraryViewMode = LibraryViewMode.ALL,
+            defaultExpanded = true,
+            toggledSectionKeys = emptySet()
+        )
+
+        composeRule.setContent {
+            PanelFlowTheme {
+                ProvideAppLocale(language = AppLanguage.ENGLISH) {
+                    val uiState = LibraryUiState(
+                        books = books,
+                        filteredBooks = books,
+                        libraryHierarchy = hierarchy,
+                        preferences = ReaderPreferences(
+                            appLanguage = AppLanguage.ENGLISH,
+                            libraryDefaultExpanded = true,
+                            libraryViewMode = LibraryViewMode.ALL
+                        )
+                    )
+                    LibraryScreen(
+                        state = uiState,
+                        pendingTabSelection = LibraryTab.LIBRARY,
+                        onLinkFolder = {},
+                        onRescanFolders = {},
+                        onUnlinkFolder = {},
+                        onDeleteBook = { _, _ -> },
+                        onImportSingleFile = { _, _ -> },
+                        onOpenBook = {},
+                        onOpenBookSetup = {},
+                        onCloseBookSetup = {},
+                        onUpdateBookSettings = { _, _, _, _, _ -> },
+                        onSearchQueryChange = {},
+                        onFilterChange = {},
+                        onStatusFilterChange = {},
+                        onSortOrderChange = {},
+                        onDefaultModeChange = {},
+                        onDefaultTypeChange = {},
+                        onShowGuidesChange = {},
+                        onDimOutsideChange = {},
+                        onAutoRotateWidePanelsChange = {},
+                        onPanelSwipeActionChange = {},
+                        onThemeModeChange = {},
+                        onDoubleTapZoomChange = {},
+                        onPageTurnAnimationChange = {},
+                        onPanelTransitionAnimatedChange = {},
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
+
+        // Scroll down deeply in the grid -> all controls remain displayed
+        composeRule.onNodeWithTag("library_grid_container").performScrollToIndex(20)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
+
+        // Scroll back up -> all controls remain displayed
+        composeRule.onNodeWithTag("library_grid_container").performScrollToIndex(0)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
     }
 }

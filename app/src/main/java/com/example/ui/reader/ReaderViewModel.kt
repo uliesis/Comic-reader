@@ -89,6 +89,12 @@ data class ReaderUiState(
     val isTwoPageSpreadActive: Boolean = false,
     val activeSpread: SpreadSlot? = null,
     val spreadSecondaryBitmap: Bitmap? = null,
+    val adjacentPrevSpread: SpreadSlot? = null,
+    val adjacentPrevSpreadPrimaryBitmap: Bitmap? = null,
+    val adjacentPrevSpreadSecondaryBitmap: Bitmap? = null,
+    val adjacentNextSpread: SpreadSlot? = null,
+    val adjacentNextSpreadPrimaryBitmap: Bitmap? = null,
+    val adjacentNextSpreadSecondaryBitmap: Bitmap? = null,
     val spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
     val currentSpreadStepIndex: Int = 0,
     val endOfComicCard: EndOfComicCardState = EndOfComicCardState()
@@ -301,6 +307,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isTwoPageSpreadActive = false,
                     activeSpread = null,
                     spreadSecondaryBitmap = null,
+                    adjacentPrevSpread = null,
+                    adjacentPrevSpreadPrimaryBitmap = null,
+                    adjacentPrevSpreadSecondaryBitmap = null,
+                    adjacentNextSpread = null,
+                    adjacentNextSpreadPrimaryBitmap = null,
+                    adjacentNextSpreadSecondaryBitmap = null,
                     spreadPanelSteps = emptyList(),
                     currentSpreadStepIndex = 0,
                     currentPage = targetPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0)),
@@ -341,6 +353,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isTwoPageSpreadActive = false,
                     activeSpread = null,
                     spreadSecondaryBitmap = null,
+                    adjacentPrevSpread = null,
+                    adjacentPrevSpreadPrimaryBitmap = null,
+                    adjacentPrevSpreadSecondaryBitmap = null,
+                    adjacentNextSpread = null,
+                    adjacentNextSpreadPrimaryBitmap = null,
+                    adjacentNextSpreadSecondaryBitmap = null,
                     spreadPanelSteps = emptyList(),
                     currentSpreadStepIndex = 0
                 )
@@ -426,11 +444,29 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        val allSpreads = SpreadLayoutCalculator.buildSpreads(
+            pageCount = session.pageCount,
+            comicType = snapshot.comicType,
+            widePageIndices = widePageIndices
+        )
+        val prevSpread = allSpreads.getOrNull(spread.spreadIndex - 1)
+        val nextSpread = allSpreads.getOrNull(spread.spreadIndex + 1)
+        val prevSpreadPriBmp = prevSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val prevSpreadSecBmp = prevSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val nextSpreadPriBmp = nextSpread?.primaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+        val nextSpreadSecBmp = nextSpread?.secondaryPageIndex?.let { repository.getCachedPageBitmap(session, it) }
+
         _uiState.update {
             it.copy(
                 isTwoPageSpreadActive = true,
                 activeSpread = spread,
                 spreadSecondaryBitmap = secBmp,
+                adjacentPrevSpread = prevSpread,
+                adjacentPrevSpreadPrimaryBitmap = prevSpreadPriBmp,
+                adjacentPrevSpreadSecondaryBitmap = prevSpreadSecBmp,
+                adjacentNextSpread = nextSpread,
+                adjacentNextSpreadPrimaryBitmap = nextSpreadPriBmp,
+                adjacentNextSpreadSecondaryBitmap = nextSpreadSecBmp,
                 spreadPanelSteps = spreadSteps,
                 currentSpreadStepIndex = spreadStepIdx
             )
@@ -870,15 +906,40 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val targetW = viewportWidthPx
         val targetH = viewportHeightPx
         val isPdf = session.detectedFormat == ArchiveFormat.PDF
-        val useHighRes = !isPdf && _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL
+        val snapshot = _uiState.value
+        val useHighRes = !isPdf && snapshot.readingMode == ReadingMode.PANEL_BY_PANEL
+        val twoPageActive = isLandscapeTwoPageActiveNow(snapshot.twoPageLandscapeEnabled)
+        val allSpreads = if (twoPageActive) {
+            SpreadLayoutCalculator.buildSpreads(
+                pageCount = session.pageCount,
+                comicType = snapshot.comicType,
+                widePageIndices = widePageIndices
+            )
+        } else {
+            emptyList()
+        }
+        val curSpread = allSpreads.firstOrNull { currentPage in it.readingOrderPages }
+        val prevSpread = curSpread?.let { allSpreads.getOrNull(it.spreadIndex - 1) }
+        val nextSpread = curSpread?.let { allSpreads.getOrNull(it.spreadIndex + 1) }
 
         preloadJob = viewModelScope.launch {
-            val rawTargets = if (isPdf) {
-                listOf(currentPage + 1, currentPage - 1)
-            } else {
-                listOf(currentPage + 1, currentPage + 2, currentPage - 1)
+            val rawTargets = buildList {
+                if (twoPageActive) {
+                    nextSpread?.readingOrderPages?.let { addAll(it) }
+                    prevSpread?.readingOrderPages?.let { addAll(it) }
+                }
+                if (isPdf) {
+                    add(currentPage + 1)
+                    add(currentPage - 1)
+                } else {
+                    add(currentPage + 1)
+                    add(currentPage + 2)
+                    add(currentPage - 1)
+                }
             }
-            val targets = rawTargets.filter { it in 0 until session.pageCount }
+            val targets = rawTargets
+                .distinct()
+                .filter { it in 0 until session.pageCount && it != currentPage }
 
             for (targetPage in targets) {
                 ensureActive()
@@ -892,9 +953,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         highRes = useHighRes
                     )
                     if (_uiState.value.currentPage == currentPage) {
-                        when (targetPage) {
-                            currentPage + 1 -> _uiState.update { it.copy(adjacentNextBitmap = decoded) }
-                            currentPage - 1 -> _uiState.update { it.copy(adjacentPrevBitmap = decoded) }
+                        _uiState.update { cur ->
+                            cur.copy(
+                                adjacentNextBitmap = if (targetPage == currentPage + 1) decoded else cur.adjacentNextBitmap,
+                                adjacentPrevBitmap = if (targetPage == currentPage - 1) decoded else cur.adjacentPrevBitmap,
+                                adjacentPrevSpreadPrimaryBitmap = if (targetPage == prevSpread?.primaryPageIndex) decoded else cur.adjacentPrevSpreadPrimaryBitmap,
+                                adjacentPrevSpreadSecondaryBitmap = if (targetPage == prevSpread?.secondaryPageIndex) decoded else cur.adjacentPrevSpreadSecondaryBitmap,
+                                adjacentNextSpreadPrimaryBitmap = if (targetPage == nextSpread?.primaryPageIndex) decoded else cur.adjacentNextSpreadPrimaryBitmap,
+                                adjacentNextSpreadSecondaryBitmap = if (targetPage == nextSpread?.secondaryPageIndex) decoded else cur.adjacentNextSpreadSecondaryBitmap
+                            )
                         }
                     }
                 } catch (e: CancellationException) {

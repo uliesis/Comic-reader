@@ -8,12 +8,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
@@ -442,16 +445,37 @@ class GuideImportAndRenameTest {
             }
         }
 
+        composeRule.waitForIdle()
+        val renameBounds = composeRule.onNodeWithTag("guide_rename_button").getUnclippedBoundsInRoot()
+        val expandBounds = composeRule.onNodeWithTag("guide_expand_toggle_button").getUnclippedBoundsInRoot()
+        assertTrue(renameBounds.right <= expandBounds.left + 1.dp)
+
         composeRule.onNodeWithTag("guide_rename_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("rename_guide_name_input")
             .assertIsDisplayed()
             .assertTextContains("Original Guide")
 
+        // Empty name refuses to save and displays inline warning
         composeRule.onNodeWithTag("rename_guide_name_input").performTextClearance()
-        composeRule.onNodeWithTag("confirm_rename_guide_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("confirm_rename_guide_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_guide_empty_error").assertIsDisplayed()
+        assertNull(savedName)
 
+        // Cancel leaves guide unchanged
+        composeRule.onNodeWithTag("cancel_rename_guide_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag("rename_guide_name_input").fetchSemanticsNodes().isEmpty())
+        assertNull(savedName)
+
+        // Re-open, type valid name, and save
+        composeRule.onNodeWithTag("guide_rename_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_guide_name_input").performTextClearance()
         composeRule.onNodeWithTag("rename_guide_name_input").performTextInput("Renamed Guide Order")
         composeRule.onNodeWithTag("confirm_rename_guide_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
 
         assertEquals(42L, savedId)
         assertEquals("Renamed Guide Order", savedName)

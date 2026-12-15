@@ -1001,6 +1001,7 @@
     <string name="explore_guide_confirm_import">Import</string>
     <string name="cd_rename_guide">Rename guide</string>
     <string name="guides_rename_dialog_title">Rename guide</string>
+    <string name="guides_rename_empty_error">Guide name cannot be empty.</string>
 
     <!-- Comic Detail: Search on Comic Vine -->
     <string name="detail_search_comic_vine">Search info on Comic Vine</string>

@@ -8,12 +8,6 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -1877,104 +1871,74 @@ private fun LibraryHomeContent(
                 )
             } else {
                 val gridState = rememberLazyGridState()
-                var controlsVisible by remember { mutableStateOf(true) }
-                var prevIndex by remember { mutableStateOf(0) }
-                var prevOffset by remember { mutableStateOf(0) }
 
-                LaunchedEffect(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) {
-                    val curIndex = gridState.firstVisibleItemIndex
-                    val curOffset = gridState.firstVisibleItemScrollOffset
-                    if (curIndex == 0 && curOffset == 0) {
-                        controlsVisible = true
-                    } else if (curIndex > prevIndex) {
-                        controlsVisible = false
-                    } else if (curIndex < prevIndex) {
-                        controlsVisible = true
-                    } else {
-                        val diff = curOffset - prevOffset
-                        if (diff > 12) {
-                            controlsVisible = false
-                        } else if (diff < -12) {
-                            controlsVisible = true
-                        }
-                    }
-                    prevIndex = curIndex
-                    prevOffset = curOffset
-                }
-
-                AnimatedVisibility(
-                    visible = controlsVisible || state.searchQuery.isNotEmpty(),
-                    enter = fadeIn(animationSpec = tween(200)) + expandVertically(animationSpec = tween(200)),
-                    exit = fadeOut(animationSpec = tween(200)) + shrinkVertically(animationSpec = tween(200))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (anySelectionMode) 0.38f else 1f)
                 ) {
-                    Column(
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Local Library Search Bar (replaces Series / All view mode bar; never queries Comic Vine)
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        enabled = !anySelectionMode,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.library_search_placeholder),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    enabled = !anySelectionMode,
+                                    modifier = Modifier.testTag("library_search_clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_search),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (anySelectionMode) 0.38f else 1f)
-                    ) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                            .padding(horizontal = 16.dp)
+                            .testTag("library_search_input")
+                    )
 
-                        // Local Library Search Bar (replaces Series / All view mode bar; never queries Comic Vine)
-                        OutlinedTextField(
-                            value = state.searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            enabled = !anySelectionMode,
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.library_search_placeholder),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            },
-                            trailingIcon = {
-                                if (state.searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { onSearchQueryChange("") },
-                                        enabled = !anySelectionMode,
-                                        modifier = Modifier.testTag("library_search_clear_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = stringResource(R.string.cd_clear_search),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .testTag("library_search_input")
-                        )
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                    // Filter dropdowns + Expand/Collapse + Grid/List layout controls
+                    FilterAndSortRow(
+                        activeFilter = state.activeFilter,
+                        sortOrder = state.sortOrder,
+                        displayLayout = state.preferences.libraryDisplayLayout,
+                        eInkMode = state.preferences.eInkMode,
+                        onFilterChange = onFilterChange,
+                        onSortOrderChange = onSortOrderChange,
+                        onExpandAll = onExpandAllLibraryGroups,
+                        onCollapseAll = onCollapseAllLibraryGroups,
+                        onDisplayLayoutChange = onLibraryDisplayLayoutChange,
+                        enabled = !anySelectionMode,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
 
-                        // Filter dropdowns + Expand/Collapse + Grid/List layout controls
-                        FilterAndSortRow(
-                            activeFilter = state.activeFilter,
-                            sortOrder = state.sortOrder,
-                            displayLayout = state.preferences.libraryDisplayLayout,
-                            eInkMode = state.preferences.eInkMode,
-                            onFilterChange = onFilterChange,
-                            onSortOrderChange = onSortOrderChange,
-                            onExpandAll = onExpandAllLibraryGroups,
-                            onCollapseAll = onCollapseAllLibraryGroups,
-                            onDisplayLayoutChange = onLibraryDisplayLayoutChange,
-                            enabled = !anySelectionMode,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
 
                 val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

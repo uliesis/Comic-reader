@@ -544,6 +544,16 @@ private fun GuideHeaderCard(
                     }
                 }
                 IconButton(
+                    onClick = onRenameGuide,
+                    modifier = Modifier.testTag("guide_rename_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.cd_rename_guide),
+                        tint = colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
                     onClick = onToggleExpand,
                     modifier = Modifier.testTag("guide_expand_toggle_button")
                 ) {
@@ -572,16 +582,6 @@ private fun GuideHeaderCard(
                         imageVector = Icons.Outlined.Add,
                         contentDescription = stringResource(R.string.cd_add_step),
                         tint = colorScheme.primary
-                    )
-                }
-                IconButton(
-                    onClick = onRenameGuide,
-                    modifier = Modifier.testTag("guide_rename_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = stringResource(R.string.cd_rename_guide),
-                        tint = colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
@@ -911,36 +911,65 @@ private fun RenameGuideDialog(
     onConfirm: (String) -> Unit
 ) {
     var name by remember(guide.id) { mutableStateOf(guide.name) }
+    var showEmptyError by remember(guide.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.guides_rename_dialog_title)) },
+        title = { ProvideAppLocale { Text(stringResource(R.string.guides_rename_dialog_title)) } },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.guides_create_name_plain)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("rename_guide_name_input")
-            )
+            ProvideAppLocale {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            if (it.trim().isNotEmpty()) {
+                                showEmptyError = false
+                            }
+                        },
+                        label = { Text(stringResource(R.string.guides_create_name_plain)) },
+                        isError = showEmptyError,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rename_guide_name_input")
+                    )
+                    if (showEmptyError) {
+                        Text(
+                            text = stringResource(R.string.guides_rename_empty_error),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("rename_guide_empty_error")
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirm(name.trim()) },
-                enabled = name.trim().isNotEmpty(),
-                modifier = Modifier.testTag("confirm_rename_guide_button")
-            ) {
-                Text(stringResource(R.string.action_save))
+            ProvideAppLocale {
+                Button(
+                    onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) {
+                            showEmptyError = true
+                        } else {
+                            onConfirm(trimmed)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_rename_guide_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("cancel_rename_guide_button")
-            ) {
-                Text(stringResource(R.string.action_cancel))
+            ProvideAppLocale {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("cancel_rename_guide_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         }
     )
