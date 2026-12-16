@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.example.BuildConfig
+import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.AppDatabase
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
@@ -12,6 +13,7 @@ import com.example.data.local.CustomPagePanelsEntity
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
+import com.example.data.local.ReadingCountedPageEntity
 import com.example.data.local.ReadingDailyStatsEntity
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
@@ -805,6 +807,25 @@ class BackupSyncRepository(
             )
         }
 
+        val todayKey = ReadingStatsCalculator.formatDayKey(now)
+        val historyEntity = statsDao.getHistoryForBook(book.documentUri)
+        val backupReadingHistory = historyEntity?.let { h ->
+            BackupReadingHistoryRecord(
+                fileName = book.fileName,
+                fileSizeBytes = book.fileSizeBytes,
+                title = h.title,
+                seriesName = h.seriesName,
+                totalPages = h.totalPages,
+                pagesRead = h.pagesRead,
+                readingTimeMs = h.readingTimeMs,
+                lastReadAt = h.lastReadAt,
+                finishedAt = h.finishedAt,
+                isFinished = h.isFinished,
+                updatedAt = h.updatedAt
+            )
+        }
+        val countedPagesToday = statsDao.getCountedPagesForBookOnDay(book.documentUri, todayKey)
+
         val progressPct = (book.progressFraction * 100f).toInt().coerceIn(0, 100)
         val payload = SingleComicSyncPayload(
             schemaVersion = SyncBackupSchema.CURRENT_VERSION,
@@ -819,7 +840,9 @@ class BackupSyncRepository(
             collectionComic = backupColComic,
             guide = backupGuide,
             targetStepSortOrder = step?.sortOrder,
-            comicLink = backupLink
+            comicLink = backupLink,
+            readingHistory = backupReadingHistory,
+            countedPagesToday = countedPagesToday
         )
 
         val json = SyncBackupJsonCodec.encodeSingleComic(payload)
@@ -1118,6 +1141,66 @@ class BackupSyncRepository(
                 nowMs = now
             )
             linkedToGuide = localTargetStepId != null || linkedToGuide
+        }
+
+        // Merge per-comic reading history & today's counted pages without duplicating stats
+        val localHistory = statsDao.getHistoryForBook(finalDocUri)
+        val incHistory = payload.readingHistory
+        if (incHistory != null) {
+            val mergedFinished = (localHistory?.isFinished == true) || incHistory.isFinished
+            val mergedFinishedAt = when {
+                localHistory?.finishedAt != null && incHistory.finishedAt != null ->
+                    minOf(localHistory.finishedAt, incHistory.finishedAt)
+                else -> localHistory?.finishedAt ?: incHistory.finishedAt
+            }
+            statsDao.upsertHistory(
+                ReadingHistoryEntity(
+                    documentUri = finalDocUri,
+                    title = incHistory.title.ifBlank {
+                        localHistory?.title ?: payload.book.title.ifBlank { payload.fileName.substringBeforeLast('.') }
+                    },
+                    seriesName = incHistory.seriesName ?: localHistory?.seriesName,
+                    totalPages = maxOf(localHistory?.totalPages ?: 0, incHistory.totalPages),
+                    pagesRead = maxOf(localHistory?.pagesRead ?: 0, incHistory.pagesRead),
+                    readingTimeMs = maxOf(localHistory?.readingTimeMs ?: 0L, incHistory.readingTimeMs),
+                    lastReadAt = maxOf(localHistory?.lastReadAt ?: 0L, incHistory.lastReadAt),
+                    finishedAt = mergedFinishedAt,
+                    isFinished = mergedFinished,
+                    updatedAt = maxOf(localHistory?.updatedAt ?: 0L, incHistory.updatedAt, now)
+                )
+            )
+        }
+
+        val todayKey = ReadingStatsCalculator.formatDayKey(now)
+        val todayYearMonth = ReadingStatsCalculator.formatYearMonth(now)
+        for (pageIndex in payload.countedPagesToday) {
+            val insertedId = statsDao.insertCountedPage(
+                ReadingCountedPageEntity(
+                    documentUri = finalDocUri,
+                    dayKey = todayKey,
+                    pageIndex = pageIndex
+                )
+            )
+            if (insertedId != -1L) {
+                statsDao.incrementDailyStats(
+                    dayKey = todayKey,
+                    yearMonth = todayYearMonth,
+                    deltaPagesRead = 1,
+                    deltaTimeMs = 0L
+                )
+            }
+        }
+
+        if (localHistory == null && incHistory != null && incHistory.readingTimeMs > 0L) {
+            val timeTs = incHistory.lastReadAt.takeIf { it > 0L } ?: now
+            val timeDayKey = ReadingStatsCalculator.formatDayKey(timeTs)
+            val timeYearMonth = ReadingStatsCalculator.formatYearMonth(timeTs)
+            statsDao.incrementDailyStats(
+                dayKey = timeDayKey,
+                yearMonth = timeYearMonth,
+                deltaPagesRead = 0,
+                deltaTimeMs = incHistory.readingTimeMs
+            )
         }
 
         SingleComicImportResult(

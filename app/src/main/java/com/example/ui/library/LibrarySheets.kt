@@ -2,6 +2,7 @@ package com.example.ui.library
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,17 +79,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,12 +103,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.archive.AppCacheManager
 import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.DOUBLE_TAP_ZOOM_OPTIONS
 import com.example.data.local.LinkedFolderEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
+import com.example.data.opds.OpdsConnectionTestResult
+import com.example.data.opds.OpdsServer
 import com.example.data.update.GitHubReleaseInfo
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
@@ -111,7 +122,10 @@ import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import com.example.ui.i18n.AppLocaleManager
 import com.example.ui.i18n.ProvideAppLocale
+import com.example.ui.opds.AddOpdsServerDialog
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
@@ -587,9 +601,19 @@ fun FoldersManagerBottomSheet(
     onAddFolder: () -> Unit,
     onOpenSingleFile: () -> Unit,
     onRescanAll: () -> Unit,
-    onUnlinkFolder: (String) -> Unit
+    onUnlinkFolder: (String) -> Unit,
+    opdsServers: List<OpdsServer> = emptyList(),
+    onTestOpdsConnection: suspend (url: String, username: String, password: String) -> OpdsConnectionTestResult = { _, _, _ ->
+        OpdsConnectionTestResult(success = false)
+    },
+    onSaveOpdsServer: (name: String, url: String, username: String, password: String) -> Unit = { _, _, _, _ -> },
+    onDeleteOpdsServer: (String) -> Unit = {},
+    onOpenOpdsServer: (OpdsServer) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showAddOpdsDialog by remember { mutableStateOf(false) }
+    var serverPendingDelete by remember { mutableStateOf<OpdsServer?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -603,96 +627,242 @@ fun FoldersManagerBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.folders_sheet_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = stringResource(R.string.folders_sheet_auto_discover),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onRescanAll,
-                    enabled = !isScanning && folders.isNotEmpty(),
-                    modifier = Modifier.testTag("sheet_rescan_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(R.string.cd_rescan_folders)
-                    )
-                }
-            }
-
-            if (folders.isEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(R.string.folders_sheet_empty_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            } else {
-                LazyColumn(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    items(folders, key = { it.treeUri }) { folder ->
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.folders_sheet_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = stringResource(R.string.folders_sheet_auto_discover),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = onRescanAll,
+                        enabled = !isScanning && folders.isNotEmpty(),
+                        modifier = Modifier.testTag("sheet_rescan_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.cd_rescan_folders)
+                        )
+                    }
+                }
+
+                if (folders.isEmpty()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.folders_sheet_empty_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        folders.forEach { folder ->
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = folder.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (folder.fileCount == 1) {
+                                                stringResource(R.string.folders_archive_single)
+                                            } else {
+                                                stringResource(R.string.folders_archive_plural, folder.fileCount)
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onUnlinkFolder(folder.treeUri) },
+                                        modifier = Modifier.testTag("unlink_folder_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = stringResource(R.string.cd_unlink_folder, folder.displayName),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Separate OPDS Servers section
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("opds_servers_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.opds_section_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { showAddOpdsDialog = true },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("opds_add_server_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.opds_add_server_button))
+                        }
+                    }
+
+                    if (opdsServers.isEmpty()) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = folder.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (folder.fileCount == 1) {
-                                            stringResource(R.string.folders_archive_single)
-                                        } else {
-                                            stringResource(R.string.folders_archive_plural, folder.fileCount)
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            Text(
+                                text = stringResource(R.string.opds_empty_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("opds_servers_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            opdsServers.forEach { server ->
+                                val statusCd = if (server.isConnected) {
+                                    stringResource(R.string.opds_status_connected_cd)
+                                } else {
+                                    stringResource(R.string.opds_status_untested_cd)
                                 }
-                                IconButton(
-                                    onClick = { onUnlinkFolder(folder.treeUri) },
-                                    modifier = Modifier.testTag("unlink_folder_button")
+                                val dotColor = if (server.isConnected) {
+                                    Color(0xFF2E7D32)
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = stringResource(R.string.cd_unlink_folder, folder.displayName),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 56.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(MaterialTheme.shapes.medium)
+                                                .clickable { onOpenOpdsServer(server) }
+                                                .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp)
+                                                .testTag("opds_server_item"),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                                    .semantics { contentDescription = statusCd }
+                                                    .testTag(
+                                                        if (server.isConnected) {
+                                                            "opds_status_dot_connected"
+                                                        } else {
+                                                            "opds_status_dot_gray"
+                                                        }
+                                                    )
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = server.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = server.url,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { serverPendingDelete = server },
+                                            modifier = Modifier.testTag("delete_opds_server_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = stringResource(
+                                                    R.string.opds_delete_server_cd,
+                                                    server.name
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -732,6 +902,65 @@ fun FoldersManagerBottomSheet(
         }
         }
     }
+
+    if (showAddOpdsDialog) {
+        AddOpdsServerDialog(
+            onDismiss = { showAddOpdsDialog = false },
+            onTestConnection = onTestOpdsConnection,
+            onSaveServer = { name, url, username, password ->
+                onSaveOpdsServer(name, url, username, password)
+                showAddOpdsDialog = false
+            }
+        )
+    }
+
+    serverPendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { serverPendingDelete = null },
+            title = {
+                ProvideAppLocale {
+                    Text(stringResource(R.string.opds_delete_dialog_title))
+                }
+            },
+            text = {
+                ProvideAppLocale {
+                    Text(
+                        text = stringResource(R.string.opds_delete_dialog_body, target.name),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                ProvideAppLocale {
+                    Button(
+                        onClick = {
+                            onDeleteOpdsServer(target.id)
+                            serverPendingDelete = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_delete_opds_server_button")
+                    ) {
+                        Text(stringResource(R.string.action_delete))
+                    }
+                }
+            },
+            dismissButton = {
+                ProvideAppLocale {
+                    TextButton(
+                        onClick = { serverPendingDelete = null },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -767,9 +996,18 @@ fun PreferencesBottomSheet(
     onReceiveBackupFromOtherDevice: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showResetSeriesConfirm by remember { mutableStateOf(false) }
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
+    var currentCacheBytes by remember { mutableStateOf<Long?>(null) }
+    var isClearingCache by remember { mutableStateOf(false) }
+    var lastClearedCacheBytes by remember { mutableStateOf<Long?>(null) }
     var comicVineKeyInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        currentCacheBytes = AppCacheManager.calculateClearableCacheBytes(context)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -996,6 +1234,73 @@ fun PreferencesBottomSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.prefs_reset_series_button))
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Section 4b: Storage
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_storage_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PreferenceSectionHeader(stringResource(R.string.prefs_section_storage))
+                Text(
+                    text = stringResource(R.string.prefs_clear_cache_helper),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                currentCacheBytes?.let { bytes ->
+                    Text(
+                        text = stringResource(
+                            R.string.prefs_clear_cache_current_size,
+                            AppCacheManager.formatCacheSize(bytes)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("settings_cache_size_text")
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            currentCacheBytes = AppCacheManager.calculateClearableCacheBytes(context)
+                            showClearCacheConfirm = true
+                        }
+                    },
+                    enabled = !isClearingCache,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_clear_cache_button")
+                ) {
+                    if (isClearingCache) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.prefs_clear_cache_button))
+                }
+                lastClearedCacheBytes?.let { freedBytes ->
+                    Text(
+                        text = stringResource(
+                            R.string.prefs_clear_cache_freed_message,
+                            AppCacheManager.formatCacheSize(freedBytes)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("clear_cache_status_text")
+                    )
                 }
             }
 
@@ -1294,6 +1599,67 @@ fun PreferencesBottomSheet(
             dismissButton = {
                 ProvideAppLocale {
                     TextButton(onClick = { showResetSeriesConfirm = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    if (showClearCacheConfirm) {
+        val formattedCurrentSize = AppCacheManager.formatCacheSize(currentCacheBytes ?: 0L)
+        AlertDialog(
+            onDismissRequest = { showClearCacheConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { ProvideAppLocale { Text(stringResource(R.string.prefs_clear_cache_dialog_title)) } },
+            text = {
+                ProvideAppLocale {
+                    Text(
+                        text = stringResource(R.string.prefs_clear_cache_dialog_body, formattedCurrentSize),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("clear_cache_dialog_body")
+                    )
+                }
+            },
+            confirmButton = {
+                ProvideAppLocale {
+                    Button(
+                        onClick = {
+                            showClearCacheConfirm = false
+                            coroutineScope.launch {
+                                isClearingCache = true
+                                val freedBytes = AppCacheManager.clearAppCache(context)
+                                currentCacheBytes = AppCacheManager.calculateClearableCacheBytes(context)
+                                lastClearedCacheBytes = freedBytes
+                                isClearingCache = false
+                                val localizedCtx = AppLocaleManager.wrapContext(context, preferences.appLanguage)
+                                val freedMessage = localizedCtx.getString(
+                                    R.string.prefs_clear_cache_freed_message,
+                                    AppCacheManager.formatCacheSize(freedBytes)
+                                )
+                                runCatching {
+                                    Toast.makeText(context, freedMessage, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("confirm_clear_cache_button")
+                    ) {
+                        Text(stringResource(R.string.prefs_clear_cache_confirm))
+                    }
+                }
+            },
+            dismissButton = {
+                ProvideAppLocale {
+                    TextButton(
+                        onClick = { showClearCacheConfirm = false },
+                        modifier = Modifier.testTag("cancel_clear_cache_button")
+                    ) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 }

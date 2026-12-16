@@ -228,6 +228,15 @@
     <string name="prefs_install_ready_update">Install downloaded update (%1$s)</string>
     <string name="prefs_debug_updates_note">Automatic updates are active in release builds.</string>
 
+    <string name="prefs_section_storage">Storage</string>
+    <string name="prefs_clear_cache_button">Clear cache</string>
+    <string name="prefs_clear_cache_helper">Removes temporary reading, update, sync, and image caches. Your comics, reading progress, guides, stats, and covers are never deleted.</string>
+    <string name="prefs_clear_cache_current_size">Current cache: %1$s</string>
+    <string name="prefs_clear_cache_dialog_title">Clear cache?</string>
+    <string name="prefs_clear_cache_dialog_body">Current cache size: %1$s. Only temporary files will be removed. Your comics, reading progress, guides, stats, and covers will stay intact.</string>
+    <string name="prefs_clear_cache_confirm">Clear</string>
+    <string name="prefs_clear_cache_freed_message">Freed %1$s</string>
+
     <string name="prefs_section_about">About</string>
     <string name="prefs_about_version">PanelFlow v%1$s (build %2$d)</string>
     <string name="prefs_buy_me_a_coffee">Buy me a coffee</string>
@@ -288,6 +297,46 @@
     <string name="folders_empty_body">Link a folder containing CBZ, CBR, or PDF comics, or open a single file directly.</string>
     <string name="folders_volumes_count">%1$d volumes</string>
     <string name="folders_single_volume">1 volume</string>
+
+    <!-- OPDS Servers & Explorer -->
+    <string name="opds_section_title">OPDS Servers</string>
+    <string name="opds_add_server_button">Add server</string>
+    <string name="opds_empty_hint">Add a Kavita or Komga OPDS server to browse and download comics directly to your device.</string>
+    <string name="opds_status_connected_cd">Connected</string>
+    <string name="opds_status_untested_cd">Not tested</string>
+    <string name="opds_delete_server_cd">Delete %1$s</string>
+    <string name="opds_delete_dialog_title">Delete OPDS server?</string>
+    <string name="opds_delete_dialog_body">Remove \"%1$s\" from your saved servers? Comics you already downloaded will not be deleted.</string>
+    <string name="opds_add_dialog_title">Add OPDS server</string>
+    <string name="opds_field_name">Name</string>
+    <string name="opds_field_url">OPDS catalog URL</string>
+    <string name="opds_field_url_placeholder">http://192.168.1.10:25600/opds/v1.2/catalog</string>
+    <string name="opds_field_username">Username</string>
+    <string name="opds_field_password">Password</string>
+    <string name="opds_test_connection">Test connection</string>
+    <string name="opds_testing_connection">Testing connection…</string>
+    <string name="opds_test_connected">Connected</string>
+    <string name="opds_test_error">Connection error</string>
+    <string name="opds_test_error_detail">Connection error: %1$s</string>
+    <string name="opds_offline_message">No connection to server</string>
+    <string name="opds_retry_button">Retry</string>
+    <string name="opds_empty_catalog">Empty catalog</string>
+    <string name="opds_items_count">%1$d issues</string>
+    <string name="opds_items_count_single">1 issue</string>
+    <string name="opds_issue_number_label">Issue #%1$s</string>
+    <string name="opds_load_more">Load more</string>
+    <string name="opds_downloading_title">Downloading comic</string>
+    <string name="opds_downloading_progress">%1$s / %2$s</string>
+    <string name="opds_downloading_indeterminate">%1$s downloaded…</string>
+    <string name="opds_download_failed_title">Download failed</string>
+    <string name="opds_download_failed_body">Could not download this comic from the server.</string>
+    <string name="opds_unsupported_format">Unsupported format in PanelFlow</string>
+    <string name="opds_parse_error_content_type">Could not read catalog, server returned %1$s</string>
+    <string name="opds_choose_folder_title">Choose download folder</string>
+    <string name="opds_choose_folder_body">Select a local folder where downloaded OPDS comics will be saved. You only need to pick it once.</string>
+    <string name="opds_choose_folder_confirm">Choose folder</string>
+    <string name="opds_back_cd">Back</string>
+    <string name="opds_untitled_item">Untitled</string>
     <string name="folders_sheet_title">Linked Folders</string>
     <string name="folders_sheet_subtitle">PanelFlow scans linked folders for CBZ, CBR, and PDF archives without modifying your files.</string>
     <string name="folders_importing_title">Scanning %1$s</string>

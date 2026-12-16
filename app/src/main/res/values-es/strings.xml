@@ -228,6 +228,15 @@
     <string name="prefs_install_ready_update">Instalar actualización descargada (%1$s)</string>
     <string name="prefs_debug_updates_note">Las actualizaciones automáticas se activan en compilaciones release.</string>
 
+    <string name="prefs_section_storage">Almacenamiento</string>
+    <string name="prefs_clear_cache_button">Limpiar caché</string>
+    <string name="prefs_clear_cache_helper">Borra archivos temporales de lectura, actualizaciones, sincronización e imágenes. Tus cómics, progreso, guías, estadísticas y portadas nunca se borran.</string>
+    <string name="prefs_clear_cache_current_size">Caché actual: %1$s</string>
+    <string name="prefs_clear_cache_dialog_title">¿Limpiar caché?</string>
+    <string name="prefs_clear_cache_dialog_body">Tamaño actual de la caché: %1$s. Solo se borrarán archivos temporales. Tus cómics, progreso, guías, estadísticas y portadas seguirán intactos.</string>
+    <string name="prefs_clear_cache_confirm">Limpiar</string>
+    <string name="prefs_clear_cache_freed_message">Liberaste %1$s</string>
+
     <string name="prefs_section_about">Acerca de</string>
     <string name="prefs_about_version">PanelFlow v%1$s (build %2$d)</string>
     <string name="prefs_buy_me_a_coffee">Invítame un café</string>
@@ -288,6 +297,46 @@
     <string name="folders_empty_body">Vincula una carpeta con archivos CBZ, CBR o PDF, o abre un archivo directamente.</string>
     <string name="folders_volumes_count">%1$d volúmenes</string>
     <string name="folders_single_volume">1 volumen</string>
+
+    <!-- Servidores y explorador OPDS -->
+    <string name="opds_section_title">Servidores OPDS</string>
+    <string name="opds_add_server_button">Añadir servidor</string>
+    <string name="opds_empty_hint">Añade un servidor OPDS como Kavita o Komga para explorar y descargar cómics directamente a tu dispositivo.</string>
+    <string name="opds_status_connected_cd">Conectado</string>
+    <string name="opds_status_untested_cd">Sin probar</string>
+    <string name="opds_delete_server_cd">Eliminar %1$s</string>
+    <string name="opds_delete_dialog_title">¿Eliminar servidor OPDS?</string>
+    <string name="opds_delete_dialog_body">¿Quitar \"%1$s\" de tus servidores guardados? Los cómics que ya descargaste no se borrarán.</string>
+    <string name="opds_add_dialog_title">Añadir servidor OPDS</string>
+    <string name="opds_field_name">Nombre</string>
+    <string name="opds_field_url">URL del catálogo OPDS</string>
+    <string name="opds_field_url_placeholder">http://192.168.1.10:25600/opds/v1.2/catalog</string>
+    <string name="opds_field_username">Usuario</string>
+    <string name="opds_field_password">Contraseña</string>
+    <string name="opds_test_connection">Probar conexión</string>
+    <string name="opds_testing_connection">Probando conexión…</string>
+    <string name="opds_test_connected">Conectado</string>
+    <string name="opds_test_error">Error de conexión</string>
+    <string name="opds_test_error_detail">Error de conexión: %1$s</string>
+    <string name="opds_offline_message">Sin conexión al servidor</string>
+    <string name="opds_retry_button">Reintentar</string>
+    <string name="opds_empty_catalog">Catálogo vacío</string>
+    <string name="opds_items_count">%1$d números</string>
+    <string name="opds_items_count_single">1 número</string>
+    <string name="opds_issue_number_label">Número #%1$s</string>
+    <string name="opds_load_more">Cargar más</string>
+    <string name="opds_downloading_title">Descargando cómic</string>
+    <string name="opds_downloading_progress">%1$s / %2$s</string>
+    <string name="opds_downloading_indeterminate">%1$s descargados…</string>
+    <string name="opds_download_failed_title">Error al descargar</string>
+    <string name="opds_download_failed_body">No se pudo descargar este cómic del servidor.</string>
+    <string name="opds_unsupported_format">Formato no soportado en PanelFlow</string>
+    <string name="opds_parse_error_content_type">No se pudo leer el catálogo, el servidor devolvió %1$s</string>
+    <string name="opds_choose_folder_title">Elegir carpeta de descargas</string>
+    <string name="opds_choose_folder_body">Elige una carpeta local donde guardar los cómics descargados por OPDS. Solo tendrás que elegirla la primera vez.</string>
+    <string name="opds_choose_folder_confirm">Elegir carpeta</string>
+    <string name="opds_back_cd">Atrás</string>
+    <string name="opds_untitled_item">Sin título</string>
     <string name="folders_sheet_title">Carpetas vinculadas</string>
     <string name="folders_sheet_subtitle">PanelFlow escanea las carpetas vinculadas en busca de archivos CBZ, CBR y PDF sin modificar tus archivos.</string>
     <string name="folders_importing_title">Escaneando %1$s</string>

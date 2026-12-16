@@ -1807,8 +1807,9 @@ fun ReaderViewport(
 
                     // Optional numbered sequence overlay (in Panel-by-Panel mode, only visible on full-page overview / full-page peek)
                     val shouldDrawGuides = showPanelGuides &&
+                        readingMode == ReadingMode.PANEL_BY_PANEL &&
                         (analysis != null || useSpreadPanelSteps) &&
-                        (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview || isFullPagePeek)
+                        (activeStepIsOverview || isFullPagePeek)
                     if (shouldDrawGuides) {
                         val guideBoxes: List<Pair<Int, NormalizedRect>> = if (useSpreadPanelSteps) {
                             spreadPanelSteps

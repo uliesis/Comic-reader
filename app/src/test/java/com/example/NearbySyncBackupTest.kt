@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.AppDatabase
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
@@ -543,5 +544,251 @@ class NearbySyncBackupTest {
         assertTrue(permsApi33.contains(android.Manifest.permission.BLUETOOTH_ADVERTISE))
         assertTrue(permsApi33.contains(android.Manifest.permission.BLUETOOTH_CONNECT))
         assertTrue(permsApi33.contains(android.Manifest.permission.BLUETOOTH_SCAN))
+    }
+
+    @Test
+    fun singleComicSyncIncludesReadingHistoryAndCountedPagesTodayWithoutDuplicatingOnResend() = runBlocking {
+        val now = System.currentTimeMillis()
+        val todayKey = ReadingStatsCalculator.formatDayKey(now)
+        val todayYearMonth = ReadingStatsCalculator.formatYearMonth(now)
+
+        val senderBook = ComicBookEntity(
+            documentUri = "content://phoneA/comics/SpiderMan_01.cbz",
+            folderUri = "content://phoneA/comics",
+            title = "Spider-Man #1",
+            fileName = "SpiderMan_01.cbz",
+            format = "CBZ",
+            fileSizeBytes = 15_000_000L,
+            lastModifiedAt = now - 10_000L,
+            pageCount = 200,
+            currentPage = 150,
+            lastReadAt = now
+        )
+        senderDb.libraryDao().upsertBook(senderBook)
+
+        val receiverBook = ComicBookEntity(
+            documentUri = "content://phoneB/library/SpiderMan_01.cbz",
+            folderUri = "content://phoneB/library",
+            title = "Spider-Man #1",
+            fileName = "SpiderMan_01.cbz",
+            format = "CBZ",
+            fileSizeBytes = 15_000_000L,
+            lastModifiedAt = now - 20_000L,
+            pageCount = 200,
+            currentPage = 2,
+            lastReadAt = now - 100_000L
+        )
+        receiverDb.libraryDao().upsertBook(receiverBook)
+
+        // Phone A records 10 pages today with 300_000L ms reading time
+        for (pageIdx in 140..149) {
+            senderDb.readingStatsDao().recordReadingActivity(
+                documentUri = senderBook.documentUri,
+                title = senderBook.title,
+                seriesName = "Spider-Man",
+                totalPages = 200,
+                deltaPagesRead = 1,
+                deltaTimeMs = if (pageIdx == 140) 300_000L else 0L,
+                reachedLastPage = false,
+                eventTimestampMs = now,
+                dayKey = todayKey,
+                yearMonth = todayYearMonth,
+                countedPageIndex = pageIdx
+            )
+        }
+
+        val senderRepo = BackupSyncRepository(context, senderDb, prefsStore, pendingStore)
+        val receiverRepo = BackupSyncRepository(context, receiverDb, prefsStore, pendingStore)
+
+        // First send (deltaOnly = true, file already on Phone B -> no binary file)
+        val firstExport = senderRepo.exportSingleComicJsonToTempFile(senderBook, deltaOnly = true)
+        try {
+            val decoded = SyncBackupJsonCodec.decodeSingleComic(firstExport.file.readText(Charsets.UTF_8))
+            assertTrue(decoded.isDeltaOnly)
+            assertNotNull(decoded.readingHistory)
+            assertEquals(10, decoded.countedPagesToday.size)
+
+            val importResult = receiverRepo.importSingleComicPackage(
+                jsonFile = firstExport.file,
+                expectedJsonSha256 = firstExport.sha256,
+                receivedComicTempFile = null,
+                expectedComicSha256 = null,
+                destinationFolderTreeUri = null
+            )
+            assertFalse(importResult.fileWasTransferred)
+            assertEquals(receiverBook.documentUri, importResult.documentUri)
+        } finally {
+            firstExport.file.delete()
+        }
+
+        val todayStatsAfterFirst = receiverDb.readingStatsDao().getDailyStats(todayKey)
+        assertNotNull(todayStatsAfterFirst)
+        assertEquals(10, todayStatsAfterFirst!!.pagesRead)
+        assertEquals(300_000L, todayStatsAfterFirst.readingTimeMs)
+
+        val receiverHistoryAfterFirst = receiverDb.readingStatsDao().getHistoryForBook(receiverBook.documentUri)
+        assertNotNull(receiverHistoryAfterFirst)
+        assertEquals(10, receiverHistoryAfterFirst!!.pagesRead)
+        assertEquals(300_000L, receiverHistoryAfterFirst.readingTimeMs)
+        assertEquals(null, receiverDb.readingStatsDao().getHistoryForBook(senderBook.documentUri))
+        assertEquals(150, receiverDb.libraryDao().getBookOnce(receiverBook.documentUri)!!.currentPage)
+
+        // Second send same day without changes (deltaOnly = false) -> MUST NOT duplicate pages or reading time
+        val secondExport = senderRepo.exportSingleComicJsonToTempFile(senderBook, deltaOnly = false)
+        try {
+            receiverRepo.importSingleComicPackage(
+                jsonFile = secondExport.file,
+                expectedJsonSha256 = secondExport.sha256,
+                receivedComicTempFile = null,
+                expectedComicSha256 = null,
+                destinationFolderTreeUri = null
+            )
+        } finally {
+            secondExport.file.delete()
+        }
+
+        val todayStatsAfterSecond = receiverDb.readingStatsDao().getDailyStats(todayKey)!!
+        assertEquals(10, todayStatsAfterSecond.pagesRead)
+        assertEquals(300_000L, todayStatsAfterSecond.readingTimeMs)
+        val receiverHistoryAfterSecond = receiverDb.readingStatsDao().getHistoryForBook(receiverBook.documentUri)!!
+        assertEquals(10, receiverHistoryAfterSecond.pagesRead)
+        assertEquals(300_000L, receiverHistoryAfterSecond.readingTimeMs)
+
+        // Phone A reads 2 more new pages and finishes the comic, then sends again
+        val finishedAtMs = now + 5_000L
+        val updatedSenderBook = senderBook.copy(currentPage = 199, lastReadAt = finishedAtMs)
+        senderDb.libraryDao().upsertBook(updatedSenderBook)
+        for (pageIdx in 150..151) {
+            senderDb.readingStatsDao().recordReadingActivity(
+                documentUri = senderBook.documentUri,
+                title = senderBook.title,
+                seriesName = "Spider-Man",
+                totalPages = 200,
+                deltaPagesRead = 1,
+                deltaTimeMs = 60_000L,
+                reachedLastPage = (pageIdx == 151),
+                eventTimestampMs = finishedAtMs,
+                dayKey = todayKey,
+                yearMonth = todayYearMonth,
+                countedPageIndex = pageIdx
+            )
+        }
+
+        val thirdExport = senderRepo.exportSingleComicJsonToTempFile(updatedSenderBook, deltaOnly = true)
+        try {
+            receiverRepo.importSingleComicPackage(
+                jsonFile = thirdExport.file,
+                expectedJsonSha256 = thirdExport.sha256,
+                receivedComicTempFile = null,
+                expectedComicSha256 = null,
+                destinationFolderTreeUri = null
+            )
+        } finally {
+            thirdExport.file.delete()
+        }
+
+        // Only 2 new pages added to dailyStats (10 + 2 = 12), time is NOT double-added because localHistory existed
+        val todayStatsAfterThird = receiverDb.readingStatsDao().getDailyStats(todayKey)!!
+        assertEquals(12, todayStatsAfterThird.pagesRead)
+        assertEquals(300_000L, todayStatsAfterThird.readingTimeMs)
+
+        val receiverHistoryAfterThird = receiverDb.readingStatsDao().getHistoryForBook(receiverBook.documentUri)!!
+        assertEquals(12, receiverHistoryAfterThird.pagesRead)
+        assertEquals(420_000L, receiverHistoryAfterThird.readingTimeMs)
+        assertTrue(receiverHistoryAfterThird.isFinished)
+        assertEquals(finishedAtMs, receiverHistoryAfterThird.finishedAt)
+
+        val summary = ReadingStatsCalculator.computeSummary(
+            history = receiverDb.readingStatsDao().getAllHistoryOnce(),
+            dailyStats = receiverDb.readingStatsDao().getAllDailyStatsOnce(),
+            nowMs = finishedAtMs
+        )
+        assertEquals(1, summary.thisMonth.finishedComics)
+        assertEquals(12, summary.today.pagesRead)
+    }
+
+    @Test
+    fun singleComicMergeKeepsEarliestNonNullFinishedAtAndMaxTotals() = runBlocking {
+        val now = System.currentTimeMillis()
+        val earlierFinish = now - 86_400_000L
+        val laterFinish = now
+
+        val senderBook = ComicBookEntity(
+            documentUri = "content://phoneA/XMen_01.cbz",
+            folderUri = "content://phoneA",
+            title = "X-Men #1",
+            fileName = "XMen_01.cbz",
+            format = "CBZ",
+            fileSizeBytes = 7_500_000L,
+            lastModifiedAt = now,
+            pageCount = 30,
+            currentPage = 29,
+            lastReadAt = now
+        )
+        senderDb.libraryDao().upsertBook(senderBook)
+        senderDb.readingStatsDao().upsertHistory(
+            ReadingHistoryEntity(
+                documentUri = senderBook.documentUri,
+                title = "X-Men #1",
+                seriesName = "X-Men",
+                totalPages = 30,
+                pagesRead = 15,
+                readingTimeMs = 400_000L,
+                lastReadAt = laterFinish,
+                finishedAt = laterFinish,
+                isFinished = true,
+                updatedAt = laterFinish
+            )
+        )
+
+        val receiverBook = ComicBookEntity(
+            documentUri = "content://phoneB/XMen_01.cbz",
+            folderUri = "content://phoneB",
+            title = "X-Men #1",
+            fileName = "XMen_01.cbz",
+            format = "CBZ",
+            fileSizeBytes = 7_500_000L,
+            lastModifiedAt = earlierFinish,
+            pageCount = 30,
+            currentPage = 29,
+            lastReadAt = earlierFinish
+        )
+        receiverDb.libraryDao().upsertBook(receiverBook)
+        receiverDb.readingStatsDao().upsertHistory(
+            ReadingHistoryEntity(
+                documentUri = receiverBook.documentUri,
+                title = "X-Men #1",
+                seriesName = "X-Men",
+                totalPages = 30,
+                pagesRead = 25,
+                readingTimeMs = 200_000L,
+                lastReadAt = earlierFinish,
+                finishedAt = earlierFinish,
+                isFinished = true,
+                updatedAt = earlierFinish
+            )
+        )
+
+        val senderRepo = BackupSyncRepository(context, senderDb, prefsStore, pendingStore)
+        val receiverRepo = BackupSyncRepository(context, receiverDb, prefsStore, pendingStore)
+        val exported = senderRepo.exportSingleComicJsonToTempFile(senderBook, deltaOnly = true)
+        try {
+            receiverRepo.importSingleComicPackage(
+                jsonFile = exported.file,
+                expectedJsonSha256 = exported.sha256,
+                receivedComicTempFile = null,
+                expectedComicSha256 = null,
+                destinationFolderTreeUri = null
+            )
+        } finally {
+            exported.file.delete()
+        }
+
+        val mergedHistory = receiverDb.readingStatsDao().getHistoryForBook(receiverBook.documentUri)!!
+        assertEquals(25, mergedHistory.pagesRead)
+        assertEquals(400_000L, mergedHistory.readingTimeMs)
+        assertEquals(laterFinish, mergedHistory.lastReadAt)
+        assertTrue(mergedHistory.isFinished)
+        assertEquals(earlierFinish, mergedHistory.finishedAt)
     }
 }

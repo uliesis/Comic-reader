@@ -1063,7 +1063,7 @@ class ComicArchiveReader(private val context: Context) {
             }
         }
 
-        trimArchiveCacheIfNeeded()
+        trimArchiveCacheIfNeeded(protectedHash = hash)
 
         val temp = File(archiveCacheDir, "$hash.tmp")
         try {
@@ -1087,24 +1087,39 @@ class ComicArchiveReader(private val context: Context) {
         if (target.exists()) target.delete()
         temp.renameTo(target)
         runCatching { metaFile.writeText(expectedStamp) }
+        runCatching { target.setLastModified(System.currentTimeMillis()) }
+        trimArchiveCacheIfNeeded(protectedHash = hash)
         return target
     }
 
-    private fun trimArchiveCacheIfNeeded() {
+    internal fun trimArchiveCacheIfNeeded(
+        protectedHash: String? = null,
+        maxCacheBytes: Long = MAX_ARCHIVE_CACHE_BYTES,
+        maxCachedFiles: Int = MAX_ARCHIVE_CACHE_FILES
+    ) {
         val files = archiveCacheDir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".archive") }
             ?.sortedBy { it.lastModified() }
             ?: return
+        val protectedFileName = protectedHash?.takeIf { it.isNotBlank() }?.let { "$it.archive" }
+        var remainingFiles = files.size
         var totalSize = files.sumOf { it.length() }
-        val maxCacheBytes = 400L * 1024L * 1024L
-        var index = 0
-        while ((files.size - index > 4 || totalSize > maxCacheBytes) && index < files.size) {
-            val victim = files[index]
-            totalSize -= victim.length()
-            val metaVictim = File(archiveCacheDir, victim.name.removeSuffix(".archive") + ".meta")
-            victim.delete()
+
+        for (candidate in files) {
+            if (remainingFiles <= maxCachedFiles && totalSize <= maxCacheBytes) {
+                break
+            }
+            if (protectedFileName != null && candidate.name == protectedFileName) {
+                continue
+            }
+            val candidateSize = candidate.length()
+            val metaVictim = File(archiveCacheDir, candidate.name.removeSuffix(".archive") + ".meta")
+            val deleted = candidate.delete()
             metaVictim.delete()
-            index++
+            if (deleted || !candidate.exists()) {
+                remainingFiles--
+                totalSize = (totalSize - candidateSize).coerceAtLeast(0L)
+            }
         }
     }
 
@@ -1216,6 +1231,8 @@ class ComicArchiveReader(private val context: Context) {
     }
 
     companion object {
+        internal const val MAX_ARCHIVE_CACHE_BYTES = 200L * 1024L * 1024L
+        internal const val MAX_ARCHIVE_CACHE_FILES = 2
         private val SUPPORTED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
 
         internal fun isAnimatedWebP(bytes: ByteArray): Boolean {

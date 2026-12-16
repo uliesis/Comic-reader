@@ -169,7 +169,9 @@ data class SingleComicSyncPayload(
     val collectionComic: BackupCollectionComicRecord?,
     val guide: BackupGuideRecord?,
     val targetStepSortOrder: Int?,
-    val comicLink: BackupComicLinkRecord?
+    val comicLink: BackupComicLinkRecord?,
+    val readingHistory: BackupReadingHistoryRecord? = null,
+    val countedPagesToday: List<Int> = emptyList()
 )
 
 object SyncBackupJsonCodec {
@@ -252,6 +254,10 @@ object SyncBackupJsonCodec {
         payload.guide?.let { root.put("guide", encodeGuide(it)) }
         payload.targetStepSortOrder?.let { root.put("targetStepSortOrder", it) }
         payload.comicLink?.let { root.put("comicLink", encodeComicLink(it)) }
+        payload.readingHistory?.let { root.put("readingHistory", encodeReadingHistory(it)) }
+        root.put("countedPagesToday", JSONArray().apply {
+            payload.countedPagesToday.forEach { put(it) }
+        })
         return root.toString()
     }
 
@@ -290,7 +296,15 @@ object SyncBackupJsonCodec {
             } else {
                 null
             },
-            comicLink = root.optJSONObject("comicLink")?.let(::decodeComicLink)
+            comicLink = root.optJSONObject("comicLink")?.let(::decodeComicLink),
+            readingHistory = root.optJSONObject("readingHistory")?.let(::decodeReadingHistory),
+            countedPagesToday = root.optJSONArray("countedPagesToday")?.let { arr ->
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        if (!arr.isNull(i)) add(arr.optInt(i))
+                    }
+                }
+            } ?: emptyList()
         )
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.navigation
 
+import android.net.Uri
 import android.util.Base64
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +29,8 @@ import com.example.ui.library.LibraryTab
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.library.PreferencesBottomSheet
 import com.example.data.sync.NearbySyncPhase
+import com.example.ui.opds.OpdsExplorerScreen
+import com.example.ui.opds.OpdsViewModel
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
 import com.example.ui.stats.MonthlyRecapScreen
@@ -46,6 +49,11 @@ object Routes {
     const val GUIDES = "guides"
     const val READER = "reader/{bookUriB64}"
     const val COMIC_DETAIL = "comic_detail?docUriB64={docUriB64}&colId={colId}&stepId={stepId}"
+    const val OPDS_BROWSER = "opds_browser/{serverId}"
+
+    fun opdsBrowser(serverId: String): String {
+        return "opds_browser/${Uri.encode(serverId)}"
+    }
 
     fun encodeBookUri(bookUri: String): String {
         if (bookUri.isBlank()) return ""
@@ -92,6 +100,9 @@ fun PanelFlowNavHost(
     val nearbySyncViewModel: NearbySyncViewModel = viewModel()
     val nearbySyncState by nearbySyncViewModel.syncState.collectAsStateWithLifecycle()
     val nearbyLinkedFolders by nearbySyncViewModel.linkedFolders.collectAsStateWithLifecycle()
+    val opdsViewModel: OpdsViewModel = viewModel()
+    val opdsServers by opdsViewModel.servers.collectAsStateWithLifecycle()
+    val opdsBrowserState by opdsViewModel.browserState.collectAsStateWithLifecycle()
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
     var lastAutoOpenedSyncUri by remember { mutableStateOf<String?>(null) }
 
@@ -280,7 +291,45 @@ fun PanelFlowNavHost(
                         onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
+                opdsServers = opdsServers,
+                onTestOpdsConnection = opdsViewModel::testConnection,
+                onSaveOpdsServer = opdsViewModel::addServer,
+                onDeleteOpdsServer = opdsViewModel::deleteServer,
+                onOpenOpdsServer = { server ->
+                    opdsViewModel.openServer(server.id)
+                    navController.navigate(Routes.opdsBrowser(server.id))
+                },
                 onClearStatus = libraryViewModel::clearStatusMessage
+            )
+        }
+
+        composable(
+            route = Routes.OPDS_BROWSER,
+            arguments = listOf(navArgument("serverId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val serverId = backStackEntry.arguments?.getString("serverId").orEmpty()
+            LaunchedEffect(serverId) {
+                if (serverId.isNotBlank() && opdsBrowserState.server?.id != serverId) {
+                    opdsViewModel.openServer(serverId)
+                }
+            }
+
+            OpdsExplorerScreen(
+                state = opdsBrowserState,
+                onBackToLibrary = { navController.popBackStack() },
+                onNavigateUpInCatalog = opdsViewModel::navigateUpInCatalog,
+                onRetry = opdsViewModel::retryCurrentFeed,
+                onEntryClick = opdsViewModel::onEntryClicked,
+                onLoadNextPage = opdsViewModel::loadNextPage,
+                onDownloadFolderSelected = opdsViewModel::onDownloadFolderSelected,
+                onDismissFolderPickerPrompt = opdsViewModel::dismissFolderPickerPrompt,
+                onCancelDownload = opdsViewModel::cancelActiveDownload,
+                onDismissDownloadError = opdsViewModel::dismissDownloadError,
+                onOpenDownloadedComic = { docUri ->
+                    navController.navigate(Routes.reader(docUri))
+                },
+                onConsumeReadyToOpenUri = opdsViewModel::consumeReadyToOpenUri,
+                resolveAuthHeaderForThumbnail = opdsViewModel::authHeaderForThumbnail
             )
         }
 

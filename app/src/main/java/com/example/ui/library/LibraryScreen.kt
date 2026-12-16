@@ -152,6 +152,8 @@ import androidx.annotation.StringRes
 import com.example.R
 import com.example.data.local.CollectionComicEntity
 import com.example.data.local.ComicBookEntity
+import com.example.data.opds.OpdsConnectionTestResult
+import com.example.data.opds.OpdsServer
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
 import com.example.model.CollectionFormat
@@ -301,6 +303,13 @@ fun LibraryScreen(
     onDismissLibraryComicVineDialogs: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     statsContent: @Composable () -> Unit = {},
+    opdsServers: List<OpdsServer> = emptyList(),
+    onTestOpdsConnection: suspend (url: String, username: String, password: String) -> OpdsConnectionTestResult = { _, _, _ ->
+        OpdsConnectionTestResult(success = false)
+    },
+    onSaveOpdsServer: (name: String, url: String, username: String, password: String) -> Unit = { _, _, _, _ -> },
+    onDeleteOpdsServer: (String) -> Unit = {},
+    onOpenOpdsServer: (OpdsServer) -> Unit = {},
     onClearStatus: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -777,7 +786,15 @@ fun LibraryScreen(
                 singleFileLauncher.launch(arrayOf("*/*"))
             },
             onRescanAll = onRescanFolders,
-            onUnlinkFolder = onUnlinkFolder
+            onUnlinkFolder = onUnlinkFolder,
+            opdsServers = opdsServers,
+            onTestOpdsConnection = onTestOpdsConnection,
+            onSaveOpdsServer = onSaveOpdsServer,
+            onDeleteOpdsServer = onDeleteOpdsServer,
+            onOpenOpdsServer = { server ->
+                showFoldersSheet = false
+                onOpenOpdsServer(server)
+            }
         )
     }
 
