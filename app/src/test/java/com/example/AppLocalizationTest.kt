@@ -37,7 +37,9 @@ import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.DeleteBookDialog
 import com.example.ui.library.DeleteSelectedSeriesDialog
 import com.example.ui.library.FoldersManagerBottomSheet
+import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryTab
+import com.example.ui.library.LibraryUiState
 import com.example.ui.library.PreferencesBottomSheet
 import com.example.ui.library.ResetReadingBooksDialog
 import com.example.ui.reader.ReaderScreen
@@ -251,9 +253,7 @@ class AppLocalizationTest {
     }
 
     @Test
-    fun readerScreenCoffeeIconNextToSettingsOpensBrowserIntent() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        Shadows.shadowOf(app).clearNextStartedActivities()
+    fun readerScreenDoesNotRenderCoffeeIcon() {
         val bmp = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
 
         composeRule.setContent {
@@ -307,10 +307,55 @@ class AppLocalizationTest {
         }
         composeRule.waitForIdle()
 
-        val settingsBounds = composeRule.onNodeWithTag("reader_settings_button").assertIsDisplayed().getBoundsInRoot()
-        val coffeeButton = composeRule.onNodeWithTag("reader_buy_me_a_coffee_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("reader_settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("reader_buy_me_a_coffee_button").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Invítame un café").assertDoesNotExist()
+    }
+
+    @Test
+    fun readingScreenCoffeeIconNextToSettingsOpensBrowserIntentAndAbsentInLibrary() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).clearNextStartedActivities()
+
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.SPANISH) {
+                PanelFlowTheme {
+                    LibraryScreen(
+                        state = LibraryUiState(),
+                        onLinkFolder = {},
+                        onRescanFolders = {},
+                        onUnlinkFolder = {},
+                        onDeleteBook = { _, _ -> },
+                        onImportSingleFile = { _, _ -> },
+                        onOpenBook = {},
+                        onOpenBookSetup = {},
+                        onCloseBookSetup = {},
+                        onUpdateBookSettings = { _, _, _, _, _ -> },
+                        onSearchQueryChange = {},
+                        onFilterChange = {},
+                        onStatusFilterChange = {},
+                        onSortOrderChange = {},
+                        onDefaultModeChange = {},
+                        onDefaultTypeChange = {},
+                        onShowGuidesChange = {},
+                        onDimOutsideChange = {},
+                        onAutoRotateWidePanelsChange = {},
+                        onPanelSwipeActionChange = {},
+                        onThemeModeChange = {},
+                        onDoubleTapZoomChange = {},
+                        onPageTurnAnimationChange = {},
+                        onPanelTransitionAnimatedChange = {},
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val settingsBounds = composeRule.onNodeWithTag("preferences_button").assertIsDisplayed().getBoundsInRoot()
+        val coffeeButton = composeRule.onNodeWithTag("reading_buy_me_a_coffee_button").assertIsDisplayed()
         val coffeeBounds = coffeeButton.getBoundsInRoot()
-        assertTrue(coffeeBounds.left >= settingsBounds.left)
+        assertTrue(coffeeBounds.right <= settingsBounds.left)
         composeRule.onNodeWithContentDescription("Invítame un café").assertIsDisplayed()
 
         coffeeButton.performClick()
@@ -319,6 +364,10 @@ class AppLocalizationTest {
         val startedIntent = Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, startedIntent.action)
         assertEquals("https://buymeacoffee.com/uliesis", startedIntent.dataString)
+
+        composeRule.onNodeWithTag("nav_tab_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reading_buy_me_a_coffee_button").assertDoesNotExist()
     }
 
     @Test

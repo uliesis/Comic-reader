@@ -66,6 +66,7 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -1145,6 +1146,7 @@ private fun LibraryScreenHeader(
     enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1192,6 +1194,23 @@ private fun LibraryScreenHeader(
                         tint = colorScheme.onSurfaceVariant
                     )
                 }
+            }
+            IconButton(
+                onClick = {
+                    val intent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://buymeacoffee.com/uliesis")
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                },
+                enabled = enabled,
+                modifier = Modifier.testTag("reading_buy_me_a_coffee_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Coffee,
+                    contentDescription = stringResource(R.string.prefs_buy_me_a_coffee),
+                    tint = colorScheme.onSurfaceVariant
+                )
             }
             IconButton(
                 onClick = onOpenPrefsSheet,

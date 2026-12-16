@@ -3,10 +3,8 @@ package com.example.ui.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -54,7 +52,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitScreen
@@ -109,7 +106,6 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -228,7 +224,6 @@ fun ReaderScreen(
     }
 
     // Show status/system bars whenever the menu or panel editor is visible; hide them when only the comic is shown
-    val context = LocalContext.current
     val view = LocalView.current
     val showSystemBars = showHud || state.isEditingPanels || state.errorMessage != null
     LaunchedEffect(view, showSystemBars) {
@@ -623,23 +618,6 @@ fun ReaderScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
                                 contentDescription = stringResource(R.string.cd_settings),
-                                tint = colorScheme.onSurface
-                            )
-                        }
-
-                        IconButton(
-                            onClick = {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://buymeacoffee.com/uliesis")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { context.startActivity(intent) }
-                            },
-                            modifier = Modifier.testTag("reader_buy_me_a_coffee_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Coffee,
-                                contentDescription = stringResource(R.string.prefs_buy_me_a_coffee),
                                 tint = colorScheme.onSurface
                             )
                         }
