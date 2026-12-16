@@ -441,7 +441,7 @@ fun CollectionScreen(
                         top = 4.dp,
                         bottom = bottomContentPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { publisherNode ->
@@ -658,17 +658,19 @@ private fun CollectionPublisherHeaderCard(
         stringResource(R.string.collection_issue_many, publisherNode.totalComicsCount)
     }
 
-    Column(
+    Surface(
+        onClick = onToggleExpand,
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .testTag("collection_publisher_card")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .clickable(onClick = onToggleExpand)
-                .padding(start = 4.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -706,10 +708,6 @@ private fun CollectionPublisherHeaderCard(
                 )
             }
         }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
     }
 }
 

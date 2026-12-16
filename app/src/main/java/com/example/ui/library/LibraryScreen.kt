@@ -2194,7 +2194,7 @@ private fun LibraryHomeContent(
                                 top = listTopPadding,
                                 bottom = libraryBottomPadding
                             ),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("library_list_container")
@@ -2388,7 +2388,7 @@ private fun LibraryHomeContent(
                                     bottom = libraryBottomPadding
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("library_grid_container")

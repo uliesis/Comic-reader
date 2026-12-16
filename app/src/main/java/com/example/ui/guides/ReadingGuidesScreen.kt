@@ -348,7 +348,7 @@ fun ReadingGuidesScreen(
                         top = 4.dp,
                         bottom = 32.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { pubNode ->
@@ -358,43 +358,45 @@ fun ReadingGuidesScreen(
                             } else {
                                 pubNode.publisherName
                             }
-                            Column(
+                            val guidesCountText = if (pubNode.guides.size == 1) {
+                                stringResource(R.string.collection_guide_one)
+                            } else {
+                                stringResource(R.string.collection_guide_many, pubNode.guides.size)
+                            }
+                            Surface(
+                                onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
                                     .testTag("guides_publisher_card")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 56.dp)
-                                        .clickable { onTogglePublisherExpanded(pubNode.publisherKey) }
-                                        .padding(start = 4.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
+                                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = displayPublisher,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (pubNode.guides.size == 1) {
-                                                stringResource(R.string.collection_guide_one)
-                                            } else {
-                                                stringResource(R.string.collection_guide_many, pubNode.guides.size)
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = displayPublisher,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 8.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = guidesCountText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     IconButton(
                                         onClick = { onOpenRenamePublisherDialog(pubNode) },
                                         modifier = Modifier.testTag("publisher_rename_button")
@@ -420,10 +422,6 @@ fun ReadingGuidesScreen(
                                         )
                                     }
                                 }
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                )
                             }
                         }
 

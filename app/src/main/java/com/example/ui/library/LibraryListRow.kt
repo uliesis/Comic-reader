@@ -138,7 +138,7 @@ fun LibraryExpandAndLayoutControls(
 }
 
 /**
- * Compact flat Publisher row with hairline divider, no card/logo/image.
+ * Compact rounded Publisher card (56dp height, 16dp corners, Material You surfaceVariant, text-only).
  */
 @Composable
 fun LibraryPublisherHeaderRow(
@@ -153,20 +153,25 @@ fun LibraryPublisherHeaderRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
+    val eInkPaper = if (isDark) Color.Black else Color.White
     val eInkInk = if (isDark) Color.White else Color.Black
 
-    Column(
+    Surface(
+        onClick = onToggle,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = if (eInkMode) eInkPaper else colorScheme.surfaceVariant,
+        border = if (eInkMode) BorderStroke(1.dp, eInkInk) else null,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .alpha(if (enabled) 1f else 0.38f)
+            .testTag("library_publisher_header_$sectionKey")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(enabled = enabled, onClick = onToggle)
-                .padding(horizontal = 4.dp, vertical = 8.dp)
-                .testTag("library_publisher_header_$sectionKey"),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -194,10 +199,6 @@ fun LibraryPublisherHeaderRow(
                 tint = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant
             )
         }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = if (eInkMode) eInkInk.copy(alpha = 0.4f) else colorScheme.outlineVariant.copy(alpha = 0.7f)
-        )
     }
 }
 
