@@ -1269,4 +1269,12 @@
     <string name="series_type_change_dialog_body">All %1$d linked issues in this series will be updated to %2$s.</string>
     <string name="action_accept">Accept</string>
     <string name="msg_series_type_update_failed">Could not update series type</string>
+    <string name="library_selection_assign_type">Assign type</string>
+    <string name="books_type_change_dialog_title_one">Change 1 comic to %1$s</string>
+    <string name="books_type_change_dialog_title_many">Change %1$d comics to %2$s</string>
+    <string name="books_type_change_dialog_body_one">The selected comic will be updated to %1$s.</string>
+    <string name="books_type_change_dialog_body_many">The %1$d selected comics will be updated to %2$s.</string>
+    <string name="msg_books_marked_single">1 comic marked as %1$s</string>
+    <string name="msg_books_marked_plural">%1$d comics marked as %2$s</string>
+    <string name="msg_books_type_update_failed">Could not update selected comics type</string>
 </resources>

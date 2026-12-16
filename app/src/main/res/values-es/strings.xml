@@ -1269,4 +1269,12 @@
     <string name="series_type_change_dialog_body">Todos los %1$d números vinculados de esta serie pasarán a %2$s.</string>
     <string name="action_accept">Aceptar</string>
     <string name="msg_series_type_update_failed">No se pudo actualizar el tipo de la serie</string>
+    <string name="library_selection_assign_type">Asignar tipo</string>
+    <string name="books_type_change_dialog_title_one">Cambiar 1 cómic a %1$s</string>
+    <string name="books_type_change_dialog_title_many">Cambiar %1$d cómics a %2$s</string>
+    <string name="books_type_change_dialog_body_one">El cómic seleccionado pasará a %1$s.</string>
+    <string name="books_type_change_dialog_body_many">Los %1$d cómics seleccionados pasarán a %2$s.</string>
+    <string name="msg_books_marked_single">1 cómic marcado como %1$s</string>
+    <string name="msg_books_marked_plural">%1$d cómics marcados como %2$s</string>
+    <string name="msg_books_type_update_failed">No se pudo actualizar el tipo de los cómics seleccionados</string>
 </resources>

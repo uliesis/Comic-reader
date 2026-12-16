@@ -315,7 +315,7 @@ interface CollectionDao {
     suspend fun markStepReadingFinished(documentUri: String, currentPage: Int, pageCount: Int, finishedAt: Long, nowMs: Long)
 
     @Query("UPDATE reading_guides SET comicType = :comicType, updatedAt = :nowMs WHERE id = :guideId")
-    suspend fun updateGuideComicType(guideId: Long, comicType: String, nowMs: Long)
+    suspend fun updateGuideComicType(guideId: Long, comicType: String?, nowMs: Long)
 
     @Query("UPDATE reading_guide_steps SET comicType = :comicType, updatedAt = :nowMs WHERE id IN (:stepIds)")
     suspend fun updateStepsComicTypeByIds(stepIds: List<Long>, comicType: String, nowMs: Long)

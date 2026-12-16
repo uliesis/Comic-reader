@@ -1028,20 +1028,14 @@ class LibraryRepository(context: Context) {
         }
     }
 
-    suspend fun updateBooksComicType(documentUris: List<String>, comicType: ComicType) {
-        if (documentUris.isEmpty()) return
-        val now = System.currentTimeMillis()
-        withContext(Dispatchers.IO) {
-            database.withTransaction {
-                dao.updateBooksComicTypeBatch(documentUris, comicType.name)
-                documentUris.distinct().forEach { uri ->
-                    collectionDao.updateLinkedStepsComicTypeByUri(
-                        documentUri = uri,
-                        comicType = comicType.name,
-                        nowMs = now
-                    )
-                }
-            }
+    suspend fun updateBooksComicType(documentUris: List<String>, comicType: ComicType): Int {
+        if (documentUris.isEmpty()) return 0
+        return withContext(Dispatchers.IO) {
+            updateBooksComicTypeInTransaction(
+                db = database,
+                documentUris = documentUris,
+                comicType = comicType
+            )
         }
     }
 
@@ -1258,6 +1252,87 @@ class LibraryRepository(context: Context) {
                 }
                 onBeforeCommit?.invoke()
                 linkedUriList.size
+            }
+        }
+
+        /**
+         * Atomically updates the comicType of ONLY the specified selected library books
+         * and any linked reading guide steps inside a single Room transaction.
+         * For any reading guide touched by those books, also keeps reading_guides.comicType
+         * in sync (uniform type if all linked books in that guide share one type, or null if mixed)
+         * without ever modifying unselected books.
+         */
+        suspend fun updateBooksComicTypeInTransaction(
+            db: AppDatabase,
+            documentUris: Collection<String>,
+            comicType: ComicType,
+            nowMs: Long = System.currentTimeMillis(),
+            onBeforeCommit: (suspend () -> Unit)? = null
+        ): Int {
+            val distinctUris = documentUris.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (distinctUris.isEmpty()) return 0
+            val uriSet = distinctUris.toHashSet()
+            val libraryDao = db.libraryDao()
+            val collectionDao = db.collectionDao()
+
+            return db.withTransaction {
+                libraryDao.updateBooksComicTypeBatch(distinctUris, comicType.name)
+
+                val allSteps = collectionDao.getAllGuideStepsOnce()
+                val allLinks = collectionDao.getAllComicLinksOnce()
+                val affectedStepIds = LinkedHashSet<Long>()
+                val affectedGuideIds = LinkedHashSet<Long>()
+
+                for (step in allSteps) {
+                    val linkedUri = step.linkedDocumentUri?.trim()
+                    if (linkedUri != null && linkedUri in uriSet) {
+                        affectedStepIds.add(step.id)
+                        affectedGuideIds.add(step.guideId)
+                    }
+                }
+                for (link in allLinks) {
+                    if (link.documentUri.trim() in uriSet) {
+                        link.guideStepId?.let { affectedStepIds.add(it) }
+                        link.guideId?.let { affectedGuideIds.add(it) }
+                    }
+                }
+
+                if (affectedStepIds.isNotEmpty()) {
+                    collectionDao.updateStepsComicTypeBatch(
+                        stepIds = affectedStepIds.toList(),
+                        comicType = comicType.name,
+                        nowMs = nowMs
+                    )
+                }
+
+                if (affectedGuideIds.isNotEmpty()) {
+                    val allBooksByUri = libraryDao.getAllBooksOnce().associateBy { it.documentUri }
+                    for (guideId in affectedGuideIds) {
+                        val guideSteps = collectionDao.getStepsForGuideOnce(guideId)
+                        val guideStepIds = guideSteps.mapTo(HashSet()) { it.id }
+                        val guideLinkedUris = LinkedHashSet<String>()
+                        for (s in guideSteps) {
+                            s.linkedDocumentUri?.trim()?.takeIf { it.isNotEmpty() }?.let { guideLinkedUris.add(it) }
+                        }
+                        for (link in allLinks) {
+                            if (link.guideId == guideId || (link.guideStepId != null && link.guideStepId in guideStepIds)) {
+                                link.documentUri.trim().takeIf { it.isNotEmpty() }?.let { guideLinkedUris.add(it) }
+                            }
+                        }
+                        val guideTypes = guideLinkedUris
+                            .mapNotNull { allBooksByUri[it]?.comicTypeEnum() }
+                            .toSet()
+                        val resolvedGuideType = if (guideTypes.size == 1) guideTypes.first().name else null
+                        collectionDao.updateGuideComicType(
+                            guideId = guideId,
+                            comicType = resolvedGuideType,
+                            nowMs = nowMs
+                        )
+                    }
+                }
+
+                onBeforeCommit?.invoke()
+                distinctUris.size
             }
         }
     }

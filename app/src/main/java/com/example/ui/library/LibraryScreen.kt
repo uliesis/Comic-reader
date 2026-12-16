@@ -223,6 +223,7 @@ fun LibraryScreen(
     onClearSelection: () -> Unit = {},
     onMoveSelectedToSeries: (List<ComicBookEntity>, String) -> Unit = { _, _ -> },
     onRemoveSelectedFromSeries: (List<ComicBookEntity>) -> Unit = {},
+    onMarkSelectedBooksType: (List<ComicBookEntity>, ComicType) -> Unit = { _, _ -> },
     onDeleteSelectedBooks: (List<ComicBookEntity>) -> Unit = {},
     onDefaultModeChange: (ReadingMode) -> Unit,
     onDefaultTypeChange: (ComicType) -> Unit,
@@ -336,6 +337,7 @@ fun LibraryScreen(
     var seriesToRename by remember { mutableStateOf<LibraryDisplayItem.SeriesFolderItem?>(null) }
     var editingCollectionComic by remember { mutableStateOf<CollectionComicEntity?>(null) }
     var pendingLinkedGuidesTypeChange by remember { mutableStateOf<Pair<Set<Long>, ComicType>?>(null) }
+    var pendingBooksTypeChange by remember { mutableStateOf<Pair<List<ComicBookEntity>, ComicType>?>(null) }
 
     val isSelectionMode = state.selectedBookUris.isNotEmpty()
     val isSeriesSelectionMode = state.selectedSeriesKeys.isNotEmpty()
@@ -347,6 +349,15 @@ fun LibraryScreen(
             emptyList()
         } else {
             state.books.filter { it.documentUri in state.selectedBookUris }
+        }
+    }
+    val effectiveSelectedBooksTypeResolution = remember(selectedBooks, state.selectedBooksTypeResolution) {
+        if (selectedBooks.isEmpty()) {
+            SelectedBooksTypeResolution()
+        } else if (state.selectedBooksTypeResolution.selectedCount == selectedBooks.size) {
+            state.selectedBooksTypeResolution
+        } else {
+            resolveSelectedBooksComicType(selectedBooks)
         }
     }
     val selectedSeriesItems = remember(state.seriesGridItems, state.selectedSeriesKeys) {
@@ -561,6 +572,16 @@ fun LibraryScreen(
                             onRemoveSelectedFromSeries = {
                                 if (selectedBooks.isNotEmpty()) {
                                     onRemoveSelectedFromSeries(selectedBooks)
+                                }
+                            },
+                            selectedBooksTypeState = effectiveSelectedBooksTypeResolution.detectedState,
+                            onRequestMarkSelectedBooksType = { targetType ->
+                                if (selectedBooks.isNotEmpty()) {
+                                    if (effectiveSelectedBooksTypeResolution.willChangeAnyBook(targetType)) {
+                                        pendingBooksTypeChange = selectedBooks to targetType
+                                    } else {
+                                        onMarkSelectedBooksType(selectedBooks, targetType)
+                                    }
                                 }
                             },
                             onDeleteSelected = {
@@ -806,6 +827,51 @@ fun LibraryScreen(
                 onDeleteSelectedSeriesAndComics(targets)
                 seriesPendingDelete = null
             }
+        )
+    }
+
+    pendingBooksTypeChange?.let { (targetBooks, targetType) ->
+        val typeLabel = stringResource(targetType.labelRes)
+        val count = targetBooks.size
+        val titleText = if (count == 1) {
+            stringResource(R.string.books_type_change_dialog_title_one, typeLabel)
+        } else {
+            stringResource(R.string.books_type_change_dialog_title_many, count, typeLabel)
+        }
+        val bodyText = if (count == 1) {
+            stringResource(R.string.books_type_change_dialog_body_one, typeLabel)
+        } else {
+            stringResource(R.string.books_type_change_dialog_body_many, count, typeLabel)
+        }
+        AlertDialog(
+            onDismissRequest = { pendingBooksTypeChange = null },
+            title = {
+                Text(
+                    text = titleText,
+                    modifier = Modifier.testTag("confirm_change_books_type_title")
+                )
+            },
+            text = { Text(text = bodyText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingBooksTypeChange = null
+                        onMarkSelectedBooksType(targetBooks, targetType)
+                    },
+                    modifier = Modifier.testTag("confirm_change_books_type_accept")
+                ) {
+                    Text(stringResource(R.string.action_accept))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingBooksTypeChange = null },
+                    modifier = Modifier.testTag("confirm_change_books_type_cancel")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            modifier = Modifier.testTag("confirm_change_books_type_dialog")
         )
     }
 
@@ -1532,9 +1598,12 @@ internal fun SelectionActionTopBar(
     selectedCount: Int,
     allVisibleSelected: Boolean,
     eInkMode: Boolean = false,
+    currentTypeState: SeriesComicTypeState = SeriesComicTypeState.NONE,
     onSelectAllVisible: () -> Unit,
     onAssignToSeries: () -> Unit,
     onLinkToGuide: () -> Unit,
+    onMarkAsComic: () -> Unit = {},
+    onMarkAsManga: () -> Unit = {},
     onSearchOnComicVine: () -> Unit,
     onRemoveFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -1542,6 +1611,11 @@ internal fun SelectionActionTopBar(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val eInkPaper = if (isDark) Color.Black else Color.White
+    val eInkInk = if (isDark) Color.White else Color.Black
+    val isComicSelected = currentTypeState == SeriesComicTypeState.COMIC
+    val isMangaSelected = currentTypeState == SeriesComicTypeState.MANGA
     val countLabel = if (selectedCount == 1) {
         stringResource(R.string.reading_selected_one)
     } else {
@@ -1608,6 +1682,122 @@ internal fun SelectionActionTopBar(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.library_selection_assign_type),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("selection_assign_type_label")
+                )
+                if (currentTypeState == SeriesComicTypeState.MIXED) {
+                    Text(
+                        text = stringResource(R.string.series_type_mixed_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("selection_type_mixed_status")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onMarkAsComic,
+                    colors = if (isComicSelected) {
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                            contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonColors()
+                    },
+                    border = if (isComicSelected) {
+                        BorderStroke(
+                            width = 1.5.dp,
+                            color = if (eInkMode) eInkInk else colorScheme.primary
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = isComicSelected }
+                        .testTag("selection_mark_comic_button")
+                ) {
+                    Icon(
+                        imageVector = if (isComicSelected) Icons.Outlined.Check else Icons.AutoMirrored.Outlined.MenuBook,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.type_comic_short),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onMarkAsManga,
+                    colors = if (isMangaSelected) {
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                            contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonColors()
+                    },
+                    border = if (isMangaSelected) {
+                        BorderStroke(
+                            width = 1.5.dp,
+                            color = if (eInkMode) eInkInk else colorScheme.primary
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = isMangaSelected }
+                        .testTag("selection_mark_manga_button")
+                ) {
+                    Icon(
+                        imageVector = if (isMangaSelected) Icons.Outlined.Check else Icons.Outlined.AutoStories,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.type_manga_short),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -1951,6 +2141,8 @@ private fun LibraryHomeContent(
     onLinkSelectedToGuide: () -> Unit,
     onSearchSelectedOnComicVine: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
+    selectedBooksTypeState: SeriesComicTypeState = SeriesComicTypeState.NONE,
+    onRequestMarkSelectedBooksType: (ComicType) -> Unit = {},
     onDeleteSelected: () -> Unit,
     onStartSeriesSelection: (String) -> Unit,
     onToggleSeriesSelection: (String) -> Unit,
@@ -1989,6 +2181,7 @@ private fun LibraryHomeContent(
             isSelectionMode = isSelectionMode,
             displayLayout = state.preferences.libraryDisplayLayout,
             eInkMode = state.preferences.eInkMode,
+            selectedBooksTypeState = selectedBooksTypeState,
             onBack = onCloseSeries,
             onRenameClick = { onRenameSeriesClick(activeSeries) },
             onLinkToGuideClick = { onLinkSeriesClick(activeSeries) },
@@ -1998,6 +2191,7 @@ private fun LibraryHomeContent(
             onClearSelection = onClearSelection,
             onAssignSelectedToSeries = onAssignSelectedToSeries,
             onLinkSelectedToGuide = onLinkSelectedToGuide,
+            onRequestMarkSelectedBooksType = onRequestMarkSelectedBooksType,
             onSearchSelectedOnComicVine = onSearchSelectedOnComicVine,
             onRemoveSelectedFromSeries = onRemoveSelectedFromSeries,
             onDeleteSelected = onDeleteSelected,
@@ -2166,7 +2360,7 @@ private fun LibraryHomeContent(
                 val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val libraryBottomPadding = 128.dp + navBarBottomPadding
                 val listTopPadding = when {
-                    isSelectionMode && state.books.isNotEmpty() -> 92.dp
+                    isSelectionMode && state.books.isNotEmpty() -> 156.dp
                     isLinkedGuideSelectionMode ->
                         if (state.selectedLinkedGuidesTypeResolution.detectedState == SeriesComicTypeState.MIXED) 68.dp else 42.dp
                     isSeriesSelectionMode && state.books.isNotEmpty() -> 42.dp
@@ -2581,9 +2775,12 @@ private fun LibraryHomeContent(
                     selectedCount = selectedBooks.size,
                     allVisibleSelected = allVisibleSelected,
                     eInkMode = state.preferences.eInkMode,
+                    currentTypeState = selectedBooksTypeState,
                     onSelectAllVisible = { onSelectAllVisible(visibleSelectableBooks) },
                     onAssignToSeries = onAssignSelectedToSeries,
                     onLinkToGuide = onLinkSelectedToGuide,
+                    onMarkAsComic = { onRequestMarkSelectedBooksType(ComicType.COMIC) },
+                    onMarkAsManga = { onRequestMarkSelectedBooksType(ComicType.MANGA) },
                     onSearchOnComicVine = onSearchSelectedOnComicVine,
                     onRemoveFromSeries = onRemoveSelectedFromSeries,
                     onDeleteSelected = onDeleteSelected,
@@ -2846,6 +3043,7 @@ private fun SeriesDetailContent(
     isSelectionMode: Boolean,
     displayLayout: com.example.model.LibraryDisplayLayout,
     eInkMode: Boolean,
+    selectedBooksTypeState: SeriesComicTypeState = SeriesComicTypeState.NONE,
     onBack: () -> Unit,
     onRenameClick: () -> Unit,
     onLinkToGuideClick: () -> Unit,
@@ -2855,6 +3053,7 @@ private fun SeriesDetailContent(
     onClearSelection: () -> Unit,
     onAssignSelectedToSeries: () -> Unit,
     onLinkSelectedToGuide: () -> Unit,
+    onRequestMarkSelectedBooksType: (ComicType) -> Unit = {},
     onSearchSelectedOnComicVine: () -> Unit,
     onRemoveSelectedFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -2957,7 +3156,7 @@ private fun SeriesDetailContent(
 
             val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val seriesBottomPadding = 128.dp + navBarBottomPadding
-            val seriesTopPadding = if (isSelectionMode) 184.dp else 10.dp
+            val seriesTopPadding = if (isSelectionMode) 248.dp else 10.dp
             if (displayLayout == com.example.model.LibraryDisplayLayout.LIST) {
                 LazyColumn(
                     contentPadding = PaddingValues(
@@ -3033,9 +3232,12 @@ private fun SeriesDetailContent(
                 selectedCount = selectedBookUris.size,
                 allVisibleSelected = allSeriesSelected,
                 eInkMode = eInkMode,
+                currentTypeState = selectedBooksTypeState,
                 onSelectAllVisible = onSelectAllVisible,
                 onAssignToSeries = onAssignSelectedToSeries,
                 onLinkToGuide = onLinkSelectedToGuide,
+                onMarkAsComic = { onRequestMarkSelectedBooksType(ComicType.COMIC) },
+                onMarkAsManga = { onRequestMarkSelectedBooksType(ComicType.MANGA) },
                 onSearchOnComicVine = onSearchSelectedOnComicVine,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
                 onDeleteSelected = onDeleteSelected,

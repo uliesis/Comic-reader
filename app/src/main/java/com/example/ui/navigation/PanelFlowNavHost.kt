@@ -159,6 +159,7 @@ fun PanelFlowNavHost(
                 onClearSelection = libraryViewModel::clearSelection,
                 onMoveSelectedToSeries = libraryViewModel::moveSelectedBooksToSeries,
                 onRemoveSelectedFromSeries = libraryViewModel::removeSelectedBooksFromSeries,
+                onMarkSelectedBooksType = libraryViewModel::markSelectedBooksType,
                 onDeleteSelectedBooks = libraryViewModel::deleteSelectedBooks,
                 onDefaultModeChange = libraryViewModel::setDefaultReadingMode,
                 onDefaultTypeChange = libraryViewModel::setDefaultComicType,

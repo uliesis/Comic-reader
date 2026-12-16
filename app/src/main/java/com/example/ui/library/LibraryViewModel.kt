@@ -642,6 +642,60 @@ fun resolveBooksComicTypeState(books: List<ComicBookEntity>): SeriesComicTypeSta
     return if (hasManga) SeriesComicTypeState.MANGA else SeriesComicTypeState.COMIC
 }
 
+@Immutable
+data class SelectedBooksTypeResolution(
+    val detectedState: SeriesComicTypeState = SeriesComicTypeState.NONE,
+    val selectedCount: Int = 0,
+    val observedTypes: Set<ComicType> = emptySet()
+) {
+    fun willChangeAnyBook(targetType: ComicType): Boolean =
+        observedTypes.any { it != targetType }
+}
+
+fun resolveSelectedBooksComicType(
+    selectedBooks: List<ComicBookEntity>,
+    allSteps: List<ReadingGuideStepEntity> = emptyList(),
+    allLinks: List<ComicLinkEntity> = emptyList()
+): SelectedBooksTypeResolution {
+    if (selectedBooks.isEmpty()) return SelectedBooksTypeResolution()
+    val selectedUriSet = selectedBooks.mapTo(HashSet()) { it.documentUri }
+    val observedTypes = LinkedHashSet<ComicType>()
+
+    for (book in selectedBooks) {
+        observedTypes.add(book.comicTypeEnum())
+    }
+
+    if (allSteps.isNotEmpty()) {
+        val linkedStepIds = HashSet<Long>()
+        for (link in allLinks) {
+            if (link.documentUri.trim() in selectedUriSet) {
+                link.guideStepId?.let { linkedStepIds.add(it) }
+            }
+        }
+        for (step in allSteps) {
+            val stepUri = step.linkedDocumentUri?.trim()
+            val matchesBook = (stepUri != null && stepUri in selectedUriSet) || (step.id in linkedStepIds)
+            if (!matchesBook) continue
+            val rawStepType = step.comicType?.trim()
+            if (!rawStepType.isNullOrEmpty()) {
+                runCatching { ComicType.valueOf(rawStepType) }.getOrNull()?.let { observedTypes.add(it) }
+            }
+        }
+    }
+
+    val detectedState = when {
+        observedTypes.isEmpty() -> SeriesComicTypeState.NONE
+        observedTypes.size > 1 -> SeriesComicTypeState.MIXED
+        observedTypes.first() == ComicType.MANGA -> SeriesComicTypeState.MANGA
+        else -> SeriesComicTypeState.COMIC
+    }
+    return SelectedBooksTypeResolution(
+        detectedState = detectedState,
+        selectedCount = selectedBooks.size,
+        observedTypes = observedTypes
+    )
+}
+
 /**
  * Groups Library comics in a 2-level hierarchy:
  * 1) Publisher -> Reading Guide (individual comics ONLY in reading order, NO virtual series folders;
@@ -846,6 +900,7 @@ data class LibraryUiState(
     val statusMessage: String? = null,
     val bookForSetup: ComicBookEntity? = null,
     val selectedBookUris: Set<String> = emptySet(),
+    val selectedBooksTypeResolution: SelectedBooksTypeResolution = SelectedBooksTypeResolution(),
     val selectedSeriesKeys: Set<String> = emptySet(),
     val selectedLinkedGuideIds: Set<Long> = emptySet(),
     val selectedLinkedGuidesTypeResolution: LinkedGuideTypeResolution = LinkedGuideTypeResolution(),
@@ -1106,6 +1161,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         val validBookUris = books.asSequence().map { it.documentUri }.toHashSet()
         val activeSelection = action.selectedBookUris.filterTo(LinkedHashSet()) { it in validBookUris }
+        val selectedBooksForType = if (activeSelection.isEmpty()) {
+            emptyList()
+        } else {
+            books.filter { it.documentUri in activeSelection }
+        }
+        val selectedBooksTypeResolution = resolveSelectedBooksComicType(
+            selectedBooks = selectedBooksForType,
+            allSteps = guideData.steps,
+            allLinks = guideData.links
+        )
         val validSeriesKeys = seriesGrouping.gridItems
             .filterIsInstance<LibraryDisplayItem.SeriesFolderItem>()
             .mapTo(HashSet()) { it.seriesKey }
@@ -1144,6 +1209,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             statusMessage = action.status,
             bookForSetup = refreshedSetupBook,
             selectedBookUris = activeSelection,
+            selectedBooksTypeResolution = selectedBooksTypeResolution,
             selectedSeriesKeys = activeSeriesSelection,
             selectedLinkedGuideIds = activeLinkedGuideSelection,
             selectedLinkedGuidesTypeResolution = linkedGuidesTypeResolution,
@@ -1453,6 +1519,25 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 str(R.string.msg_removed_from_series_single)
             } else {
                 str(R.string.msg_removed_from_series_plural, uris.size)
+            }
+        }
+    }
+
+    fun markSelectedBooksType(books: List<ComicBookEntity>, comicType: ComicType) {
+        val uris = books.map { it.documentUri }.distinct()
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val updatedCount = repository.updateBooksComicType(uris, comicType)
+                selectedBookUris.value = emptySet()
+                val label = str(comicType.labelRes)
+                statusMessage.value = if (updatedCount == 1) {
+                    str(R.string.msg_books_marked_single, label)
+                } else {
+                    str(R.string.msg_books_marked_plural, updatedCount, label)
+                }
+            } catch (_: Exception) {
+                statusMessage.value = str(R.string.msg_books_type_update_failed)
             }
         }
     }

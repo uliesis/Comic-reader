@@ -612,4 +612,223 @@ class LinkedSeriesTypeTest {
         assertNull(composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("confirm_change_series_type_dialog")).fetchSemanticsNodes().firstOrNull())
         assertEquals(ComicType.COMIC, unlinkedMarkedType)
     }
+
+    @Test
+    fun multiSelectBooks_atomicTransaction_updatesOnlySelectedAndLinkedGuideSteps_andRollsBackOnFailure() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        runBlocking {
+            val libraryDao = db.libraryDao()
+            val collectionDao = db.collectionDao()
+
+            val book1 = createBook("content://lib/ms1", "Saga #1", comicType = ComicType.COMIC)
+            val book2 = createBook("content://lib/ms2", "Saga #2", comicType = ComicType.COMIC)
+            val book3 = createBook("content://lib/ms3", "Saga #3", comicType = ComicType.COMIC)
+            val book4 = createBook("content://lib/ms4", "Other #1", comicType = ComicType.COMIC)
+            libraryDao.upsertBooks(listOf(book1, book2, book3, book4))
+
+            val guideId = collectionDao.insertGuide(
+                ReadingGuideEntity(
+                    name = "Saga Guide",
+                    publisher = "Image",
+                    seriesName = "Saga",
+                    comicType = ComicType.COMIC.name
+                )
+            )
+            val step1Id = collectionDao.insertStep(
+                ReadingGuideStepEntity(guideId = guideId, sortOrder = 1, linkedDocumentUri = book1.documentUri, title = "Saga #1", comicType = ComicType.COMIC.name)
+            )
+            val step2Id = collectionDao.insertStep(
+                ReadingGuideStepEntity(guideId = guideId, sortOrder = 2, linkedDocumentUri = book2.documentUri, title = "Saga #2", comicType = ComicType.COMIC.name)
+            )
+            val step3Id = collectionDao.insertStep(
+                ReadingGuideStepEntity(guideId = guideId, sortOrder = 3, linkedDocumentUri = book3.documentUri, title = "Saga #3", comicType = ComicType.COMIC.name)
+            )
+            collectionDao.insertComicLink(ComicLinkEntity(documentUri = book1.documentUri, guideId = guideId, guideStepId = step1Id))
+            collectionDao.insertComicLink(ComicLinkEntity(documentUri = book2.documentUri, guideId = guideId, guideStepId = step2Id))
+            collectionDao.insertComicLink(ComicLinkEntity(documentUri = book3.documentUri, guideId = guideId, guideStepId = step3Id))
+
+            // 1) Failure before commit rolls back EVERY write
+            try {
+                LibraryRepository.updateBooksComicTypeInTransaction(
+                    db = db,
+                    documentUris = listOf(book1.documentUri, book2.documentUri),
+                    comicType = ComicType.MANGA,
+                    onBeforeCommit = { throw IllegalStateException("Simulated atomic error") }
+                )
+                fail("Expected simulated error")
+            } catch (_: IllegalStateException) {
+                // Expected
+            }
+            assertEquals(ComicType.COMIC.name, libraryDao.getBookOnce(book1.documentUri)?.comicType)
+            assertEquals(ComicType.COMIC.name, libraryDao.getBookOnce(book2.documentUri)?.comicType)
+            assertEquals(ComicType.COMIC.name, collectionDao.getGuideById(guideId)?.comicType)
+            val stepsAfterRollback = collectionDao.getStepsForGuideOnce(guideId).associateBy { it.id }
+            assertEquals(ComicType.COMIC.name, stepsAfterRollback[step1Id]?.comicType)
+            assertEquals(ComicType.COMIC.name, stepsAfterRollback[step2Id]?.comicType)
+
+            // 2) Updating ONLY book1 and book2 leaves book3 (same guide!) and book4 untouched
+            val updated = LibraryRepository.updateBooksComicTypeInTransaction(
+                db = db,
+                documentUris = listOf(book1.documentUri, book2.documentUri),
+                comicType = ComicType.MANGA
+            )
+            assertEquals(2, updated)
+            assertEquals(ComicType.MANGA.name, libraryDao.getBookOnce(book1.documentUri)?.comicType)
+            assertEquals(ComicType.MANGA.name, libraryDao.getBookOnce(book2.documentUri)?.comicType)
+            assertEquals(ComicType.COMIC.name, libraryDao.getBookOnce(book3.documentUri)?.comicType)
+            assertEquals(ComicType.COMIC.name, libraryDao.getBookOnce(book4.documentUri)?.comicType)
+            val stepsPartial = collectionDao.getStepsForGuideOnce(guideId).associateBy { it.id }
+            assertEquals(ComicType.MANGA.name, stepsPartial[step1Id]?.comicType)
+            assertEquals(ComicType.MANGA.name, stepsPartial[step2Id]?.comicType)
+            assertEquals(ComicType.COMIC.name, stepsPartial[step3Id]?.comicType)
+            // Guide is now mixed (2 MANGA + 1 COMIC), so reading_guides.comicType is cleared to null
+            assertNull(collectionDao.getGuideById(guideId)?.comicType)
+
+            // 3) Updating the remaining linked book (book3) makes guide uniformly MANGA again
+            LibraryRepository.updateBooksComicTypeInTransaction(
+                db = db,
+                documentUris = listOf(book3.documentUri),
+                comicType = ComicType.MANGA
+            )
+            assertEquals(ComicType.MANGA.name, libraryDao.getBookOnce(book3.documentUri)?.comicType)
+            assertEquals(ComicType.COMIC.name, libraryDao.getBookOnce(book4.documentUri)?.comicType)
+            assertEquals(ComicType.MANGA.name, collectionDao.getGuideById(guideId)?.comicType)
+        }
+        db.close()
+    }
+
+    @Test
+    fun ui_multiSelectBooks_assignType_handlesMixedConfirmationCancelSameTypeAndKeepsBottomNav() {
+        val initialBooks = listOf(
+            createBook("content://lib/b1", "Alpha #1", comicType = ComicType.COMIC),
+            createBook("content://lib/b2", "Beta #1", comicType = ComicType.MANGA),
+            createBook("content://lib/b3", "Gamma #1", comicType = ComicType.COMIC)
+        )
+        var markCalls = 0
+        var lastMarkedUris: List<String> = emptyList()
+        var lastMarkedType: ComicType? = null
+
+        var selectedUris by mutableStateOf<Set<String>>(emptySet())
+
+        composeRule.setContent {
+            PanelFlowTheme {
+                ProvideAppLocale(language = AppLanguage.SPANISH) {
+                    var books by remember { mutableStateOf(initialBooks) }
+                    val hierarchy = remember(books) {
+                        groupLibraryItemsByPublisherAndGuide(
+                            filteredBooks = books,
+                            guides = emptyList(),
+                            steps = emptyList(),
+                            links = emptyList(),
+                            libraryViewMode = LibraryViewMode.ALL,
+                            defaultExpanded = true,
+                            toggledSectionKeys = emptySet()
+                        )
+                    }
+
+                    LibraryScreen(
+                        state = LibraryUiState(
+                            books = books,
+                            filteredBooks = books,
+                            libraryHierarchy = hierarchy,
+                            selectedBookUris = selectedUris,
+                            preferences = ReaderPreferences(
+                                appLanguage = AppLanguage.SPANISH,
+                                libraryDefaultExpanded = true,
+                                libraryDisplayLayout = LibraryDisplayLayout.LIST
+                            )
+                        ),
+                        pendingTabSelection = LibraryTab.LIBRARY,
+                        onLinkFolder = {},
+                        onRescanFolders = {},
+                        onUnlinkFolder = {},
+                        onDeleteBook = { _, _ -> },
+                        onImportSingleFile = { _, _ -> },
+                        onOpenBook = {},
+                        onOpenBookSetup = {},
+                        onCloseBookSetup = {},
+                        onUpdateBookSettings = { _, _, _, _, _ -> },
+                        onSearchQueryChange = {},
+                        onFilterChange = {},
+                        onStatusFilterChange = {},
+                        onSortOrderChange = {},
+                        onClearSelection = { selectedUris = emptySet() },
+                        onMarkSelectedBooksType = { targetBooks, type ->
+                            markCalls++
+                            lastMarkedUris = targetBooks.map { it.documentUri }
+                            lastMarkedType = type
+                            val targetSet = lastMarkedUris.toHashSet()
+                            books = books.map { b ->
+                                if (b.documentUri in targetSet) b.copy(comicType = type.name) else b
+                            }
+                            selectedUris = emptySet()
+                        },
+                        onDefaultModeChange = {},
+                        onDefaultTypeChange = {},
+                        onShowGuidesChange = {},
+                        onDimOutsideChange = {},
+                        onAutoRotateWidePanelsChange = {},
+                        onPanelSwipeActionChange = {},
+                        onThemeModeChange = {},
+                        onDoubleTapZoomChange = {},
+                        onPageTurnAnimationChange = {},
+                        onPanelTransitionAnimatedChange = {},
+                        onClearStatus = {}
+                    )
+                }
+            }
+        }
+
+        // Wait for pendingTabSelection to switch to LIBRARY before starting multi-select
+        composeRule.waitForIdle()
+        selectedUris = setOf("content://lib/b1", "content://lib/b2")
+        composeRule.waitForIdle()
+
+        // 1) Mixed selection shows "Asignar tipo" + "Mixto (Cómic y Manga)" with neither preselected
+        composeRule.onNodeWithTag("selection_action_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_assign_type_label").assertIsDisplayed()
+        composeRule.onNodeWithText("Asignar tipo").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_type_mixed_status").assertIsDisplayed()
+        composeRule.onNodeWithText("Mixto (Cómic y Manga)").assertIsDisplayed()
+        composeRule.onNodeWithTag("selection_mark_comic_button").assertIsNotSelected()
+        composeRule.onNodeWithTag("selection_mark_manga_button").assertIsNotSelected()
+
+        // Bottom nav untouched
+        composeRule.onNodeWithTag("nav_tab_reading").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_library").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_collection").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_stats").assertIsDisplayed()
+
+        // 2) Tap Manga on mixed selection -> confirmation dialog -> Cancel changes nothing
+        composeRule.onNodeWithTag("selection_mark_manga_button").performClick()
+        composeRule.onNodeWithTag("confirm_change_books_type_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Cambiar 2 cómics a Manga").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_change_books_type_cancel").performClick()
+        composeRule.onNodeWithTag("confirm_change_books_type_dialog").assertDoesNotExist()
+        assertEquals(0, markCalls)
+
+        // 3) Tap Manga again -> Accept -> updates ONLY selected 2 books, clears selection
+        composeRule.onNodeWithTag("selection_mark_manga_button").performClick()
+        composeRule.onNodeWithTag("confirm_change_books_type_accept").performClick()
+        assertEquals(1, markCalls)
+        assertEquals(listOf("content://lib/b1", "content://lib/b2"), lastMarkedUris)
+        assertEquals(ComicType.MANGA, lastMarkedType)
+        composeRule.onNodeWithTag("selection_action_bar").assertDoesNotExist()
+
+        // 4) Re-select those 2 MANGA books -> Manga is preselected, no mixed status, tapping Manga skips dialog
+        selectedUris = setOf("content://lib/b1", "content://lib/b2")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("selection_mark_manga_button").assertIsSelected()
+        composeRule.onNodeWithTag("selection_mark_comic_button").assertIsNotSelected()
+        composeRule.onNodeWithTag("selection_type_mixed_status").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("selection_mark_manga_button").performClick()
+        composeRule.onNodeWithTag("confirm_change_books_type_dialog").assertDoesNotExist()
+        assertEquals(2, markCalls)
+        assertEquals(ComicType.MANGA, lastMarkedType)
+    }
 }
