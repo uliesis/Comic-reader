@@ -1,8 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_launcher_art"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top-left comic panel with white oval cutout -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M30.92,30.39 H52.11 V52.77 H30.92 Z
+                          M36.37,41.71 A5.21,3.22 0 1 0 46.79,41.71 A5.21,3.22 0 1 0 36.37,41.71 Z" />
+    <!-- Top-right comic panel -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M56.96,30.39 H77.08 V52.77 H56.96 Z" />
+    <!-- Bottom wide comic panel with white speech bubble cutout -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M30.92,55.76 H77.08 V77.61 H30.92 Z
+                          M50.98,69.00 A5.54,3.95 0 1 1 53.24,69.60 Q52.17,70.90 49.92,71.56 Q50.98,70.50 50.98,69.00 Z" />
+</vector>

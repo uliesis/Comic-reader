@@ -4,20 +4,18 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Top-left comic panel with speech bubble cutout -->
+    <!-- Single-color silhouette mask; Android 13+ tints opaque pixels to the user's Material You theme color -->
     <path
         android:fillColor="#000000"
         android:fillType="evenOdd"
-        android:pathData="M31,27 H49 A3,3 0 0 1 52,30 V48 A3,3 0 0 1 49,51 H31 A3,3 0 0 1 28,48 V30 A3,3 0 0 1 31,27 Z
-                          M40,33 A6,4.8 0 1 0 40,42.6 A6,4.8 0 1 0 40,33 Z" />
-    <!-- Top-right comic panel -->
+        android:pathData="M30.92,30.39 H52.11 V52.77 H30.92 Z
+                          M36.37,41.71 A5.21,3.22 0 1 0 46.79,41.71 A5.21,3.22 0 1 0 36.37,41.71 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M59,27 H77 A3,3 0 0 1 80,30 V48 A3,3 0 0 1 77,51 H59 A3,3 0 0 1 56,48 V30 A3,3 0 0 1 59,27 Z" />
-    <!-- Bottom wide comic panel with speech bubble cutout -->
+        android:pathData="M56.96,30.39 H77.08 V52.77 H56.96 Z" />
     <path
         android:fillColor="#000000"
         android:fillType="evenOdd"
-        android:pathData="M31,56 H77 A3,3 0 0 1 80,59 V77 A3,3 0 0 1 77,80 H31 A3,3 0 0 1 28,77 V59 A3,3 0 0 1 31,56 Z
-                          M63,62 A8,5.5 0 1 0 63,73 L59,76 L60.5,72.2 A8,5.5 0 0 0 63,62 Z" />
+        android:pathData="M30.92,55.76 H77.08 V77.61 H30.92 Z
+                          M50.98,69.00 A5.54,3.95 0 1 1 53.24,69.60 Q52.17,70.90 49.92,71.56 Q50.98,70.50 50.98,69.00 Z" />
 </vector>
