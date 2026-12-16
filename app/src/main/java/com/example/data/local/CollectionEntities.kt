@@ -53,7 +53,8 @@ data class ReadingGuideEntity(
     val source: String = "",
     val externalSeriesId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val comicType: String? = null
 )
 
 @Entity(
@@ -91,7 +92,8 @@ data class ReadingGuideStepEntity(
     val isReading: Boolean = false,
     val finishedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val comicType: String? = null
 )
 
 @Entity(

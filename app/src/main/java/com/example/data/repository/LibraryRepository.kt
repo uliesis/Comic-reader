@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
 import com.example.data.archive.CachedPageIndexData
 import com.example.data.archive.ComicArchiveReader
 import com.example.data.archive.FolderScanner
@@ -729,13 +730,21 @@ class LibraryRepository(context: Context) {
         scanPreset: ScanPreset,
         scanContrast: Float
     ) {
-        dao.updateBookSettings(
-            documentUri = documentUri,
-            readingMode = readingMode.name,
-            comicType = comicType.name,
-            scanPreset = scanPreset.name,
-            scanContrast = scanContrast
-        )
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.updateBookSettings(
+                documentUri = documentUri,
+                readingMode = readingMode.name,
+                comicType = comicType.name,
+                scanPreset = scanPreset.name,
+                scanContrast = scanContrast
+            )
+            collectionDao.updateLinkedStepsComicTypeByUri(
+                documentUri = documentUri,
+                comicType = comicType.name,
+                nowMs = now
+            )
+        }
     }
 
     suspend fun updateReadingProgress(
@@ -1021,8 +1030,32 @@ class LibraryRepository(context: Context) {
 
     suspend fun updateBooksComicType(documentUris: List<String>, comicType: ComicType) {
         if (documentUris.isEmpty()) return
+        val now = System.currentTimeMillis()
         withContext(Dispatchers.IO) {
-            dao.updateBooksComicTypeBatch(documentUris, comicType.name)
+            database.withTransaction {
+                dao.updateBooksComicTypeBatch(documentUris, comicType.name)
+                documentUris.distinct().forEach { uri ->
+                    collectionDao.updateLinkedStepsComicTypeByUri(
+                        documentUri = uri,
+                        comicType = comicType.name,
+                        nowMs = now
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun updateLinkedGuidesComicTypeAtomically(
+        guideIds: Collection<Long>,
+        comicType: ComicType
+    ): Int {
+        if (guideIds.isEmpty()) return 0
+        return withContext(Dispatchers.IO) {
+            updateLinkedGuidesComicTypeInTransaction(
+                db = database,
+                guideIds = guideIds,
+                comicType = comicType
+            )
         }
     }
 
@@ -1152,5 +1185,80 @@ class LibraryRepository(context: Context) {
 
         private fun panelCacheKey(uri: String, size: Long, lastMod: Long, page: Int): String =
             "$uri#$size#$lastMod#$page"
+
+        /**
+         * Atomically updates the comicType of one or more linked reading guides,
+         * all of their linked reading guide steps, and all of their linked library books
+         * inside a single Room database transaction. If any write throws, Room rolls back
+         * every change so no partial state is persisted.
+         */
+        suspend fun updateLinkedGuidesComicTypeInTransaction(
+            db: AppDatabase,
+            guideIds: Collection<Long>,
+            comicType: ComicType,
+            nowMs: Long = System.currentTimeMillis(),
+            onBeforeCommit: (suspend () -> Unit)? = null
+        ): Int {
+            val distinctGuideIds = guideIds.distinct()
+            if (distinctGuideIds.isEmpty()) return 0
+            val guideIdSet = distinctGuideIds.toHashSet()
+            val libraryDao = db.libraryDao()
+            val collectionDao = db.collectionDao()
+
+            return db.withTransaction {
+                val stepsForGuides = distinctGuideIds.flatMap { guideId ->
+                    collectionDao.getStepsForGuideOnce(guideId)
+                }
+                val guideStepIdSet = stepsForGuides.mapTo(HashSet()) { it.id }
+                val allLinks = collectionDao.getAllComicLinksOnce()
+                val linkedStepIdsFromLinks = HashSet<Long>()
+                val linkedUris = LinkedHashSet<String>()
+
+                for (step in stepsForGuides) {
+                    val uri = step.linkedDocumentUri?.trim()
+                    if (!uri.isNullOrEmpty()) {
+                        linkedUris.add(uri)
+                    }
+                }
+                for (link in allLinks) {
+                    val matchesGuide = link.guideId != null && link.guideId in guideIdSet
+                    val matchesStep = link.guideStepId != null && link.guideStepId in guideStepIdSet
+                    if (matchesGuide || matchesStep) {
+                        val uri = link.documentUri.trim()
+                        if (uri.isNotEmpty()) {
+                            linkedUris.add(uri)
+                        }
+                        link.guideStepId?.let { linkedStepIdsFromLinks.add(it) }
+                    }
+                }
+
+                val linkedStepIds = stepsForGuides
+                    .filter { step ->
+                        !step.linkedDocumentUri.isNullOrBlank() || step.id in linkedStepIdsFromLinks
+                    }
+                    .map { it.id }
+
+                val linkedUriList = linkedUris.toList()
+                if (linkedUriList.isNotEmpty()) {
+                    libraryDao.updateBooksComicTypeBatch(linkedUriList, comicType.name)
+                }
+                for (guideId in distinctGuideIds) {
+                    collectionDao.updateGuideComicType(
+                        guideId = guideId,
+                        comicType = comicType.name,
+                        nowMs = nowMs
+                    )
+                }
+                if (linkedStepIds.isNotEmpty()) {
+                    collectionDao.updateStepsComicTypeBatch(
+                        stepIds = linkedStepIds,
+                        comicType = comicType.name,
+                        nowMs = nowMs
+                    )
+                }
+                onBeforeCommit?.invoke()
+                linkedUriList.size
+            }
+        }
     }
 }

@@ -1261,4 +1261,12 @@
     <string name="collection_publisher_summary_compact">%1$s, %2$s</string>
     <string name="guides_steps_completed_summary">%1$d of %2$d steps completed</string>
     <string name="cd_guides_change_filter">Change guides filter</string>
+
+    <!-- Series Comic / Manga type switching (linked & unlinked series) -->
+    <string name="series_type_mixed_label">Mixed (Comic &amp; Manga)</string>
+    <string name="series_type_change_dialog_title">Change entire series to %1$s</string>
+    <string name="series_type_change_dialog_title_plural">Change %1$d series to %2$s</string>
+    <string name="series_type_change_dialog_body">All %1$d linked issues in this series will be updated to %2$s.</string>
+    <string name="action_accept">Accept</string>
+    <string name="msg_series_type_update_failed">Could not update series type</string>
 </resources>

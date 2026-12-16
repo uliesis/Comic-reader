@@ -44,7 +44,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -202,6 +204,7 @@ fun LibraryPublisherHeaderRow(
 /**
  * Nested Reading Guide header inside a Publisher group.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryGuideSubHeaderRow(
     title: String,
@@ -211,27 +214,54 @@ fun LibraryGuideSubHeaderRow(
     sectionKey: String,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val isDark = colorScheme.background.luminance() < 0.5f
     val eInkPaper = if (isDark) Color.Black else Color.White
     val eInkInk = if (isDark) Color.White else Color.Black
+    val rowShape = RoundedCornerShape(10.dp)
+
+    val containerColor = when {
+        isSelected && eInkMode -> eInkInk.copy(alpha = 0.14f)
+        isSelected -> colorScheme.primaryContainer.copy(alpha = 0.55f)
+        eInkMode -> eInkPaper
+        else -> colorScheme.surfaceContainerLow
+    }
+    val borderStroke = BorderStroke(
+        width = if (isSelected) 2.dp else 1.dp,
+        color = when {
+            isSelected && eInkMode -> eInkInk
+            isSelected -> colorScheme.primary
+            eInkMode -> eInkInk
+            else -> colorScheme.outlineVariant.copy(alpha = 0.8f)
+        }
+    )
 
     Surface(
-        onClick = onToggle,
-        enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
-        color = if (eInkMode) eInkPaper else colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (eInkMode) eInkInk else colorScheme.outlineVariant.copy(alpha = 0.8f)
-        ),
+        shape = rowShape,
+        color = containerColor,
+        border = borderStroke,
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 10.dp)
             .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.38f)
+            .clip(rowShape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onToggle,
+                onLongClick = onLongClick?.let { handler ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        handler()
+                    }
+                }
+            )
             .testTag("library_guide_header_$sectionKey")
     ) {
         Row(
@@ -241,12 +271,42 @@ fun LibraryGuideSubHeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.MenuBook,
-                contentDescription = null,
-                tint = if (eInkMode) eInkInk else colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
+            if (selectionMode) {
+                Surface(
+                    shape = CircleShape,
+                    color = when {
+                        isSelected && eInkMode -> eInkInk
+                        isSelected -> colorScheme.primary
+                        else -> Color.Transparent
+                    },
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = if (eInkMode) eInkInk else colorScheme.primary
+                    ),
+                    modifier = Modifier.size(20.dp)
+                ) {
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = stringResource(R.string.cd_selected),
+                                tint = if (eInkMode) eInkPaper else colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.MenuBook,
+                    contentDescription = null,
+                    tint = if (eInkMode) eInkInk else colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,

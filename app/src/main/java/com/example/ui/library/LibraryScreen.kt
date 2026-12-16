@@ -141,6 +141,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -279,6 +281,11 @@ fun LibraryScreen(
     onSelectAllSeries: (List<String>) -> Unit = {},
     onClearSeriesSelection: () -> Unit = {},
     onMarkSelectedSeriesType: (List<LibraryDisplayItem.SeriesFolderItem>, ComicType) -> Unit = { _, _ -> },
+    onStartLinkedGuideSelection: (Long) -> Unit = {},
+    onToggleLinkedGuideSelection: (Long) -> Unit = {},
+    onSelectAllLinkedGuides: (List<Long>) -> Unit = {},
+    onClearLinkedGuideSelection: () -> Unit = {},
+    onMarkSelectedLinkedGuidesType: (Set<Long>, ComicType) -> Unit = { _, _ -> },
     onDissolveSelectedSeriesOnly: (List<LibraryDisplayItem.SeriesFolderItem>) -> Unit = {},
     onDeleteSelectedSeriesAndComics: (List<LibraryDisplayItem.SeriesFolderItem>) -> Unit = {},
     onStartReadingSelection: (ComicBookEntity) -> Unit = {},
@@ -328,9 +335,11 @@ fun LibraryScreen(
     var booksToMoveSeries by remember { mutableStateOf<List<ComicBookEntity>?>(null) }
     var seriesToRename by remember { mutableStateOf<LibraryDisplayItem.SeriesFolderItem?>(null) }
     var editingCollectionComic by remember { mutableStateOf<CollectionComicEntity?>(null) }
+    var pendingLinkedGuidesTypeChange by remember { mutableStateOf<Pair<Set<Long>, ComicType>?>(null) }
 
     val isSelectionMode = state.selectedBookUris.isNotEmpty()
     val isSeriesSelectionMode = state.selectedSeriesKeys.isNotEmpty()
+    val isLinkedGuideSelectionMode = state.selectedLinkedGuideIds.isNotEmpty()
     val isReadingSelectionMode = state.selectedReadingBookUris.isNotEmpty()
 
     val selectedBooks = remember(state.books, state.selectedBookUris) {
@@ -347,6 +356,15 @@ fun LibraryScreen(
             state.seriesGridItems
                 .filterIsInstance<LibraryDisplayItem.SeriesFolderItem>()
                 .filter { it.seriesKey in state.selectedSeriesKeys }
+        }
+    }
+    val selectedLinkedGuideBooks = remember(state.books, state.selectedLinkedGuidesTypeResolution.linkedBookUris) {
+        val uris = state.selectedLinkedGuidesTypeResolution.linkedBookUris
+        if (uris.isEmpty()) {
+            emptyList()
+        } else {
+            val uriSet = uris.toHashSet()
+            state.books.filter { it.documentUri in uriSet }
         }
     }
     val selectedReadingBooks = remember(state.readingBooks, state.selectedReadingBookUris) {
@@ -367,6 +385,7 @@ fun LibraryScreen(
     LaunchedEffect(activeTab) {
         onClearSelection()
         onClearSeriesSelection()
+        onClearLinkedGuideSelection()
         onClearReadingSelection()
     }
 
@@ -381,9 +400,12 @@ fun LibraryScreen(
     }
 
     // Last BackHandler in composition wins: pressing Back exits multi-select first
-    BackHandler(enabled = isSelectionMode || isSeriesSelectionMode || isReadingSelectionMode) {
+    BackHandler(
+        enabled = isSelectionMode || isSeriesSelectionMode || isLinkedGuideSelectionMode || isReadingSelectionMode
+    ) {
         if (isSelectionMode) onClearSelection()
         if (isSeriesSelectionMode) onClearSeriesSelection()
+        if (isLinkedGuideSelectionMode) onClearLinkedGuideSelection()
         if (isReadingSelectionMode) onClearReadingSelection()
     }
 
@@ -560,6 +582,25 @@ fun LibraryScreen(
                                     seriesPendingDelete = selectedSeriesItems
                                 }
                             },
+                            onStartLinkedGuideSelection = onStartLinkedGuideSelection,
+                            onToggleLinkedGuideSelection = onToggleLinkedGuideSelection,
+                            onSelectAllLinkedGuides = onSelectAllLinkedGuides,
+                            onClearLinkedGuideSelection = onClearLinkedGuideSelection,
+                            onRequestMarkSelectedLinkedGuidesType = { targetType ->
+                                val targetIds = state.selectedLinkedGuideIds
+                                if (targetIds.isNotEmpty()) {
+                                    if (state.selectedLinkedGuidesTypeResolution.willChangeAnyIssue(targetType)) {
+                                        pendingLinkedGuidesTypeChange = targetIds to targetType
+                                    } else {
+                                        onMarkSelectedLinkedGuidesType(targetIds, targetType)
+                                    }
+                                }
+                            },
+                            onRequestDeleteSelectedLinkedGuides = {
+                                if (selectedLinkedGuideBooks.isNotEmpty()) {
+                                    booksPendingMultiDelete = selectedLinkedGuideBooks
+                                }
+                            },
                             onToggleLibrarySection = onToggleLibrarySection,
                             onExpandAllLibraryGroups = onExpandAllLibraryGroups,
                             onCollapseAllLibraryGroups = onCollapseAllLibraryGroups,
@@ -616,7 +657,7 @@ fun LibraryScreen(
             // Floating Pill Bottom Navigation (dimmed & disabled during Reading or Library selection mode)
             val isSelectionLockActive =
                 (activeTab == LibraryTab.READING && isReadingSelectionMode) ||
-                    (activeTab == LibraryTab.LIBRARY && (isSelectionMode || isSeriesSelectionMode))
+                    (activeTab == LibraryTab.LIBRARY && (isSelectionMode || isSeriesSelectionMode || isLinkedGuideSelectionMode))
             FloatingBottomNavigationPill(
                 activeTab = activeTab,
                 enabled = !isSelectionLockActive,
@@ -626,6 +667,9 @@ fun LibraryScreen(
                     }
                     if (isSeriesSelectionMode && newTab != activeTab) {
                         onClearSeriesSelection()
+                    }
+                    if (isLinkedGuideSelectionMode && newTab != activeTab) {
+                        onClearLinkedGuideSelection()
                     }
                     if (isReadingSelectionMode && newTab != activeTab) {
                         onClearReadingSelection()
@@ -762,6 +806,50 @@ fun LibraryScreen(
                 onDeleteSelectedSeriesAndComics(targets)
                 seriesPendingDelete = null
             }
+        )
+    }
+
+    pendingLinkedGuidesTypeChange?.let { (targetGuideIds, targetType) ->
+        val typeLabel = stringResource(targetType.labelRes)
+        val titleText = if (targetGuideIds.size == 1) {
+            stringResource(R.string.series_type_change_dialog_title, typeLabel)
+        } else {
+            stringResource(R.string.series_type_change_dialog_title_plural, targetGuideIds.size, typeLabel)
+        }
+        val affectedCount = state.selectedLinkedGuidesTypeResolution.totalLinkedCount
+        AlertDialog(
+            onDismissRequest = { pendingLinkedGuidesTypeChange = null },
+            title = {
+                Text(
+                    text = titleText,
+                    modifier = Modifier.testTag("confirm_change_series_type_title")
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.series_type_change_dialog_body, affectedCount, typeLabel)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingLinkedGuidesTypeChange = null
+                        onMarkSelectedLinkedGuidesType(targetGuideIds, targetType)
+                    },
+                    modifier = Modifier.testTag("confirm_change_series_type_accept")
+                ) {
+                    Text(stringResource(R.string.action_accept))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingLinkedGuidesTypeChange = null },
+                    modifier = Modifier.testTag("confirm_change_series_type_cancel")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            modifier = Modifier.testTag("confirm_change_series_type_dialog")
         )
     }
 
@@ -1605,6 +1693,8 @@ internal fun SelectionActionTopBar(
 private fun SeriesSelectionActionTopBar(
     selectedCount: Int,
     allVisibleSelected: Boolean,
+    currentTypeState: SeriesComicTypeState = SeriesComicTypeState.NONE,
+    deleteEnabled: Boolean = true,
     eInkMode: Boolean = false,
     onSelectAll: () -> Unit,
     onMarkAsManga: () -> Unit,
@@ -1614,6 +1704,12 @@ private fun SeriesSelectionActionTopBar(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val eInkPaper = if (isDark) Color.Black else Color.White
+    val eInkInk = if (isDark) Color.White else Color.Black
+    val isMangaSelected = currentTypeState == SeriesComicTypeState.MANGA
+    val isComicSelected = currentTypeState == SeriesComicTypeState.COMIC
+
     val countLabel = if (selectedCount == 1) {
         stringResource(R.string.library_series_selected_one)
     } else {
@@ -1632,20 +1728,49 @@ private fun SeriesSelectionActionTopBar(
         onCancel = onCancel,
         modifier = modifier
     ) {
+        if (currentTypeState == SeriesComicTypeState.MIXED) {
+            Text(
+                text = stringResource(R.string.series_type_mixed_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("series_selection_mixed_status")
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
                 onClick = onMarkAsManga,
+                colors = if (isMangaSelected) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                        contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonColors()
+                },
+                border = if (isMangaSelected) {
+                    BorderStroke(
+                        width = 1.5.dp,
+                        color = if (eInkMode) eInkInk else colorScheme.primary
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonBorder(enabled = true)
+                },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .semantics { selected = isMangaSelected }
                     .testTag("series_selection_mark_manga_button")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.AutoStories,
+                    imageVector = if (isMangaSelected) Icons.Outlined.Check else Icons.Outlined.AutoStories,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1659,14 +1784,31 @@ private fun SeriesSelectionActionTopBar(
 
             OutlinedButton(
                 onClick = onMarkAsComic,
+                colors = if (isComicSelected) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                        contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonColors()
+                },
+                border = if (isComicSelected) {
+                    BorderStroke(
+                        width = 1.5.dp,
+                        color = if (eInkMode) eInkInk else colorScheme.primary
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonBorder(enabled = true)
+                },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .semantics { selected = isComicSelected }
                     .testTag("series_selection_mark_comic_button")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.MenuBook,
+                    imageVector = if (isComicSelected) Icons.Outlined.Check else Icons.Outlined.MenuBook,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1680,6 +1822,7 @@ private fun SeriesSelectionActionTopBar(
 
             FilledTonalButton(
                 onClick = onDeleteSelected,
+                enabled = deleteEnabled,
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = colorScheme.errorContainer,
                     contentColor = colorScheme.onErrorContainer
@@ -1815,6 +1958,12 @@ private fun LibraryHomeContent(
     onClearSeriesSelection: () -> Unit,
     onMarkSelectedSeriesType: (ComicType) -> Unit,
     onRequestDeleteSelectedSeries: () -> Unit,
+    onStartLinkedGuideSelection: (Long) -> Unit = {},
+    onToggleLinkedGuideSelection: (Long) -> Unit = {},
+    onSelectAllLinkedGuides: (List<Long>) -> Unit = {},
+    onClearLinkedGuideSelection: () -> Unit = {},
+    onRequestMarkSelectedLinkedGuidesType: (ComicType) -> Unit = {},
+    onRequestDeleteSelectedLinkedGuides: () -> Unit = {},
     onToggleLibrarySection: (String) -> Unit,
     onExpandAllLibraryGroups: () -> Unit,
     onCollapseAllLibraryGroups: () -> Unit,
@@ -1830,7 +1979,9 @@ private fun LibraryHomeContent(
     val activeSeries = state.selectedSeries
     val isSelectionMode = state.selectedBookUris.isNotEmpty()
     val isSeriesSelectionMode = state.selectedSeriesKeys.isNotEmpty()
-    val anySelectionMode = (isSelectionMode || isSeriesSelectionMode) && state.books.isNotEmpty()
+    val isLinkedGuideSelectionMode = state.selectedLinkedGuideIds.isNotEmpty()
+    val anySelectionMode = ((isSelectionMode || isSeriesSelectionMode) && state.books.isNotEmpty()) ||
+        isLinkedGuideSelectionMode
     if (activeSeries != null) {
         SeriesDetailContent(
             series = activeSeries,
@@ -1889,6 +2040,20 @@ private fun LibraryHomeContent(
     }
     val allVisibleSeriesSelected = visibleSeriesKeys.isNotEmpty() &&
         visibleSeriesKeys.all { it in state.selectedSeriesKeys }
+
+    val visibleLinkedGuideIds = remember(state.libraryHierarchy) {
+        buildList {
+            state.libraryHierarchy.publisherGroups.forEach { pub ->
+                if (pub.isExpanded) {
+                    pub.guideGroups.forEach { guide ->
+                        add(guide.guideId)
+                    }
+                }
+            }
+        }
+    }
+    val allVisibleLinkedGuidesSelected = visibleLinkedGuideIds.isNotEmpty() &&
+        visibleLinkedGuideIds.all { it in state.selectedLinkedGuideIds }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -2002,6 +2167,8 @@ private fun LibraryHomeContent(
                 val libraryBottomPadding = 128.dp + navBarBottomPadding
                 val listTopPadding = when {
                     isSelectionMode && state.books.isNotEmpty() -> 92.dp
+                    isLinkedGuideSelectionMode ->
+                        if (state.selectedLinkedGuidesTypeResolution.detectedState == SeriesComicTypeState.MIXED) 68.dp else 42.dp
                     isSeriesSelectionMode && state.books.isNotEmpty() -> 42.dp
                     else -> 4.dp
                 }
@@ -2058,6 +2225,7 @@ private fun LibraryHomeContent(
                                     }
                                     if (pubGroup.isExpanded) {
                                         pubGroup.guideGroups.forEach { guideGroup ->
+                                            val isGuideSelected = guideGroup.guideId in state.selectedLinkedGuideIds
                                             item(key = "list_guide:${guideGroup.sectionKey}") {
                                                 LibraryGuideSubHeaderRow(
                                                     title = guideGroup.guideName,
@@ -2065,8 +2233,25 @@ private fun LibraryHomeContent(
                                                     isExpanded = guideGroup.isExpanded,
                                                     eInkMode = state.preferences.eInkMode,
                                                     sectionKey = guideGroup.sectionKey,
-                                                    enabled = !anySelectionMode,
-                                                    onToggle = { onToggleLibrarySection(guideGroup.sectionKey) }
+                                                    enabled = !isSelectionMode && !isSeriesSelectionMode,
+                                                    selectionMode = isLinkedGuideSelectionMode,
+                                                    isSelected = isGuideSelected,
+                                                    onToggle = {
+                                                        if (isLinkedGuideSelectionMode) {
+                                                            onToggleLinkedGuideSelection(guideGroup.guideId)
+                                                        } else {
+                                                            onToggleLibrarySection(guideGroup.sectionKey)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        if (!isSelectionMode && !isSeriesSelectionMode) {
+                                                            if (isLinkedGuideSelectionMode) {
+                                                                onToggleLinkedGuideSelection(guideGroup.guideId)
+                                                            } else {
+                                                                onStartLinkedGuideSelection(guideGroup.guideId)
+                                                            }
+                                                        }
+                                                    }
                                                 )
                                             }
                                             if (guideGroup.isExpanded) {
@@ -2076,6 +2261,7 @@ private fun LibraryHomeContent(
                                                 ) { bookItem ->
                                                     val book = bookItem.book
                                                     val isSelected = book.documentUri in state.selectedBookUris
+                                                    val bookRowEnabled = !isSeriesSelectionMode && !isLinkedGuideSelectionMode
                                                     ComicBookListRow(
                                                         book = book,
                                                         guideOrSeriesLabel = guideGroup.guideName,
@@ -2083,17 +2269,17 @@ private fun LibraryHomeContent(
                                                         eInkMode = state.preferences.eInkMode,
                                                         selectionMode = isSelectionMode,
                                                         isSelected = isSelected,
-                                                        enabled = !isSeriesSelectionMode,
+                                                        enabled = bookRowEnabled,
                                                         onRequestCover = { onRequestCover(book, 240, 340, false) },
                                                         onClick = {
                                                             if (isSelectionMode) {
                                                                 onToggleBookSelection(book)
-                                                            } else if (!isSeriesSelectionMode) {
+                                                            } else if (bookRowEnabled) {
                                                                 onOpenBook(book)
                                                             }
                                                         },
                                                         onLongClick = {
-                                                            if (!isSeriesSelectionMode) {
+                                                            if (bookRowEnabled) {
                                                                 if (isSelectionMode) onToggleBookSelection(book)
                                                                 else onStartSelection(book)
                                                             }
@@ -2127,22 +2313,23 @@ private fun LibraryHomeContent(
                                             when (item) {
                                                 is LibraryDisplayItem.SeriesFolderItem -> {
                                                     val isSeriesSelected = item.seriesKey in state.selectedSeriesKeys
+                                                    val seriesRowEnabled = !isSelectionMode && !isLinkedGuideSelectionMode
                                                     SeriesFolderListRow(
                                                         series = item,
                                                         eInkMode = state.preferences.eInkMode,
                                                         selectionMode = isSeriesSelectionMode,
                                                         isSelected = isSeriesSelected,
-                                                        enabled = !isSelectionMode,
+                                                        enabled = seriesRowEnabled,
                                                         onRequestCover = { coverBook -> onRequestCover(coverBook, 240, 340, false) },
                                                         onClick = {
                                                             if (isSeriesSelectionMode) {
                                                                 onToggleSeriesSelection(item.seriesKey)
-                                                            } else if (!isSelectionMode) {
+                                                            } else if (seriesRowEnabled) {
                                                                 onOpenSeries(item.seriesKey)
                                                             }
                                                         },
                                                         onLongClick = {
-                                                            if (!isSelectionMode) {
+                                                            if (seriesRowEnabled) {
                                                                 if (isSeriesSelectionMode) onToggleSeriesSelection(item.seriesKey)
                                                                 else onStartSeriesSelection(item.seriesKey)
                                                             }
@@ -2152,6 +2339,7 @@ private fun LibraryHomeContent(
                                                 is LibraryDisplayItem.BookItem -> {
                                                     val book = item.book
                                                     val isSelected = book.documentUri in state.selectedBookUris
+                                                    val bookRowEnabled = !isSeriesSelectionMode && !isLinkedGuideSelectionMode
                                                     ComicBookListRow(
                                                         book = book,
                                                         guideOrSeriesLabel = state.bookSeriesLookup[book.documentUri],
@@ -2159,17 +2347,17 @@ private fun LibraryHomeContent(
                                                         eInkMode = state.preferences.eInkMode,
                                                         selectionMode = isSelectionMode,
                                                         isSelected = isSelected,
-                                                        enabled = !isSeriesSelectionMode,
+                                                        enabled = bookRowEnabled,
                                                         onRequestCover = { onRequestCover(book, 240, 340, false) },
                                                         onClick = {
                                                             if (isSelectionMode) {
                                                                 onToggleBookSelection(book)
-                                                            } else if (!isSeriesSelectionMode) {
+                                                            } else if (bookRowEnabled) {
                                                                 onOpenBook(book)
                                                             }
                                                         },
                                                         onLongClick = {
-                                                            if (!isSeriesSelectionMode) {
+                                                            if (bookRowEnabled) {
                                                                 if (isSelectionMode) onToggleBookSelection(book)
                                                                 else onStartSelection(book)
                                                             }
@@ -2234,6 +2422,7 @@ private fun LibraryHomeContent(
                                         }
                                         if (pubGroup.isExpanded) {
                                             pubGroup.guideGroups.forEach { guideGroup ->
+                                                val isGuideSelected = guideGroup.guideId in state.selectedLinkedGuideIds
                                                 item(
                                                     key = "guide_header:${guideGroup.sectionKey}",
                                                     span = { GridItemSpan(maxLineSpan) }
@@ -2244,8 +2433,25 @@ private fun LibraryHomeContent(
                                                         isExpanded = guideGroup.isExpanded,
                                                         eInkMode = state.preferences.eInkMode,
                                                         sectionKey = guideGroup.sectionKey,
-                                                        enabled = !anySelectionMode,
-                                                        onToggle = { onToggleLibrarySection(guideGroup.sectionKey) }
+                                                        enabled = !isSelectionMode && !isSeriesSelectionMode,
+                                                        selectionMode = isLinkedGuideSelectionMode,
+                                                        isSelected = isGuideSelected,
+                                                        onToggle = {
+                                                            if (isLinkedGuideSelectionMode) {
+                                                                onToggleLinkedGuideSelection(guideGroup.guideId)
+                                                            } else {
+                                                                onToggleLibrarySection(guideGroup.sectionKey)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            if (!isSelectionMode && !isSeriesSelectionMode) {
+                                                                if (isLinkedGuideSelectionMode) {
+                                                                    onToggleLinkedGuideSelection(guideGroup.guideId)
+                                                                } else {
+                                                                    onStartLinkedGuideSelection(guideGroup.guideId)
+                                                                }
+                                                            }
+                                                        }
                                                     )
                                                 }
                                                 if (guideGroup.isExpanded) {
@@ -2261,7 +2467,7 @@ private fun LibraryHomeContent(
                                                             onRequestCover = onRequestCover,
                                                             selectionMode = isSelectionMode,
                                                             isSelected = isSelected,
-                                                            enabled = !isSeriesSelectionMode,
+                                                            enabled = !isSeriesSelectionMode && !isLinkedGuideSelectionMode,
                                                             onStartSelection = { onStartSelection(bookItem.book) },
                                                             onToggleSelection = { onToggleBookSelection(bookItem.book) }
                                                         )
@@ -2300,7 +2506,7 @@ private fun LibraryHomeContent(
                                                             onRequestCover = onRequestCover,
                                                             selectionMode = isSeriesSelectionMode,
                                                             isSelected = isSeriesSelected,
-                                                            enabled = !isSelectionMode,
+                                                            enabled = !isSelectionMode && !isLinkedGuideSelectionMode,
                                                             onStartSelection = { onStartSeriesSelection(item.seriesKey) },
                                                             onToggleSelection = { onToggleSeriesSelection(item.seriesKey) }
                                                         )
@@ -2314,7 +2520,7 @@ private fun LibraryHomeContent(
                                                             onRequestCover = onRequestCover,
                                                             selectionMode = isSelectionMode,
                                                             isSelected = isSelected,
-                                                            enabled = !isSeriesSelectionMode,
+                                                            enabled = !isSeriesSelectionMode && !isLinkedGuideSelectionMode,
                                                             onStartSelection = { onStartSelection(item.book) },
                                                             onToggleSelection = { onToggleBookSelection(item.book) }
                                                         )
@@ -2338,10 +2544,29 @@ private fun LibraryHomeContent(
             .padding(horizontal = 12.dp, vertical = 8.dp)
 
         when {
+            isLinkedGuideSelectionMode -> {
+                SeriesSelectionActionTopBar(
+                    selectedCount = state.selectedLinkedGuideIds.size,
+                    allVisibleSelected = allVisibleLinkedGuidesSelected,
+                    currentTypeState = state.selectedLinkedGuidesTypeResolution.detectedState,
+                    deleteEnabled = state.selectedLinkedGuidesTypeResolution.linkedBookUris.isNotEmpty(),
+                    eInkMode = state.preferences.eInkMode,
+                    onSelectAll = { onSelectAllLinkedGuides(visibleLinkedGuideIds) },
+                    onMarkAsManga = { onRequestMarkSelectedLinkedGuidesType(ComicType.MANGA) },
+                    onMarkAsComic = { onRequestMarkSelectedLinkedGuidesType(ComicType.COMIC) },
+                    onDeleteSelected = onRequestDeleteSelectedLinkedGuides,
+                    onCancel = onClearLinkedGuideSelection,
+                    modifier = floatingOverlayModifier
+                )
+            }
             isSeriesSelectionMode && state.books.isNotEmpty() -> {
+                val unlinkedSeriesTypeState = remember(selectedSeriesItems) {
+                    resolveBooksComicTypeState(selectedSeriesItems.flatMap { it.books })
+                }
                 SeriesSelectionActionTopBar(
                     selectedCount = selectedSeriesItems.size,
                     allVisibleSelected = allVisibleSeriesSelected,
+                    currentTypeState = unlinkedSeriesTypeState,
                     eInkMode = state.preferences.eInkMode,
                     onSelectAll = { onSelectAllSeries(visibleSeriesKeys) },
                     onMarkAsManga = { onMarkSelectedSeriesType(ComicType.MANGA) },

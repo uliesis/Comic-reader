@@ -535,6 +535,113 @@ data class LibraryGroupedHierarchy(
     val unassignedSection: LibraryUnassignedSection? = null
 )
 
+enum class SeriesComicTypeState {
+    COMIC,
+    MANGA,
+    MIXED,
+    NONE
+}
+
+@Immutable
+data class LinkedGuideTypeResolution(
+    val detectedState: SeriesComicTypeState = SeriesComicTypeState.NONE,
+    val linkedBookUris: List<String> = emptyList(),
+    val totalLinkedCount: Int = 0,
+    val comicCount: Int = 0,
+    val mangaCount: Int = 0,
+    val observedTypes: Set<ComicType> = emptySet()
+) {
+    fun willChangeAnyIssue(targetType: ComicType): Boolean =
+        observedTypes.any { it != targetType }
+}
+
+fun resolveLinkedGuidesComicType(
+    guideIds: Set<Long>,
+    allBooks: List<ComicBookEntity>,
+    allSteps: List<ReadingGuideStepEntity>,
+    allLinks: List<ComicLinkEntity>
+): LinkedGuideTypeResolution {
+    if (guideIds.isEmpty()) return LinkedGuideTypeResolution()
+
+    val booksByUri = allBooks.associateBy { it.documentUri }
+    val guideSteps = allSteps.filter { it.guideId in guideIds }
+    val guideStepIds = guideSteps.mapTo(HashSet()) { it.id }
+
+    val linkedUris = LinkedHashSet<String>()
+    val linkedStepIdsFromLinks = HashSet<Long>()
+
+    for (step in guideSteps) {
+        val uri = step.linkedDocumentUri?.trim()
+        if (!uri.isNullOrEmpty()) {
+            linkedUris.add(uri)
+        }
+    }
+    for (link in allLinks) {
+        val matchesGuide = link.guideId != null && link.guideId in guideIds
+        val matchesStep = link.guideStepId != null && link.guideStepId in guideStepIds
+        if (matchesGuide || matchesStep) {
+            val uri = link.documentUri.trim()
+            if (uri.isNotEmpty()) {
+                linkedUris.add(uri)
+            }
+            link.guideStepId?.let { linkedStepIdsFromLinks.add(it) }
+        }
+    }
+
+    val linkedBooks = linkedUris.mapNotNull { booksByUri[it] }
+    if (linkedBooks.isEmpty()) {
+        return LinkedGuideTypeResolution(detectedState = SeriesComicTypeState.NONE)
+    }
+
+    val observedTypes = LinkedHashSet<ComicType>()
+    var comicCount = 0
+    var mangaCount = 0
+    for (book in linkedBooks) {
+        val type = book.comicTypeEnum()
+        observedTypes.add(type)
+        if (type == ComicType.MANGA) mangaCount++ else comicCount++
+    }
+    for (step in guideSteps) {
+        val isLinkedStep = !step.linkedDocumentUri.isNullOrBlank() || step.id in linkedStepIdsFromLinks
+        if (!isLinkedStep) continue
+        val stepUri = step.linkedDocumentUri?.trim()
+        val hasLibraryBook = (stepUri != null && stepUri in booksByUri) ||
+            (step.id in linkedStepIdsFromLinks)
+        if (!hasLibraryBook) continue
+        val rawStepType = step.comicType?.trim()
+        if (!rawStepType.isNullOrEmpty()) {
+            runCatching { ComicType.valueOf(rawStepType) }.getOrNull()?.let { observedTypes.add(it) }
+        }
+    }
+
+    val detectedState = when {
+        observedTypes.isEmpty() -> SeriesComicTypeState.NONE
+        observedTypes.size > 1 -> SeriesComicTypeState.MIXED
+        observedTypes.first() == ComicType.MANGA -> SeriesComicTypeState.MANGA
+        else -> SeriesComicTypeState.COMIC
+    }
+
+    return LinkedGuideTypeResolution(
+        detectedState = detectedState,
+        linkedBookUris = linkedBooks.map { it.documentUri },
+        totalLinkedCount = linkedBooks.size,
+        comicCount = comicCount,
+        mangaCount = mangaCount,
+        observedTypes = observedTypes
+    )
+}
+
+fun resolveBooksComicTypeState(books: List<ComicBookEntity>): SeriesComicTypeState {
+    if (books.isEmpty()) return SeriesComicTypeState.NONE
+    var hasComic = false
+    var hasManga = false
+    for (book in books) {
+        if (book.comicTypeEnum() == ComicType.MANGA) hasManga = true else hasComic = true
+        if (hasComic && hasManga) return SeriesComicTypeState.MIXED
+    }
+    return if (hasManga) SeriesComicTypeState.MANGA else SeriesComicTypeState.COMIC
+}
+
 /**
  * Groups Library comics in a 2-level hierarchy:
  * 1) Publisher -> Reading Guide (individual comics ONLY in reading order, NO virtual series folders;
@@ -740,6 +847,8 @@ data class LibraryUiState(
     val bookForSetup: ComicBookEntity? = null,
     val selectedBookUris: Set<String> = emptySet(),
     val selectedSeriesKeys: Set<String> = emptySet(),
+    val selectedLinkedGuideIds: Set<Long> = emptySet(),
+    val selectedLinkedGuidesTypeResolution: LinkedGuideTypeResolution = LinkedGuideTypeResolution(),
     val selectedReadingBookUris: Set<String> = emptySet(),
     val collectionReadingNow: List<CollectionComicEntity> = emptyList(),
     val hasComicVineApiKey: Boolean = false,
@@ -813,6 +922,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val bookForSetup = MutableStateFlow<ComicBookEntity?>(null)
     private val selectedBookUris = MutableStateFlow<Set<String>>(emptySet())
     private val selectedSeriesKeys = MutableStateFlow<Set<String>>(emptySet())
+    private val selectedLinkedGuideIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectedReadingBookUris = MutableStateFlow<Set<String>>(emptySet())
     private val collapsedLibrarySectionKeys = MutableStateFlow<Set<String>>(emptySet())
     private val _updateState = MutableStateFlow(AppUpdateUiState(isReleaseBuild = appUpdater.isReleaseBuild()))
@@ -906,6 +1016,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private data class ExtraSelectionData(
         val selectedSeriesKeys: Set<String>,
+        val selectedLinkedGuideIds: Set<Long>,
         val selectedReadingBookUris: Set<String>,
         val collapsedLibrarySectionKeys: Set<String>
     )
@@ -920,10 +1031,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val extraSelectionFlow = combine(
         selectedSeriesKeys,
+        selectedLinkedGuideIds,
         selectedReadingBookUris,
         collapsedLibrarySectionKeys
-    ) { seriesSel, readingSel, collapsedSections ->
-        ExtraSelectionData(seriesSel, readingSel, collapsedSections)
+    ) { seriesSel, linkedGuideSel, readingSel, collapsedSections ->
+        ExtraSelectionData(seriesSel, linkedGuideSel, readingSel, collapsedSections)
     }
 
     private val coreLibraryFlow = combine(
@@ -998,6 +1110,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             .filterIsInstance<LibraryDisplayItem.SeriesFolderItem>()
             .mapTo(HashSet()) { it.seriesKey }
         val activeSeriesSelection = extraSel.selectedSeriesKeys.filterTo(LinkedHashSet()) { it in validSeriesKeys }
+        val validGuideIds = guideData.guides.mapTo(HashSet()) { it.id }
+        val activeLinkedGuideSelection = extraSel.selectedLinkedGuideIds.filterTo(LinkedHashSet()) { it in validGuideIds }
+        val linkedGuidesTypeResolution = resolveLinkedGuidesComicType(
+            guideIds = activeLinkedGuideSelection,
+            allBooks = books,
+            allSteps = guideData.steps,
+            allLinks = guideData.links
+        )
         val validReadingUris = inProgress.mapTo(HashSet()) { it.documentUri }
         val activeReadingSelection = extraSel.selectedReadingBookUris.filterTo(LinkedHashSet()) { it in validReadingUris }
 
@@ -1025,6 +1145,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             bookForSetup = refreshedSetupBook,
             selectedBookUris = activeSelection,
             selectedSeriesKeys = activeSeriesSelection,
+            selectedLinkedGuideIds = activeLinkedGuideSelection,
+            selectedLinkedGuidesTypeResolution = linkedGuidesTypeResolution,
             selectedReadingBookUris = activeReadingSelection,
             collectionReadingNow = colInfo.readingNow,
             hasComicVineApiKey = colInfo.hasApiKey,
@@ -1059,12 +1181,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             selectedSeriesKey.value = null
         }
         selectedBookUris.value = emptySet()
+        selectedLinkedGuideIds.value = emptySet()
         viewModelScope.launch { repository.setLibraryViewMode(mode) }
     }
 
     fun openSeries(seriesKey: String) {
         selectedBookUris.value = emptySet()
         selectedSeriesKeys.value = emptySet()
+        selectedLinkedGuideIds.value = emptySet()
         selectedSeriesKey.value = seriesKey
     }
 
@@ -1075,6 +1199,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun startSelection(book: ComicBookEntity) {
         selectedSeriesKeys.value = emptySet()
+        selectedLinkedGuideIds.value = emptySet()
         selectedBookUris.update { it + book.documentUri }
     }
 
@@ -1095,6 +1220,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun startSeriesSelection(seriesKey: String) {
         selectedBookUris.value = emptySet()
+        selectedLinkedGuideIds.value = emptySet()
         selectedSeriesKeys.update { it + seriesKey }
     }
 
@@ -1111,6 +1237,46 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSeriesSelection() {
         selectedSeriesKeys.value = emptySet()
+    }
+
+    fun startLinkedGuideSelection(guideId: Long) {
+        selectedBookUris.value = emptySet()
+        selectedSeriesKeys.value = emptySet()
+        selectedLinkedGuideIds.update { it + guideId }
+    }
+
+    fun toggleLinkedGuideSelection(guideId: Long) {
+        selectedLinkedGuideIds.update { current ->
+            if (guideId in current) current - guideId else current + guideId
+        }
+    }
+
+    fun selectAllLinkedGuides(guideIds: List<Long>) {
+        if (guideIds.isEmpty()) return
+        selectedLinkedGuideIds.update { it + guideIds }
+    }
+
+    fun clearLinkedGuideSelection() {
+        selectedLinkedGuideIds.value = emptySet()
+    }
+
+    fun markSelectedLinkedGuidesType(guideIds: Set<Long>, comicType: ComicType) {
+        if (guideIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val updatedCount = repository.updateLinkedGuidesComicTypeAtomically(guideIds, comicType)
+                selectedLinkedGuideIds.value = emptySet()
+                val label = str(comicType.labelRes)
+                val seriesCount = guideIds.size
+                statusMessage.value = if (seriesCount == 1) {
+                    str(R.string.msg_series_marked_single, label, updatedCount)
+                } else {
+                    str(R.string.msg_series_marked_plural, seriesCount, label, updatedCount)
+                }
+            } catch (_: Exception) {
+                statusMessage.value = str(R.string.msg_series_type_update_failed)
+            }
+        }
     }
 
     fun markSelectedSeriesType(

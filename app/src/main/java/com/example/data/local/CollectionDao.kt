@@ -314,6 +314,23 @@ interface CollectionDao {
     @Query("UPDATE reading_guide_steps SET isRead = 1, isReading = 0, finishedAt = :finishedAt, currentPage = :currentPage, pageCount = :pageCount, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
     suspend fun markStepReadingFinished(documentUri: String, currentPage: Int, pageCount: Int, finishedAt: Long, nowMs: Long)
 
+    @Query("UPDATE reading_guides SET comicType = :comicType, updatedAt = :nowMs WHERE id = :guideId")
+    suspend fun updateGuideComicType(guideId: Long, comicType: String, nowMs: Long)
+
+    @Query("UPDATE reading_guide_steps SET comicType = :comicType, updatedAt = :nowMs WHERE id IN (:stepIds)")
+    suspend fun updateStepsComicTypeByIds(stepIds: List<Long>, comicType: String, nowMs: Long)
+
+    @Transaction
+    suspend fun updateStepsComicTypeBatch(stepIds: List<Long>, comicType: String, nowMs: Long) {
+        if (stepIds.isEmpty()) return
+        stepIds.distinct().chunked(400).forEach { chunk ->
+            updateStepsComicTypeByIds(chunk, comicType, nowMs)
+        }
+    }
+
+    @Query("UPDATE reading_guide_steps SET comicType = :comicType, updatedAt = :nowMs WHERE linkedDocumentUri = :documentUri")
+    suspend fun updateLinkedStepsComicTypeByUri(documentUri: String, comicType: String, nowMs: Long)
+
     @Transaction
     suspend fun importIssuesTransactional(
         drafts: List<ImportableComicDraft>,
