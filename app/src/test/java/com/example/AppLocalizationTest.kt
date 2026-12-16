@@ -3,11 +3,19 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +26,8 @@ import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.model.AppLanguage
+import com.example.model.ComicType
+import com.example.model.ReadingMode
 import com.example.ui.collection.CollectionScreen
 import com.example.ui.collection.CollectionUiState
 import com.example.ui.guides.ReadingGuidesScreen
@@ -30,6 +40,8 @@ import com.example.ui.library.FoldersManagerBottomSheet
 import com.example.ui.library.LibraryTab
 import com.example.ui.library.PreferencesBottomSheet
 import com.example.ui.library.ResetReadingBooksDialog
+import com.example.ui.reader.ReaderScreen
+import com.example.ui.reader.ReaderUiState
 import com.example.ui.theme.PanelFlowTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -216,8 +228,11 @@ class AppLocalizationTest {
         }
         composeRule.waitForIdle()
 
-        // English label in About section
-        composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").performScrollTo().assertIsDisplayed()
+        // First element at top of Preferences (above Language section) and not duplicated
+        composeRule.onAllNodesWithTag("settings_buy_me_a_coffee_button").assertCountEquals(1)
+        val coffeeNode = composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").assertIsDisplayed()
+        val langNode = composeRule.onNodeWithTag("settings_language_section").assertIsDisplayed()
+        assertTrue(coffeeNode.getBoundsInRoot().top < langNode.getBoundsInRoot().top)
         composeRule.onNodeWithText("Buy me a coffee").assertIsDisplayed()
 
         // Switch live to Spanish -> label updates immediately
@@ -228,6 +243,77 @@ class AppLocalizationTest {
 
         // Clicking opens https://buymeacoffee.com/uliesis with ACTION_VIEW
         composeRule.onNodeWithTag("settings_buy_me_a_coffee_button").performClick()
+        composeRule.waitForIdle()
+
+        val startedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedIntent.action)
+        assertEquals("https://buymeacoffee.com/uliesis", startedIntent.dataString)
+    }
+
+    @Test
+    fun readerScreenCoffeeIconNextToSettingsOpensBrowserIntent() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).clearNextStartedActivities()
+        val bmp = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+
+        composeRule.setContent {
+            ProvideAppLocale(language = AppLanguage.SPANISH) {
+                PanelFlowTheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        ReaderScreen(
+                            state = ReaderUiState(
+                                documentUri = "content://test/comic.cbz",
+                                title = "Test Issue #1",
+                                readingMode = ReadingMode.FULL_PAGE,
+                                comicType = ComicType.COMIC,
+                                pageCount = 5,
+                                currentPage = 0,
+                                bitmap = bmp,
+                                isLoading = false
+                            ),
+                            onBack = {},
+                            onStepNext = {},
+                            onStepPrev = {},
+                            onJumpToPage = {},
+                            onReadingModeChange = {},
+                            onComicTypeChange = {},
+                            onToggleFullPagePeek = {},
+                            onTogglePanelGuides = {},
+                            onToggleDimOutside = {},
+                            onToggleAutoRotateWidePanels = {},
+                            onPanelSwipeActionChange = {},
+                            onDoubleTapZoomChange = {},
+                            onPageTurnAnimationChange = {},
+                            onPanelTransitionAnimatedChange = {},
+                            onGetCachedPageThumbnail = { null },
+                            onLoadPageThumbnail = { null },
+                            onToggleGuidedMode = {},
+                            onClearDirectionToast = {},
+                            onEnterPanelEditMode = {},
+                            onClosePanelEditMode = {},
+                            onSelectEditPanel = {},
+                            onUpdateEditPanel = { _, _ -> },
+                            onAddEditPanel = {},
+                            onNudgeEditPanel = { _, _ -> },
+                            onScaleEditPanel = {},
+                            onMoveEditPanelOrder = {},
+                            onDeleteEditPanel = {},
+                            onRedetectEditPanels = {},
+                            onSaveEditedPanels = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val settingsBounds = composeRule.onNodeWithTag("reader_settings_button").assertIsDisplayed().getBoundsInRoot()
+        val coffeeButton = composeRule.onNodeWithTag("reader_buy_me_a_coffee_button").assertIsDisplayed()
+        val coffeeBounds = coffeeButton.getBoundsInRoot()
+        assertTrue(coffeeBounds.left >= settingsBounds.left)
+        composeRule.onNodeWithContentDescription("Invítame un café").assertIsDisplayed()
+
+        coffeeButton.performClick()
         composeRule.waitForIdle()
 
         val startedIntent = Shadows.shadowOf(app).nextStartedActivity
