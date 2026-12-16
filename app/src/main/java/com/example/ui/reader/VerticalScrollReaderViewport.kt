@@ -1,0 +1,437 @@
+package com.example.ui.reader
+
+import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.ScanEnhancementUtils
+import com.example.model.ScanPreset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+private const val VERTICAL_ZOOM_ANIM_MS = 250
+private const val DEFAULT_COMIC_ASPECT_RATIO = 0.67f
+
+internal fun computeMostVisiblePageIndex(layoutInfo: LazyListLayoutInfo): Int? {
+    val visibleItems = layoutInfo.visibleItemsInfo
+    if (visibleItems.isEmpty()) return null
+    val viewportStart = layoutInfo.viewportStartOffset
+    val viewportEnd = layoutInfo.viewportEndOffset
+    var bestIndex: Int? = null
+    var bestVisiblePx = -1
+    for (item in visibleItems) {
+        val itemStart = item.offset
+        val itemEnd = item.offset + item.size
+        val visiblePx = (min(itemEnd, viewportEnd) - max(itemStart, viewportStart)).coerceAtLeast(0)
+        if (visiblePx > bestVisiblePx) {
+            bestVisiblePx = visiblePx
+            bestIndex = item.index
+        }
+    }
+    return bestIndex
+}
+
+@Composable
+fun VerticalScrollReaderViewport(
+    comicId: String,
+    pageCount: Int,
+    currentPage: Int,
+    doubleTapZoomScale: Float = 2.5f,
+    eInkMode: Boolean = false,
+    scanPreset: ScanPreset = ScanPreset.ORIGINAL,
+    scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
+    pageZoomStates: Map<Int, ZoomState>? = null,
+    onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
+    onGetCachedPageBitmap: (Int) -> Bitmap? = { null },
+    onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
+    onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
+    onVisiblePageChanged: (Int) -> Unit = {},
+    onToggleHud: () -> Unit = {},
+    onUserActivity: () -> Unit = {},
+    verticalScrollHandle: VerticalScrollHandle? = null,
+    modifier: Modifier = Modifier
+) {
+    val safePageCount = pageCount.coerceAtLeast(0)
+    val initialPage = currentPage.coerceIn(0, (safePageCount - 1).coerceAtLeast(0))
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage)
+    val coroutineScope = rememberCoroutineScope()
+
+    val latestOnVisiblePageChanged by rememberUpdatedState(onVisiblePageChanged)
+    val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+    val latestOnToggleHud by rememberUpdatedState(onToggleHud)
+    val latestGetCachedBitmap by rememberUpdatedState(onGetCachedPageBitmap)
+    val latestEnsureBitmapReady by rememberUpdatedState(onEnsurePageBitmapReady)
+
+    var lastReportedPage by remember(comicId) { mutableIntStateOf(initialPage) }
+    val pageAspectRatios = remember(comicId) { mutableStateMapOf<Int, Float>() }
+    val fallbackZoomStates = remember(comicId) { mutableStateMapOf<Int, ZoomState>() }
+
+    val activeColorFilter = remember(eInkMode, scanPreset, scanContrast) {
+        if (eInkMode || ScanEnhancementUtils.isIdentity(scanPreset, scanContrast)) {
+            null
+        } else {
+            val androidMatrix = ScanEnhancementUtils.createColorMatrix(scanPreset, scanContrast)
+            ColorFilter.colorMatrix(ColorMatrix(androidMatrix.array))
+        }
+    }
+
+    // Sync programmatic page jumps (slider, thumbnail strip, page selector, mode switch)
+    LaunchedEffect(comicId, currentPage, safePageCount) {
+        if (safePageCount <= 0) return@LaunchedEffect
+        val clamped = currentPage.coerceIn(0, safePageCount - 1)
+        if (clamped != lastReportedPage) {
+            lastReportedPage = clamped
+            listState.scrollToItem(clamped)
+        }
+    }
+
+    // Track the most visible page while scrolling for progress & stats
+    LaunchedEffect(comicId, listState, safePageCount) {
+        if (safePageCount <= 0) return@LaunchedEffect
+        snapshotFlow { computeMostVisiblePageIndex(listState.layoutInfo) }
+            .distinctUntilChanged()
+            .collect { visibleIdx ->
+                if (visibleIdx != null && visibleIdx in 0 until safePageCount && visibleIdx != lastReportedPage) {
+                    lastReportedPage = visibleIdx
+                    latestOnVisiblePageChanged(visibleIdx)
+                }
+            }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("vertical_scroll_viewport")
+    ) {
+        val viewportWidthPx = constraints.maxWidth
+        val viewportHeightPx = constraints.maxHeight
+
+        LaunchedEffect(viewportWidthPx, viewportHeightPx) {
+            if (viewportWidthPx > 0 && viewportHeightPx > 0) {
+                onViewportSizeChanged(viewportWidthPx, viewportHeightPx)
+            }
+        }
+
+        // Hardware volume keys scroll vertically up (-1) and down (+1) in Vertical Scroll mode
+        DisposableEffect(verticalScrollHandle, listState, viewportHeightPx, eInkMode) {
+            verticalScrollHandle?.onScroll = { direction ->
+                coroutineScope.launch {
+                    latestOnUserActivity()
+                    val stepPx = (viewportHeightPx.coerceAtLeast(320) * 0.75f) * direction
+                    if (eInkMode) {
+                        listState.scrollBy(stepPx)
+                    } else {
+                        listState.animateScrollBy(stepPx)
+                    }
+                }
+            }
+            onDispose {
+                verticalScrollHandle?.onScroll = null
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("vertical_scroll_page_list")
+        ) {
+            items(count = safePageCount, key = { it }) { pageIdx ->
+                val savedZoom = if (pageZoomStates != null) {
+                    pageZoomStates[pageIdx] ?: ZoomState()
+                } else {
+                    fallbackZoomStates[pageIdx] ?: ZoomState()
+                }
+                val persistZoom: (ZoomState) -> Unit = { nextZoom ->
+                    if (onPageZoomStateChange != null) {
+                        onPageZoomStateChange(pageIdx, nextZoom)
+                    } else {
+                        fallbackZoomStates[pageIdx] = nextZoom
+                    }
+                }
+                val knownRatio = pageAspectRatios[pageIdx]
+                    ?: pageAspectRatios.values.firstOrNull()
+                    ?: DEFAULT_COMIC_ASPECT_RATIO
+
+                VerticalScrollPageItem(
+                    comicId = comicId,
+                    pageIndex = pageIdx,
+                    fallbackAspectRatio = knownRatio,
+                    zoomState = savedZoom,
+                    doubleTapZoomScale = doubleTapZoomScale,
+                    eInkMode = eInkMode,
+                    colorFilter = activeColorFilter,
+                    getCachedBitmap = { latestGetCachedBitmap(pageIdx) },
+                    ensureBitmapReady = { latestEnsureBitmapReady?.invoke(pageIdx) },
+                    onAspectRatioResolved = { ratio ->
+                        pageAspectRatios[pageIdx] = ratio
+                    },
+                    onZoomStateChange = persistZoom,
+                    onToggleHud = { latestOnToggleHud() },
+                    onUserActivity = { latestOnUserActivity() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerticalScrollPageItem(
+    comicId: String,
+    pageIndex: Int,
+    fallbackAspectRatio: Float,
+    zoomState: ZoomState,
+    doubleTapZoomScale: Float,
+    eInkMode: Boolean,
+    colorFilter: ColorFilter?,
+    getCachedBitmap: () -> Bitmap?,
+    ensureBitmapReady: suspend () -> Bitmap?,
+    onAspectRatioResolved: (Float) -> Unit,
+    onZoomStateChange: (ZoomState) -> Unit,
+    onToggleHud: () -> Unit,
+    onUserActivity: () -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val latestOnZoomChange by rememberUpdatedState(onZoomStateChange)
+    val latestOnToggleHud by rememberUpdatedState(onToggleHud)
+    val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+    val latestDoubleTapZoomScale by rememberUpdatedState(doubleTapZoomScale)
+    val latestEInkMode by rememberUpdatedState(eInkMode)
+
+    var bitmap by remember(comicId, pageIndex) {
+        mutableStateOf(getCachedBitmap()?.takeIf { !it.isRecycled })
+    }
+
+    LaunchedEffect(comicId, pageIndex) {
+        val current = bitmap?.takeIf { !it.isRecycled }
+        if (current == null) {
+            val loaded = ensureBitmapReady()?.takeIf { !it.isRecycled }
+            if (loaded != null) {
+                bitmap = loaded
+                val ratio = (loaded.width.toFloat() / loaded.height.toFloat()).coerceIn(0.25f, 3.0f)
+                onAspectRatioResolved(ratio)
+            }
+        } else {
+            val ratio = (current.width.toFloat() / current.height.toFloat()).coerceIn(0.25f, 3.0f)
+            onAspectRatioResolved(ratio)
+        }
+    }
+
+    val validBitmap = bitmap?.takeIf { !it.isRecycled }
+    val pageAspectRatio = if (validBitmap != null && validBitmap.height > 0) {
+        (validBitmap.width.toFloat() / validBitmap.height.toFloat()).coerceIn(0.25f, 3.0f)
+    } else {
+        fallbackAspectRatio
+    }
+
+    var itemSizePx by remember(comicId, pageIndex) { mutableStateOf(IntSize.Zero) }
+    val scaleAnim = remember(comicId, pageIndex) { Animatable(zoomState.scale) }
+    val offsetAnim = remember(comicId, pageIndex) { Animatable(zoomState.offset, Offset.VectorConverter) }
+    var zoomAnimJob by remember(comicId, pageIndex) { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(zoomState.scale, zoomState.offset) {
+        if (zoomAnimJob?.isActive != true) {
+            if (abs(scaleAnim.value - zoomState.scale) > 0.005f) {
+                scaleAnim.snapTo(zoomState.scale)
+            }
+            if ((offsetAnim.value - zoomState.offset).getDistance() > 0.5f) {
+                offsetAnim.snapTo(zoomState.offset)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(pageAspectRatio)
+            .clipToBounds()
+            .onSizeChanged { itemSizePx = it }
+            .pointerInput(comicId, pageIndex) {
+                detectTapGestures(
+                    onTap = {
+                        latestOnUserActivity()
+                        latestOnToggleHud()
+                    },
+                    onDoubleTap = { tapOffset ->
+                        latestOnUserActivity()
+                        val w = itemSizePx.width.toFloat().coerceAtLeast(1f)
+                        val h = itemSizePx.height.toFloat().coerceAtLeast(1f)
+                        val target = computeFullPageDoubleTapTarget(
+                            currentScale = scaleAnim.value,
+                            selectedZoomLevel = latestDoubleTapZoomScale,
+                            tapOffset = tapOffset,
+                            viewportSize = Size(w, h)
+                        )
+                        zoomAnimJob?.cancel()
+                        zoomAnimJob = coroutineScope.launch {
+                            val spec = if (latestEInkMode) {
+                                snap<Float>()
+                            } else {
+                                tween(durationMillis = VERTICAL_ZOOM_ANIM_MS, easing = FastOutSlowInEasing)
+                            }
+                            val offsetSpec = if (latestEInkMode) {
+                                snap<Offset>()
+                            } else {
+                                tween(durationMillis = VERTICAL_ZOOM_ANIM_MS, easing = FastOutSlowInEasing)
+                            }
+                            joinAll(
+                                launch { scaleAnim.animateTo(target.scale, animationSpec = spec) },
+                                launch { offsetAnim.animateTo(target.offset, animationSpec = offsetSpec) }
+                            )
+                            latestOnZoomChange(target)
+                        }
+                    }
+                )
+            }
+            .pointerInput(comicId, pageIndex) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pinchActive = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        if (pressedChanges.isEmpty()) break
+
+                        val w = itemSizePx.width.toFloat().coerceAtLeast(1f)
+                        val h = itemSizePx.height.toFloat().coerceAtLeast(1f)
+                        val itemSize = Size(w, h)
+
+                        if (pressedChanges.size >= 2) {
+                            pinchActive = true
+                            latestOnUserActivity()
+                            zoomAnimJob?.cancel()
+                            val zoomFactor = event.calculateZoom()
+                            val panDelta = event.calculatePan()
+                            val nextScale = (scaleAnim.value * zoomFactor).coerceIn(1.0f, 4.0f)
+                            val nextOffset = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                clampFullPageZoomOffset(
+                                    offset = offsetAnim.value + panDelta,
+                                    scale = nextScale,
+                                    viewportSize = itemSize
+                                )
+                            }
+                            val finalScale = if (nextScale <= 1.01f) 1.0f else nextScale
+                            coroutineScope.launch {
+                                scaleAnim.snapTo(finalScale)
+                                offsetAnim.snapTo(nextOffset)
+                            }
+                            latestOnZoomChange(ZoomState(scale = finalScale, offset = nextOffset))
+                            pressedChanges.forEach { it.consume() }
+                        } else if (!pinchActive && scaleAnim.value > 1.01f) {
+                            val panDelta = event.calculatePan()
+                            if (panDelta != Offset.Zero) {
+                                val currentOffset = offsetAnim.value
+                                val nextOffset = clampFullPageZoomOffset(
+                                    offset = currentOffset + panDelta,
+                                    scale = scaleAnim.value,
+                                    viewportSize = itemSize
+                                )
+                                val movedX = abs(nextOffset.x - currentOffset.x) > 0.25f
+                                val movedY = abs(nextOffset.y - currentOffset.y) > 0.25f
+                                val horizontalDominant = abs(panDelta.x) >= abs(panDelta.y)
+                                if (movedX || movedY || horizontalDominant) {
+                                    latestOnUserActivity()
+                                    zoomAnimJob?.cancel()
+                                    coroutineScope.launch {
+                                        offsetAnim.snapTo(nextOffset)
+                                    }
+                                    latestOnZoomChange(ZoomState(scale = scaleAnim.value, offset = nextOffset))
+                                    pressedChanges.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .testTag("vertical_scroll_page_$pageIndex"),
+        contentAlignment = Alignment.Center
+    ) {
+        if (validBitmap != null) {
+            val imageBitmap = remember(validBitmap) { validBitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
+                contentScale = ContentScale.FillWidth,
+                colorFilter = colorFilter,
+                filterQuality = FilterQuality.Medium,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scaleAnim.value
+                        scaleY = scaleAnim.value
+                        translationX = offsetAnim.value.x
+                        translationY = offsetAnim.value.y
+                    }
+            )
+        } else {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}

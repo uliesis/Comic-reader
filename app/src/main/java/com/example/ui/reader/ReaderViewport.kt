@@ -567,7 +567,7 @@ fun ReaderViewport(
             } else {
                 activePanelStep?.isFullPageOverview == true
             }
-            ReadingMode.FULL_PAGE -> true
+            ReadingMode.FULL_PAGE, ReadingMode.VERTICAL_SCROLL -> true
         }
 
         val activeFocusRect: NormalizedRect = when {

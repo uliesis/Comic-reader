@@ -49,18 +49,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -171,7 +166,9 @@ fun ReaderScreen(
     onResetCoverToFirstPage: () -> Unit = {},
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
+    onGetCachedPageBitmap: (Int) -> Bitmap? = { null },
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
+    onVerticalVisiblePageChanged: (Int) -> Unit = {},
     onToggleGuidedMode: () -> Unit,
     onClearDirectionToast: () -> Unit,
     onEnterPanelEditMode: () -> Unit,
@@ -252,24 +249,35 @@ fun ReaderScreen(
         }
     }
 
-    // Register hardware Volume Up / Volume Down buttons to call the unified turnPage directly
-    // (Comic LTR: VolDown = +1, VolUp = -1; Manga RTL: reversed).
+    // Register hardware Volume Up / Volume Down buttons:
+    // - In Vertical Scroll mode: scroll down / up continuously instead of turning pages.
+    // - In Full Page / Panel by Panel: call unified turnPage (Comic LTR: VolDown = +1, VolUp = -1; Manga RTL: reversed).
     val volumeController = LocalVolumeKeyController.current
     val pageTurnHandle = remember { PageTurnHandle() }
+    val verticalScrollHandle = remember { VerticalScrollHandle() }
     val currentComicType by rememberUpdatedState(state.comicType)
+    val currentReadingMode by rememberUpdatedState(state.readingMode)
     val currentIsEditingPanels by rememberUpdatedState(state.isEditingPanels)
-    DisposableEffect(volumeController, pageTurnHandle) {
+    DisposableEffect(volumeController, pageTurnHandle, verticalScrollHandle) {
         volumeController.register(
             onNextPage = {
                 if (!currentIsEditingPanels) {
-                    val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
-                    pageTurnHandle.turnPage(dir)
+                    if (currentReadingMode == ReadingMode.VERTICAL_SCROLL) {
+                        verticalScrollHandle.scroll(1)
+                    } else {
+                        val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
+                        pageTurnHandle.turnPage(dir)
+                    }
                 }
             },
             onPrevPage = {
                 if (!currentIsEditingPanels) {
-                    val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
-                    pageTurnHandle.turnPage(dir)
+                    if (currentReadingMode == ReadingMode.VERTICAL_SCROLL) {
+                        verticalScrollHandle.scroll(-1)
+                    } else {
+                        val dir = if (currentComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) 1 else -1
+                        pageTurnHandle.turnPage(dir)
+                    }
                 }
             }
         )
@@ -392,6 +400,29 @@ fun ReaderScreen(
                     onRedetect = onRedetectEditPanels,
                     onSavePanels = onSaveEditedPanels,
                     onClose = onClosePanelEditMode
+                )
+            }
+
+            state.readingMode == ReadingMode.VERTICAL_SCROLL && state.pageCount > 0 -> {
+                VerticalScrollReaderViewport(
+                    comicId = state.documentUri,
+                    pageCount = state.pageCount,
+                    currentPage = state.currentPage,
+                    doubleTapZoomScale = state.doubleTapZoomScale,
+                    eInkMode = state.eInkMode,
+                    scanPreset = state.scanPreset,
+                    scanContrast = state.scanContrast,
+                    pageZoomStates = pageZoomStates,
+                    onPageZoomStateChange = onPageZoomStateChange,
+                    onGetCachedPageBitmap = { idx ->
+                        onGetCachedPageBitmap(idx) ?: if (idx == state.currentPage) bmp else null
+                    },
+                    onEnsurePageBitmapReady = onEnsurePageBitmapReady,
+                    onViewportSizeChanged = onViewportSizeChanged,
+                    onVisiblePageChanged = onVerticalVisiblePageChanged,
+                    onToggleHud = { showHud = !showHud },
+                    onUserActivity = latestOnReadingActivity,
+                    verticalScrollHandle = verticalScrollHandle
                 )
             }
 
@@ -620,51 +651,6 @@ fun ReaderScreen(
                                 tint = colorScheme.onSurface
                             )
                         }
-                    }
-
-                    // Compact quick-mode & reading direction strip
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ReaderQuickToggleChip(
-                            selected = state.readingMode == ReadingMode.FULL_PAGE,
-                            label = stringResource(ReadingMode.FULL_PAGE.shortLabelRes),
-                            icon = Icons.Outlined.FitScreen,
-                            onClick = { onReadingModeChange(ReadingMode.FULL_PAGE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reader_mode_full_button")
-                        )
-                        ReaderQuickToggleChip(
-                            selected = state.readingMode == ReadingMode.PANEL_BY_PANEL,
-                            label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
-                            icon = Icons.Outlined.ViewCarousel,
-                            onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reader_mode_panel_button")
-                        )
-                        ReaderQuickToggleChip(
-                            selected = state.comicType == ComicType.COMIC,
-                            label = "${stringResource(R.string.type_comic_short)} ${ComicType.COMIC.readingDirection.arrowLabel}",
-                            icon = Icons.Outlined.MenuBook,
-                            onClick = { onComicTypeChange(ComicType.COMIC) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reader_type_comic_button")
-                        )
-                        ReaderQuickToggleChip(
-                            selected = state.comicType == ComicType.MANGA,
-                            label = "${stringResource(R.string.type_manga_short)} ${ComicType.MANGA.readingDirection.arrowLabel}",
-                            icon = Icons.Outlined.AutoStories,
-                            onClick = { onComicTypeChange(ComicType.MANGA) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reader_type_manga_button")
-                        )
                     }
                 }
             }
@@ -1371,6 +1357,7 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
     }
     return when (state.readingMode) {
         ReadingMode.FULL_PAGE -> stringResource(R.string.reader_status_full, pagePart)
+        ReadingMode.VERTICAL_SCROLL -> stringResource(R.string.reader_status_vertical, pagePart)
         ReadingMode.PANEL_BY_PANEL -> {
             val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
             val panelCount = state.analysis?.panels?.size ?: 1
@@ -1379,50 +1366,6 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
             } else {
                 stringResource(R.string.reader_status_panel, pagePart, (pStep.panelIndex ?: 0) + 1, panelCount)
             }
-        }
-    }
-}
-
-@Composable
-private fun ReaderQuickToggleChip(
-    selected: Boolean,
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
-        shape = CircleShape,
-        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) colorScheme.primary else colorScheme.outlineVariant
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

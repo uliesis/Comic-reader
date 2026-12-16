@@ -695,12 +695,11 @@ interface CollectionDao {
         reachedLastPage: Boolean,
         nowMs: Long
     ) {
-        val link = getComicLinkByDocumentUri(documentUri) ?: return
-        val stepId = link.guideStepId
-        val comicId = link.collectionComicId
+        val link = getComicLinkByDocumentUri(documentUri)
+        val step = link?.guideStepId?.let { getStepById(it) } ?: getStepByDocumentUri(documentUri)
+        val comicId = link?.collectionComicId ?: step?.linkedComicId ?: getComicByDocumentUri(documentUri)?.id
 
-        if (stepId != null) {
-            val step = getStepById(stepId) ?: return
+        if (step != null) {
             if (reachedLastPage) {
                 val finishedTime = step.finishedAt ?: nowMs
                 markStepReadingFinished(documentUri, pageCount - 1, pageCount, finishedTime, nowMs)
@@ -711,7 +710,10 @@ interface CollectionDao {
                 if (!step.isRead) {
                     markStepReadingStarted(documentUri, page, pageCount, nowMs)
                     if (comicId != null) {
-                        updateComicStatus(comicId, CollectionStatus.LEYENDO.name, nowMs)
+                        val comic = getComicById(comicId)
+                        if (comic != null && comic.statusEnum() != CollectionStatus.LEIDO) {
+                            updateComicStatus(comicId, CollectionStatus.LEYENDO.name, nowMs)
+                        }
                     }
                 } else {
                     // Re-reading a finished comic: update page progress without clearing finished status!

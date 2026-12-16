@@ -63,6 +63,9 @@
     <string name="mode_panel_by_panel">Viñeta a viñeta</string>
     <string name="mode_panel_short">Viñeta</string>
     <string name="mode_guided_view">Vista guiada</string>
+    <string name="mode_vertical_scroll">Desplazamiento vertical</string>
+    <string name="mode_vertical_scroll_short">Vertical</string>
+    <string name="mode_vertical_scroll_subtitle">Continuo</string>
 
     <string name="dir_ltr_desc">Izquierda a derecha</string>
     <string name="dir_rtl_desc">Derecha a izquierda</string>
@@ -391,6 +394,7 @@
     <string name="reader_error_title">No se pudo abrir el cómic</string>
     <string name="reader_status_full">%1$s • completa</string>
     <string name="reader_status_panel">%1$s • viñeta %2$d/%3$d</string>
+    <string name="reader_status_vertical">%1$s • vertical</string>
     <string name="reader_quick_settings_title">Ajustes del lector</string>
     <string name="reader_quick_mode">Modo</string>
     <string name="reader_quick_direction">Dirección</string>

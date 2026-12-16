@@ -51,7 +51,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SendToMobile
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.ZoomIn
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
@@ -421,42 +424,153 @@ fun ScanEnhancementSelectorBlock(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingModeSelectorBlock(
     selectedMode: ReadingMode,
     onSelectMode: (ReadingMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
+
+    val selectedIcon = when (selectedMode) {
+        ReadingMode.FULL_PAGE -> Icons.Outlined.FitScreen
+        ReadingMode.PANEL_BY_PANEL -> Icons.Outlined.ViewCarousel
+        ReadingMode.VERTICAL_SCROLL -> Icons.Outlined.ViewAgenda
+    }
+
+    val options = remember {
+        listOf(
+            Triple(ReadingMode.FULL_PAGE, Icons.Outlined.FitScreen, R.string.mode_full_page_subtitle),
+            Triple(ReadingMode.PANEL_BY_PANEL, Icons.Outlined.ViewCarousel, R.string.mode_guided_view),
+            Triple(ReadingMode.VERTICAL_SCROLL, Icons.Outlined.ViewAgenda, R.string.mode_vertical_scroll_subtitle)
+        )
+    }
+
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = stringResource(R.string.book_setup_reading_mode),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            CompactSegmentedChoice(
-                selected = selectedMode == ReadingMode.FULL_PAGE,
-                title = stringResource(R.string.mode_full_page),
-                subtitle = stringResource(R.string.mode_full_page_subtitle),
-                icon = Icons.Outlined.FitScreen,
-                onClick = { onSelectMode(ReadingMode.FULL_PAGE) },
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("mode_full_page_option")
-            )
-            CompactSegmentedChoice(
-                selected = selectedMode == ReadingMode.PANEL_BY_PANEL,
-                title = stringResource(R.string.mode_panel_by_panel),
-                subtitle = stringResource(R.string.mode_guided_view),
-                icon = Icons.Outlined.ViewCarousel,
-                onClick = { onSelectMode(ReadingMode.PANEL_BY_PANEL) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("mode_panel_by_panel_option")
-            )
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .testTag("reading_mode_dropdown")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = selectedIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(selectedMode.labelRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Outlined.KeyboardArrowUp
+                        } else {
+                            Icons.Outlined.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                ProvideAppLocale {
+                    options.forEach { (mode, icon, subtitleRes) ->
+                        val isSelected = mode == selectedMode
+                        val optionTag = when (mode) {
+                            ReadingMode.FULL_PAGE -> "mode_full_page_option"
+                            ReadingMode.PANEL_BY_PANEL -> "mode_panel_by_panel_option"
+                            ReadingMode.VERTICAL_SCROLL -> "mode_vertical_scroll_option"
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(mode.labelRes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = stringResource(subtitleRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .testTag("${optionTag}_check")
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                onSelectMode(mode)
+                                expanded = false
+                            },
+                            modifier = Modifier.testTag(optionTag)
+                        )
+                    }
+                }
+            }
         }
     }
 }

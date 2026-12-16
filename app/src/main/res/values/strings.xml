@@ -63,6 +63,9 @@
     <string name="mode_panel_by_panel">Panel by Panel</string>
     <string name="mode_panel_short">Panel</string>
     <string name="mode_guided_view">Guided View</string>
+    <string name="mode_vertical_scroll">Vertical Scroll</string>
+    <string name="mode_vertical_scroll_short">Vertical</string>
+    <string name="mode_vertical_scroll_subtitle">Continuous</string>
 
     <string name="dir_ltr_desc">Left to Right</string>
     <string name="dir_rtl_desc">Right to Left</string>
@@ -391,6 +394,7 @@
     <string name="reader_error_title">Could not open comic</string>
     <string name="reader_status_full">%1$s • full</string>
     <string name="reader_status_panel">%1$s • panel %2$d/%3$d</string>
+    <string name="reader_status_vertical">%1$s • vertical</string>
     <string name="reader_quick_settings_title">Reader Settings</string>
     <string name="reader_quick_mode">Mode</string>
     <string name="reader_quick_direction">Direction</string>

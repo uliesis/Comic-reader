@@ -32,7 +32,8 @@ enum class ReadingMode(
     @StringRes val shortLabelRes: Int
 ) {
     FULL_PAGE("Full Page", "Normal", R.string.mode_full_page, R.string.mode_full_page_short),
-    PANEL_BY_PANEL("Panel by Panel", "Guided View", R.string.mode_panel_by_panel, R.string.mode_guided_view)
+    PANEL_BY_PANEL("Panel by Panel", "Guided View", R.string.mode_panel_by_panel, R.string.mode_guided_view),
+    VERTICAL_SCROLL("Vertical Scroll", "Vertical", R.string.mode_vertical_scroll, R.string.mode_vertical_scroll_short)
 }
 
 enum class ReadingDirection(

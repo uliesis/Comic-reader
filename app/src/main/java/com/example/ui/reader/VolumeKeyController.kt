@@ -17,6 +17,19 @@ class PageTurnHandle {
     }
 }
 
+/**
+ * Direct handle into [VerticalScrollReaderViewport] so hardware volume buttons
+ * smoothly scroll up (-1) and down (+1) in Vertical Scroll mode instead of turning pages.
+ */
+@Stable
+class VerticalScrollHandle {
+    internal var onScroll: ((Int) -> Unit)? = null
+
+    fun scroll(direction: Int) {
+        onScroll?.invoke(direction)
+    }
+}
+
 class VolumeKeyController {
     private var onNext: (() -> Unit)? = null
     private var onPrev: (() -> Unit)? = null

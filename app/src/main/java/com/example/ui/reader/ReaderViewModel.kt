@@ -304,7 +304,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun isLandscapeTwoPageActiveNow(twoPageEnabled: Boolean = _uiState.value.twoPageLandscapeEnabled): Boolean {
-        return twoPageEnabled && viewportWidthPx > viewportHeightPx && _uiState.value.pageCount > 0
+        return twoPageEnabled &&
+            _uiState.value.readingMode != ReadingMode.VERTICAL_SCROLL &&
+            viewportWidthPx > viewportHeightPx &&
+            _uiState.value.pageCount > 0
     }
 
     private fun refreshSpreadStateForCurrentContext() {
@@ -807,7 +810,47 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val refreshedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
             val currentSnapshot = _uiState.value
 
-            if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE) {
+            if (currentSnapshot.readingMode == ReadingMode.VERTICAL_SCROLL) {
+                onActivePageChangedForZoom(safePage)
+                _uiState.update {
+                    it.copy(
+                        currentPage = safePage,
+                        bitmap = bitmap,
+                        sharpenedBitmap = null,
+                        adjacentPrevBitmap = refreshedPrev,
+                        adjacentNextBitmap = refreshedNext,
+                        analysis = null,
+                        currentStepIndex = 0,
+                        totalStepsOnPage = 1,
+                        isLoading = false,
+                        isAnalyzing = false,
+                        isFullPagePeek = false,
+                        isEditingPanels = false,
+                        editablePanels = emptyList(),
+                        selectedEditPanelIndex = -1,
+                        hasPendingRedetectClear = false,
+                        isRedetectingPanels = false,
+                        hasCustomPanelsOnPage = false,
+                        errorMessage = null,
+                        endOfComicCard = EndOfComicCardState(),
+                        isTwoPageSpreadActive = false,
+                        activeSpread = null,
+                        spreadSecondaryBitmap = null,
+                        adjacentPrevSpread = null,
+                        adjacentPrevSpreadPrimaryBitmap = null,
+                        adjacentPrevSpreadSecondaryBitmap = null,
+                        adjacentNextSpread = null,
+                        adjacentNextSpreadPrimaryBitmap = null,
+                        adjacentNextSpreadSecondaryBitmap = null,
+                        spreadPanelSteps = emptyList(),
+                        currentSpreadStepIndex = 0
+                    )
+                }
+
+                trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                preloadAdjacentPages(session, safePage)
+                persistProgress(safePage, 0, session.pageCount)
+            } else if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE) {
                 val twoPageActive = isLandscapeTwoPageActiveNow(currentSnapshot.twoPageLandscapeEnabled)
                 if (twoPageActive) {
                     // Probe cached neighbors so spread layout reflects known wide double-pages
@@ -1469,14 +1512,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setReadingMode(requestedMode: ReadingMode) {
         val state = _uiState.value
+        val previousMode = state.readingMode
         val targetMode = requestedMode
-        if (state.readingMode == targetMode) return
+        if (previousMode == targetMode) return
 
         if (targetMode == ReadingMode.PANEL_BY_PANEL) {
             configuredGuidedMode = targetMode
         }
 
-        if (state.readingMode == ReadingMode.PANEL_BY_PANEL && targetMode != ReadingMode.PANEL_BY_PANEL) {
+        if (previousMode == ReadingMode.PANEL_BY_PANEL && targetMode != ReadingMode.PANEL_BY_PANEL) {
             lastGuidedPage = state.currentPage
             lastGuidedStepIndex = state.currentStepIndex
         }
@@ -1484,9 +1528,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val analysis = state.analysis
         val mappedStep = if (analysis != null) {
             when (targetMode) {
-                ReadingMode.FULL_PAGE -> 0
+                ReadingMode.FULL_PAGE, ReadingMode.VERTICAL_SCROLL -> 0
                 ReadingMode.PANEL_BY_PANEL -> {
-                    if (state.readingMode != ReadingMode.PANEL_BY_PANEL && lastGuidedPage == state.currentPage) {
+                    if (previousMode != ReadingMode.PANEL_BY_PANEL && lastGuidedPage == state.currentPage) {
                         lastGuidedStepIndex.coerceIn(0, (analysis.panelSteps.size - 1).coerceAtLeast(0))
                     } else {
                         0
@@ -1498,6 +1542,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         val totalSteps = if (analysis != null) countStepsForMode(analysis, targetMode) else 1
 
+        if (targetMode == ReadingMode.VERTICAL_SCROLL) {
+            analysisJob?.cancel()
+            spreadSyncJob?.cancel()
+        }
+
         _uiState.update {
             it.copy(
                 readingMode = targetMode,
@@ -1505,6 +1554,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 totalStepsOnPage = totalSteps,
                 isFullPagePeek = false,
                 isEditingPanels = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.isEditingPanels else false,
+                isTwoPageSpreadActive = if (targetMode == ReadingMode.VERTICAL_SCROLL) false else it.isTwoPageSpreadActive,
+                activeSpread = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.activeSpread,
+                spreadSecondaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.spreadSecondaryBitmap,
+                adjacentPrevSpread = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentPrevSpread,
+                adjacentPrevSpreadPrimaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentPrevSpreadPrimaryBitmap,
+                adjacentPrevSpreadSecondaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentPrevSpreadSecondaryBitmap,
+                adjacentNextSpread = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentNextSpread,
+                adjacentNextSpreadPrimaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentNextSpreadPrimaryBitmap,
+                adjacentNextSpreadSecondaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.adjacentNextSpreadSecondaryBitmap,
                 spreadPanelSteps = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.spreadPanelSteps else emptyList(),
                 currentSpreadStepIndex = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.currentSpreadStepIndex else 0
             )
@@ -1512,7 +1570,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         val session = activeSession
         val bmp = state.bitmap
-        if (targetMode == ReadingMode.PANEL_BY_PANEL && session != null && bmp != null && !bmp.isRecycled) {
+        if (previousMode == ReadingMode.VERTICAL_SCROLL && session != null) {
+            pageLoadJob?.cancel()
+            pageLoadJob = viewModelScope.launch {
+                loadPageInternal(session, state.currentPage, targetStep = mappedStep)
+            }
+        } else if (targetMode == ReadingMode.PANEL_BY_PANEL && session != null && bmp != null && !bmp.isRecycled) {
             requestHighResForZoom(state.currentPage)
             if (analysis == null) {
                 analysisJob?.cancel()
@@ -1527,7 +1590,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
-        } else if (targetMode == ReadingMode.FULL_PAGE && state.readingMode == ReadingMode.PANEL_BY_PANEL && session != null) {
+        } else if (targetMode == ReadingMode.FULL_PAGE && previousMode == ReadingMode.PANEL_BY_PANEL && session != null) {
             refreshSpreadStateForCurrentContext()
         }
 
@@ -1556,6 +1619,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val banner = when (targetMode) {
             ReadingMode.FULL_PAGE -> str(R.string.mode_full_page)
             ReadingMode.PANEL_BY_PANEL -> str(R.string.mode_panel_by_panel)
+            ReadingMode.VERTICAL_SCROLL -> str(R.string.mode_vertical_scroll)
         }
         _uiState.update { it.copy(directionToastMessage = banner) }
     }
@@ -1796,6 +1860,42 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun getCachedPageThumbnail(pageIndex: Int): Bitmap? {
         val session = activeSession ?: return null
         return repository.getCachedThumbnailBitmap(session, pageIndex)
+    }
+
+    fun getCachedPageBitmap(pageIndex: Int): Bitmap? {
+        val session = activeSession ?: return null
+        if (pageIndex !in 0 until session.pageCount) return null
+        return repository.getCachedPageBitmap(session, pageIndex)?.takeIf { !it.isRecycled }
+    }
+
+    fun onVerticalScrollPageChanged(pageIndex: Int) {
+        val session = activeSession ?: return
+        val state = _uiState.value
+        if (state.readingMode != ReadingMode.VERTICAL_SCROLL || session.pageCount <= 0) return
+        val safePage = pageIndex.coerceIn(0, session.pageCount - 1)
+        if (safePage == state.currentPage) return
+        noteReadingActivity()
+        val cachedBmp = repository.getCachedPageBitmap(session, safePage)?.takeIf { !it.isRecycled }
+        _uiState.update { cur ->
+            cur.copy(
+                currentPage = safePage,
+                bitmap = cachedBmp ?: cur.bitmap,
+                sharpenedBitmap = null,
+                analysis = null,
+                currentStepIndex = 0,
+                totalStepsOnPage = 1,
+                isLoading = false,
+                isAnalyzing = false,
+                isFullPagePeek = false,
+                isTwoPageSpreadActive = false,
+                activeSpread = null,
+                spreadSecondaryBitmap = null,
+                endOfComicCard = EndOfComicCardState()
+            )
+        }
+        trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero = false)
+        preloadAdjacentPages(session, safePage)
+        schedulePersistProgress(safePage, 0, session.pageCount)
     }
 
     suspend fun loadPageThumbnail(pageIndex: Int): Bitmap? {
@@ -2170,7 +2270,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun countStepsForMode(analysis: PageAnalysisResult, mode: ReadingMode): Int {
         return when (mode) {
-            ReadingMode.FULL_PAGE -> 1
+            ReadingMode.FULL_PAGE, ReadingMode.VERTICAL_SCROLL -> 1
             ReadingMode.PANEL_BY_PANEL -> analysis.panelSteps.size.coerceAtLeast(1)
         }
     }
@@ -2277,31 +2377,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     documentUri = uri,
                     page = safePage,
                     pageCount = pageCount,
-                    isReadingConfirmed = false,
+                    isReadingConfirmed = true,
                     reachedLastPage = false,
                     nowMs = eventTimeMs
                 )
-            }
-            linkedReadingConfirmJob = viewModelScope.launch {
-                val delayMs = linkedReadingConfirmDelayMs
-                if (delayMs > 0L) {
-                    delay(delayMs)
-                }
-                val snap = _uiState.value
-                if (isActive && isReaderInForeground && snap.documentUri == uri && snap.currentPage > 0) {
-                    val confirmPage = snap.currentPage
-                    val confirmLast = confirmPage >= pageCount - 1
-                    withContext(Dispatchers.IO) {
-                        collectionDao.autoSyncLinkedReadingProgress(
-                            documentUri = uri,
-                            page = confirmPage,
-                            pageCount = pageCount,
-                            isReadingConfirmed = true,
-                            reachedLastPage = confirmLast,
-                            nowMs = currentTimeMsProvider()
-                        )
-                    }
-                }
             }
         }
     }
