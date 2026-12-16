@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SendToMobile
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -95,7 +97,8 @@ fun ComicDetailScreen(
     onCloseComicVineSearchDialog: () -> Unit = {},
     onSelectComicVineResult: (ComicVineIssueSearchResult) -> Unit = {},
     onConfirmComicVineGuideOption: (GuideImportOption) -> Unit = {},
-    onDismissComicVineGuideChoiceDialog: () -> Unit = {}
+    onDismissComicVineGuideChoiceDialog: () -> Unit = {},
+    onRateComic: (Int) -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val colorScheme = MaterialTheme.colorScheme
@@ -256,6 +259,50 @@ fun ComicDetailScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Centered 5-star rating row between cover and Read button
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comic_detail_rating_section")
+                    ) {
+                        val goldStarColor = if (isDark) Color(0xFFFFC107) else Color(0xFFF5A623)
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comic_detail_rating_stars")
+                        ) {
+                            for (star in 1..5) {
+                                val isFilled = star <= state.rating
+                                IconButton(
+                                    onClick = { onRateComic(star) },
+                                    modifier = Modifier.testTag("comic_detail_star_$star")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFilled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = stringResource(R.string.detail_rate_star_cd, star),
+                                        tint = if (isFilled) {
+                                            if (eInk) eInkInk else goldStarColor
+                                        } else {
+                                            if (eInk) eInkInk.copy(alpha = 0.45f) else colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.detail_your_rating, state.rating),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("comic_detail_rating_label")
+                        )
                     }
 
                     // Botón "Leer" justo abajo de la portada

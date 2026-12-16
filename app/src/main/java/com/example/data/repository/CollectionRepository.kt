@@ -574,6 +574,61 @@ class CollectionRepository(
     suspend fun getGuideByIdSnapshot(guideId: Long): ReadingGuideEntity? {
         return dao.getGuideById(guideId)
     }
+
+    suspend fun setRatingForComic(
+        stepId: Long?,
+        documentUri: String?,
+        collectionComicId: Long?,
+        fallbackTitle: String?,
+        fallbackSeriesName: String?,
+        fallbackIssueNumber: String?,
+        fallbackPublisher: String?,
+        fallbackCoverUrl: String?,
+        rating: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ): com.example.data.local.SetComicRatingResult {
+        val cleanDocUri = documentUri?.takeIf { it.isNotBlank() }
+        val book = cleanDocUri?.let { database.libraryDao().getBookOnce(it) }
+        val rawTitle = fallbackTitle?.trim()?.takeIf { it.isNotBlank() }
+            ?: book?.title?.trim()?.takeIf { it.isNotBlank() }
+            ?: book?.fileName?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Comic"
+        val parsed = com.example.data.library.SeriesNameParser.parse(book?.fileName?.ifBlank { rawTitle } ?: rawTitle)
+        val derivedSeries = fallbackSeriesName?.trim()?.takeIf { it.isNotBlank() }
+            ?: book?.manualSeriesName?.trim()?.takeIf { it.isNotBlank() }
+            ?: parsed.displaySeriesName.trim().takeIf { it.isNotBlank() }
+            ?: stripTrailingIssueNumber(rawTitle)
+        val derivedIssue = fallbackIssueNumber?.trim()?.takeIf { it.isNotBlank() }
+            ?: parsed.issueNumber?.let { num ->
+                if (num == num.toLong().toDouble()) num.toLong().toString() else num.toString()
+            }.orEmpty()
+        val isRead = book?.isFinished() == true
+        val isReading = !isRead && book != null && book.lastReadAt > 0L && book.currentPage > 0
+
+        return dao.setRatingForComicTransactional(
+            stepId = stepId,
+            documentUri = cleanDocUri,
+            collectionComicId = collectionComicId,
+            fallbackTitle = rawTitle,
+            fallbackSeriesName = derivedSeries,
+            fallbackIssueNumber = derivedIssue,
+            fallbackPublisher = fallbackPublisher.orEmpty(),
+            fallbackCoverUrl = fallbackCoverUrl,
+            fallbackCurrentPage = book?.currentPage ?: 0,
+            fallbackPageCount = book?.pageCount ?: 0,
+            fallbackIsRead = isRead,
+            fallbackIsReading = isReading,
+            rating = rating,
+            nowMs = nowMs
+        )
+    }
+
+    private fun stripTrailingIssueNumber(title: String): String {
+        val stripped = title.trim()
+            .replace(Regex("""(?i)[\s\-_]+(?:#|no\.?|num\.?|issue|vol\.?|v)?\s*\d+(?:\.\d+)?\s*$"""), "")
+            .trim()
+        return stripped.ifBlank { title.trim() }
+    }
 }
 
 

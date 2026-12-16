@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.library.AchievementProgress
 import com.example.data.library.AchievementRecord
 import com.example.data.library.MonthlyRecapData
+import com.example.data.library.RatingsStatsSummary
 import com.example.data.library.ReadingAchievementId
 import com.example.data.library.ReadingGoals
 import com.example.data.library.ReadingStatsCalculator
@@ -16,6 +17,7 @@ import com.example.data.library.StatsGoalsStore
 import com.example.data.library.StatsPeriodTab
 import com.example.data.library.YearlyRecapCalculator
 import com.example.data.library.YearlyRecapData
+import com.example.data.repository.CollectionRepository
 import com.example.data.repository.LibraryRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,12 +42,14 @@ data class ReadingStatsUiState(
     val yearlyRecap: YearlyRecapData = YearlyRecapData(year = YearlyRecapCalculator.currentYear()),
     val recapAvailableMonths: List<String> = listOf(YearlyRecapCalculator.currentYearMonth()),
     val selectedRecapYearMonth: String = YearlyRecapCalculator.currentYearMonth(),
-    val monthlyRecap: MonthlyRecapData = MonthlyRecapData(yearMonth = YearlyRecapCalculator.currentYearMonth())
+    val monthlyRecap: MonthlyRecapData = MonthlyRecapData(yearMonth = YearlyRecapCalculator.currentYearMonth()),
+    val ratingsSummary: RatingsStatsSummary = RatingsStatsSummary()
 )
 
 class ReadingStatsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = LibraryRepository(application)
+    private val collectionRepository = CollectionRepository(application)
     private val achievementsStore = StatsAchievementsStore(application)
     private val goalsStore = StatsGoalsStore(application)
     private val selectedPeriodFlow = MutableStateFlow(StatsPeriodTab.DAY)
@@ -60,6 +64,18 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    private val ratingsSummaryFlow = combine(
+        collectionRepository.allGuideSteps,
+        collectionRepository.allGuides,
+        repository.books
+    ) { steps, guides, books ->
+        ReadingStatsCalculator.computeRatingsSummary(
+            steps = steps,
+            guides = guides,
+            books = books
+        )
+    }
+
     val uiState: StateFlow<ReadingStatsUiState> = combine(
         repository.readingHistory,
         repository.readingDailyStats,
@@ -69,7 +85,8 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         achievementsStore.recordsFlow,
         goalsStore.goalsFlow,
         selectedRecapYearFlow,
-        selectedRecapYearMonthFlow
+        selectedRecapYearMonthFlow,
+        ratingsSummaryFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val history = values[0] as List<com.example.data.local.ReadingHistoryEntity>
@@ -84,6 +101,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         val goals = values[6] as ReadingGoals
         val requestedRecapYear = values[7] as Int?
         val requestedRecapMonth = values[8] as String?
+        val ratingsSummary = values[9] as RatingsStatsSummary
 
         val nowMs = currentTimeMsProvider()
         val summary = ReadingStatsCalculator.computeSummary(
@@ -154,7 +172,8 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             yearlyRecap = yearlyRecap,
             recapAvailableMonths = availableMonths,
             selectedRecapYearMonth = effectiveRecapMonth,
-            monthlyRecap = monthlyRecap
+            monthlyRecap = monthlyRecap,
+            ratingsSummary = ratingsSummary
         )
     }
         .flowOn(Dispatchers.Default)

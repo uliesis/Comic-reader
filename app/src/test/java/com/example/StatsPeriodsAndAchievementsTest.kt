@@ -405,7 +405,8 @@ class StatsPeriodsAndAchievementsTest {
         composeRule.onNodeWithTag("stats_today_card").assertIsDisplayed()
         composeRule.onNodeWithTag("stats_chart_7_days").assertIsDisplayed()
 
-        // Switch to Week -> comparison & 4-week chart appear
+        // Switch to Week via dropdown -> comparison & 4-week chart appear
+        composeRule.onNodeWithTag("stats_period_selector").performClick()
         composeRule.onNodeWithTag("stats_tab_week").performClick()
         assertEquals(StatsPeriodTab.WEEK, currentPeriod)
         composeRule.onNodeWithTag("stats_week_card").assertIsDisplayed()
@@ -413,8 +414,9 @@ class StatsPeriodsAndAchievementsTest {
         composeRule.onNodeWithTag("stats_lazy_column").performScrollToKey("chart_4_weeks")
         composeRule.onNodeWithTag("stats_chart_4_weeks").assertIsDisplayed()
 
-        // Switch to Month -> monthly charts appear
+        // Switch to Month via dropdown -> monthly charts appear
         composeRule.onNodeWithTag("stats_lazy_column").performScrollToKey("period_selector")
+        composeRule.onNodeWithTag("stats_period_selector").performClick()
         composeRule.onNodeWithTag("stats_tab_month").performClick()
         assertEquals(StatsPeriodTab.MONTH, currentPeriod)
         composeRule.onNodeWithText("Este mes").performScrollTo().assertIsDisplayed()

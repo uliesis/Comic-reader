@@ -18,16 +18,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -49,7 +58,9 @@ import com.example.data.library.ReadingStatsCalculator
 import com.example.data.library.StatsPeriodTab
 import com.example.data.library.WeeklyReadingPoint
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.ProvideAppLocale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsPeriodSelector(
     selectedPeriod: StatsPeriodTab,
@@ -59,99 +70,118 @@ fun StatsPeriodSelector(
     eInkPaper: Color,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("stats_period_selector"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        PeriodSegmentButton(
-            selected = selectedPeriod == StatsPeriodTab.DAY,
-            label = stringResource(R.string.stats_tab_day),
-            onClick = { onSelectPeriod(StatsPeriodTab.DAY) },
-            eInk = eInk,
-            eInkInk = eInkInk,
-            eInkPaper = eInkPaper,
-            modifier = Modifier
-                .weight(1f)
-                .testTag("stats_tab_day")
-        )
-        PeriodSegmentButton(
-            selected = selectedPeriod == StatsPeriodTab.WEEK,
-            label = stringResource(R.string.stats_tab_week),
-            onClick = { onSelectPeriod(StatsPeriodTab.WEEK) },
-            eInk = eInk,
-            eInkInk = eInkInk,
-            eInkPaper = eInkPaper,
-            modifier = Modifier
-                .weight(1f)
-                .testTag("stats_tab_week")
-        )
-        PeriodSegmentButton(
-            selected = selectedPeriod == StatsPeriodTab.MONTH,
-            label = stringResource(R.string.stats_tab_month),
-            onClick = { onSelectPeriod(StatsPeriodTab.MONTH) },
-            eInk = eInk,
-            eInkInk = eInkInk,
-            eInkPaper = eInkPaper,
-            modifier = Modifier
-                .weight(1f)
-                .testTag("stats_tab_month")
-        )
-    }
-}
-
-@Composable
-private fun PeriodSegmentButton(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-    eInk: Boolean,
-    eInkInk: Color,
-    eInkPaper: Color,
-    modifier: Modifier = Modifier
-) {
     val colorScheme = MaterialTheme.colorScheme
-    val containerColor = when {
-        eInk && selected -> eInkInk
-        eInk -> eInkPaper
-        selected -> colorScheme.primaryContainer
-        else -> colorScheme.surfaceVariant
-    }
-    val borderColor = when {
-        eInk -> eInkInk
-        selected -> colorScheme.primary
-        else -> colorScheme.outlineVariant
-    }
-    val contentColor = when {
-        eInk && selected -> eInkPaper
-        eInk -> eInkInk
-        selected -> colorScheme.onPrimaryContainer
-        else -> colorScheme.onSurface
+    var expanded by remember { mutableStateOf(false) }
+
+    val options = remember {
+        listOf(
+            StatsPeriodTab.DAY to R.string.stats_tab_day,
+            StatsPeriodTab.WEEK to R.string.stats_tab_week,
+            StatsPeriodTab.MONTH to R.string.stats_tab_month,
+            StatsPeriodTab.RATINGS to R.string.stats_tab_ratings
+        )
     }
 
-    Surface(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+    val selectedLabelRes = when (selectedPeriod) {
+        StatsPeriodTab.DAY -> R.string.stats_tab_day
+        StatsPeriodTab.WEEK -> R.string.stats_tab_week
+        StatsPeriodTab.MONTH -> R.string.stats_tab_month
+        StatsPeriodTab.RATINGS -> R.string.stats_tab_ratings
+    }
+
+    val containerColor = if (eInk) eInkPaper else colorScheme.primaryContainer.copy(alpha = 0.5f)
+    val borderColor = if (eInk) eInkInk else colorScheme.primary
+    val contentColor = if (eInk) eInkInk else colorScheme.onPrimaryContainer
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.fillMaxWidth()
     ) {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = containerColor,
+            border = BorderStroke(1.5.dp, borderColor),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+                .heightIn(min = 48.dp)
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .testTag("stats_period_selector")
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(selectedLabelRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) {
+                        Icons.Outlined.KeyboardArrowUp
+                    } else {
+                        Icons.Outlined.KeyboardArrowDown
+                    },
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            ProvideAppLocale {
+                options.forEach { (tab, labelRes) ->
+                    val isSelected = tab == selectedPeriod
+                    val optionTag = when (tab) {
+                        StatsPeriodTab.DAY -> "stats_tab_day"
+                        StatsPeriodTab.WEEK -> "stats_tab_week"
+                        StatsPeriodTab.MONTH -> "stats_tab_month"
+                        StatsPeriodTab.RATINGS -> "stats_tab_ratings"
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(labelRes),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) {
+                                    if (eInk) eInkInk else colorScheme.primary
+                                } else {
+                                    if (eInk) eInkInk else colorScheme.onSurface
+                                }
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = if (eInk) eInkInk else colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelectPeriod(tab)
+                        },
+                        modifier = Modifier.testTag(optionTag)
+                    )
+                }
+            }
         }
     }
 }

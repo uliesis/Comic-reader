@@ -96,6 +96,7 @@ fun ReadingStatsScreen(
     onOpenYearlyRecap: () -> Unit = {},
     onOpenMonthlyRecap: () -> Unit = {},
     onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
+    onOpenGuide: (Long) -> Unit = {},
     onClearStats: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -231,7 +232,35 @@ fun ReadingStatsScreen(
                     }
                 }
 
-                if (!summary.hasAnyData) {
+                if (state.selectedPeriod == StatsPeriodTab.RATINGS) {
+                    item(key = "ratings_header") {
+                        RatingsSectionHeader(
+                            eInk = eInk,
+                            eInkInk = eInkInk
+                        )
+                    }
+
+                    item(key = "ratings_summary_card") {
+                        MyRatingsCard(
+                            summary = state.ratingsSummary,
+                            onOpenGuide = onOpenGuide,
+                            eInk = eInk,
+                            eInkInk = eInkInk,
+                            eInkPaper = eInkPaper
+                        )
+                    }
+
+                    if (state.ratingsSummary.publisherAverages.isNotEmpty()) {
+                        item(key = "ratings_by_publisher_card") {
+                            AverageByPublisherCard(
+                                publishers = state.ratingsSummary.publisherAverages,
+                                eInk = eInk,
+                                eInkInk = eInkInk,
+                                eInkPaper = eInkPaper
+                            )
+                        }
+                    }
+                } else if (!summary.hasAnyData) {
                     item(key = "empty_stats") {
                         EmptyStatsCard(
                             eInk = eInk,
@@ -345,6 +374,8 @@ fun ReadingStatsScreen(
                                 )
                             }
                         }
+
+                        StatsPeriodTab.RATINGS -> Unit
                     }
 
                     item(key = "overview_grid") {

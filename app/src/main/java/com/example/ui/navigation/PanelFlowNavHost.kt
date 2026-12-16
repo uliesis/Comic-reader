@@ -46,10 +46,15 @@ object Routes {
     const val YEARLY_RECAP = "yearly_recap"
     const val MONTHLY_RECAP = "monthly_recap"
     const val EXPLORE = "explore"
-    const val GUIDES = "guides"
+    const val GUIDES = "guides?focusGuideId={focusGuideId}"
     const val READER = "reader/{bookUriB64}"
     const val COMIC_DETAIL = "comic_detail?docUriB64={docUriB64}&colId={colId}&stepId={stepId}"
     const val OPDS_BROWSER = "opds_browser/{serverId}"
+
+    fun guides(focusGuideId: Long? = null): String {
+        val gId = focusGuideId ?: -1L
+        return "guides?focusGuideId=$gId"
+    }
 
     fun opdsBrowser(serverId: String): String {
         return "opds_browser/${Uri.encode(serverId)}"
@@ -194,7 +199,7 @@ fun PanelFlowNavHost(
                 onCancelImport = libraryViewModel::cancelImport,
                 onOpenStats = { navController.navigate(Routes.STATS) },
                 onOpenExplore = { navController.navigate(Routes.EXPLORE) },
-                onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                onOpenGuides = { navController.navigate(Routes.guides()) },
                 pendingTabSelection = pendingLibraryTab,
                 onConsumePendingTabSelection = { pendingLibraryTab = null },
                 onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
@@ -254,7 +259,7 @@ fun PanelFlowNavHost(
                         state = collectionState,
                         onBack = null,
                         onOpenExplore = { navController.navigate(Routes.EXPLORE) },
-                        onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                        onOpenGuides = { navController.navigate(Routes.guides()) },
                         onOpenSettings = openSettings,
                         onSearchQueryChange = collectionViewModel::onSearchQueryChange,
                         onReadFilterChange = collectionViewModel::setReadFilter,
@@ -294,6 +299,7 @@ fun PanelFlowNavHost(
                         onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
                         onOpenMonthlyRecap = { navController.navigate(Routes.MONTHLY_RECAP) },
                         onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
+                        onOpenGuide = { guideId -> navController.navigate(Routes.guides(guideId)) },
                         onClearStats = statsViewModel::clearAllStatistics
                     )
                 },
@@ -351,6 +357,7 @@ fun PanelFlowNavHost(
                 onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
                 onOpenMonthlyRecap = { navController.navigate(Routes.MONTHLY_RECAP) },
                 onDismissAchievementDialog = statsViewModel::dismissAchievementDialog,
+                onOpenGuide = { guideId -> navController.navigate(Routes.guides(guideId)) },
                 onClearStats = statsViewModel::clearAllStatistics
             )
         }
@@ -410,7 +417,7 @@ fun PanelFlowNavHost(
                     pendingLibraryTab = LibraryTab.COLLECTION
                     navController.popBackStack(Routes.LIBRARY, inclusive = false)
                 },
-                onOpenGuides = { navController.navigate(Routes.GUIDES) },
+                onOpenGuides = { navController.navigate(Routes.guides()) },
                 onShowSnackbarMessage = null,
                 onClearStatusMessage = exploreViewModel::clearStatusMessage
             )
@@ -452,9 +459,24 @@ fun PanelFlowNavHost(
             }
         }
 
-        composable(Routes.GUIDES) {
+        composable(
+            route = Routes.GUIDES,
+            arguments = listOf(
+                navArgument("focusGuideId") {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                }
+            )
+        ) { backStackEntry ->
+            val focusGuideId = backStackEntry.arguments?.getLong("focusGuideId")?.takeIf { it > 0L }
             val guidesViewModel: ReadingGuidesViewModel = viewModel()
             val guidesState by guidesViewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(focusGuideId) {
+                if (focusGuideId != null) {
+                    guidesViewModel.focusGuide(focusGuideId)
+                }
+            }
 
             ReadingGuidesScreen(
                 state = guidesState,
@@ -561,7 +583,8 @@ fun PanelFlowNavHost(
                 onCloseComicVineSearchDialog = detailViewModel::closeComicVineSearchDialog,
                 onSelectComicVineResult = detailViewModel::selectComicVineSearchResult,
                 onConfirmComicVineGuideOption = detailViewModel::confirmComicVineGuideOption,
-                onDismissComicVineGuideChoiceDialog = detailViewModel::dismissComicVineGuideChoiceDialog
+                onDismissComicVineGuideChoiceDialog = detailViewModel::dismissComicVineGuideChoiceDialog,
+                onRateComic = detailViewModel::setRating
             )
 
             if (showDetailPrefsSheet) {

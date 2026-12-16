@@ -252,6 +252,19 @@ class ReadingGuidesViewModel(
         }
     }
 
+    fun focusGuide(guideId: Long) {
+        if (guideId <= 0L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val guide = repository.getGuideByIdSnapshot(guideId) ?: return@launch
+            val rawPub = guide.publisher.trim()
+            val pubKey = if (rawPub.isBlank()) NO_PUBLISHER_KEY else rawPub.lowercase()
+            stepsFilter.value = GuideStepsFilter.ALL
+            expandedPublisherKeys.update { it + pubKey }
+            expandedGuideIds.update { it + guideId }
+            guidesShowingReadSteps.update { it + guideId }
+        }
+    }
+
     fun toggleStepRead(step: ReadingGuideStepEntity) {
         viewModelScope.launch {
             repository.toggleStepRead(step.id, markAsRead = !step.isRead)

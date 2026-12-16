@@ -220,6 +220,9 @@ interface CollectionDao {
     @Query("UPDATE reading_guide_steps SET isRead = :isRead, isReading = :isReading, finishedAt = :finishedAt, updatedAt = :updatedAt WHERE id = :stepId")
     suspend fun updateStepReadStateWithFinished(stepId: Long, isRead: Boolean, isReading: Boolean, finishedAt: Long?, updatedAt: Long)
 
+    @Query("UPDATE reading_guide_steps SET rating = :rating, updatedAt = :updatedAt WHERE id = :stepId")
+    suspend fun updateStepRating(stepId: Long, rating: Int, updatedAt: Long)
+
     @Query("UPDATE reading_guide_steps SET isRead = :isRead, isReading = :isReading, updatedAt = :updatedAt WHERE linkedComicId = :comicId")
     suspend fun syncStepsReadStateForComic(comicId: Long, isRead: Boolean, isReading: Boolean, updatedAt: Long)
 
@@ -1233,7 +1236,143 @@ interface CollectionDao {
         }
         return true
     }
+
+    @Transaction
+    suspend fun setRatingForComicTransactional(
+        stepId: Long?,
+        documentUri: String?,
+        collectionComicId: Long?,
+        fallbackTitle: String,
+        fallbackSeriesName: String,
+        fallbackIssueNumber: String,
+        fallbackPublisher: String,
+        fallbackCoverUrl: String?,
+        fallbackCurrentPage: Int,
+        fallbackPageCount: Int,
+        fallbackIsRead: Boolean,
+        fallbackIsReading: Boolean,
+        rating: Int,
+        nowMs: Long
+    ): SetComicRatingResult {
+        val clampedRating = rating.coerceIn(0, 5)
+        val cleanDocUri = documentUri?.takeIf { it.isNotBlank() }
+
+        // 1. Resolve existing reading_guide_steps row if linked in any way
+        var targetStep: ReadingGuideStepEntity? = stepId?.let { getStepById(it) }
+        val existingLink = cleanDocUri?.let { getComicLinkByDocumentUri(it) }
+        if (targetStep == null && existingLink?.guideStepId != null) {
+            targetStep = getStepById(existingLink.guideStepId)
+        }
+        if (targetStep == null && cleanDocUri != null) {
+            targetStep = getStepByDocumentUri(cleanDocUri)
+        }
+        val resolvedColId = collectionComicId ?: existingLink?.collectionComicId
+        if (targetStep == null && resolvedColId != null) {
+            targetStep = getStepsByLinkedComicId(resolvedColId).firstOrNull()
+        }
+
+        if (targetStep != null) {
+            updateStepRating(targetStep.id, clampedRating, nowMs)
+            return SetComicRatingResult(
+                guideId = targetStep.guideId,
+                stepId = targetStep.id,
+                rating = clampedRating
+            )
+        }
+
+        // Unlinked comic cleared to 0: no need to create a guide/step
+        if (clampedRating == 0) {
+            return SetComicRatingResult(guideId = null, stepId = null, rating = 0)
+        }
+
+        // 2. No linked step yet -> find or create reading guide, insert step with rating, and link via comic_links
+        val colComic = resolvedColId?.let { getComicById(it) }
+        val resolvedTitle = colComic?.title?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackTitle.trim().ifBlank { "Comic" }
+        val resolvedSeries = colComic?.seriesName?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackSeriesName.trim().ifBlank { resolvedTitle }
+        val resolvedIssue = colComic?.issueNumber?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackIssueNumber.trim()
+        val resolvedPublisher = colComic?.publisher?.trim()?.takeIf { it.isNotBlank() }
+            ?: fallbackPublisher.trim()
+        val resolvedCoverUrl = colComic?.effectiveCoverUrl?.takeIf { it.isNotBlank() }
+            ?: fallbackCoverUrl?.takeIf { it.isNotBlank() }
+
+        val guideName = resolvedSeries.ifBlank { resolvedTitle }
+        val existingGuide = getAllGuidesOnce().firstOrNull { g ->
+            g.name.trim().equals(guideName, ignoreCase = true)
+        }
+        val targetGuideId = existingGuide?.id ?: insertGuide(
+            ReadingGuideEntity(
+                name = guideName,
+                publisher = resolvedPublisher,
+                seriesName = guideName,
+                source = colComic?.source.orEmpty(),
+                externalSeriesId = colComic?.externalSeriesId.orEmpty(),
+                createdAt = nowMs,
+                updatedAt = nowMs
+            )
+        )
+
+        val existingSteps = getStepsForGuideOnce(targetGuideId)
+        val nextSortOrder = (existingSteps.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val isRead = fallbackIsRead || (colComic?.statusEnum() == CollectionStatus.LEIDO)
+        val isReading = !isRead && (fallbackIsReading || (colComic?.statusEnum() == CollectionStatus.LEYENDO))
+
+        val newStepId = insertStep(
+            ReadingGuideStepEntity(
+                guideId = targetGuideId,
+                sortOrder = nextSortOrder,
+                linkedComicId = colComic?.id ?: resolvedColId,
+                linkedDocumentUri = cleanDocUri,
+                linkedFileMissing = false,
+                currentPage = fallbackCurrentPage.coerceAtLeast(0),
+                pageCount = fallbackPageCount.coerceAtLeast(0),
+                title = resolvedTitle,
+                issueNumber = resolvedIssue,
+                publisher = resolvedPublisher,
+                seriesName = guideName,
+                coverUrl = resolvedCoverUrl,
+                releaseDate = colComic?.releaseDate.orEmpty(),
+                isRead = isRead,
+                isReading = isReading,
+                finishedAt = if (isRead) nowMs else null,
+                createdAt = nowMs,
+                updatedAt = nowMs,
+                rating = clampedRating
+            )
+        )
+        touchGuideUpdatedAt(targetGuideId, nowMs)
+
+        if (cleanDocUri != null) {
+            saveComicLinkTransaction(
+                documentUri = cleanDocUri,
+                guideStepId = newStepId,
+                collectionComicId = colComic?.id ?: resolvedColId,
+                guideId = targetGuideId,
+                source = colComic?.source?.takeIf { it.isNotBlank() } ?: existingLink?.source.orEmpty(),
+                externalSeriesId = colComic?.externalSeriesId?.takeIf { it.isNotBlank() } ?: existingLink?.externalSeriesId.orEmpty(),
+                externalIssueId = colComic?.externalIssueId?.takeIf { it.isNotBlank() } ?: existingLink?.externalIssueId.orEmpty(),
+                issueNumber = resolvedIssue,
+                year = colComic?.startYear?.takeIf { it.isNotBlank() } ?: existingLink?.year.orEmpty(),
+                normalizedTitle = com.example.data.archive.ComicMatchingUtils.normalize(guideName),
+                nowMs = nowMs
+            )
+        }
+
+        return SetComicRatingResult(
+            guideId = targetGuideId,
+            stepId = newStepId,
+            rating = clampedRating
+        )
+    }
 }
+
+data class SetComicRatingResult(
+    val guideId: Long?,
+    val stepId: Long?,
+    val rating: Int
+)
 
 data class LocalBookGuideStepDraft(
     val documentUri: String,

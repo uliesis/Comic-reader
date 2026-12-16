@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.Locale
 
@@ -49,6 +51,7 @@ data class ComicDetailUiState(
     val guideStepId: Long? = null,
     val collectionComicId: Long? = null,
     val guideId: Long? = null,
+    val rating: Int = 0,
     val linkSource: String? = null,
     val isFetchingRemoteSynopsis: Boolean = false,
     val eInkMode: Boolean = false,
@@ -103,6 +106,7 @@ class ComicDetailViewModel(
     private var initialStepId: Long? = null
     private val attemptedEnrichComicIds = mutableSetOf<Long>()
     private var comicVineSearchJob: Job? = null
+    private val ratingMutex = Mutex()
 
     init {
         viewModelScope.launch {
@@ -165,6 +169,18 @@ class ComicDetailViewModel(
                         colEntity = collectionDao.getComicById(comicLink.collectionComicId)
                     }
                 }
+            }
+            if (stepEntity == null) {
+                stepEntity = collectionDao.getStepByDocumentUri(resolvedDocUri)
+                if (stepEntity != null && resolvedStepId == null) {
+                    resolvedStepId = stepEntity.id
+                }
+            }
+        }
+        if (stepEntity == null && resolvedColId != null) {
+            stepEntity = collectionDao.getStepsByLinkedComicId(resolvedColId).firstOrNull()
+            if (stepEntity != null && resolvedStepId == null) {
+                resolvedStepId = stepEntity.id
             }
         }
 
@@ -237,6 +253,7 @@ class ComicDetailViewModel(
                 guideStepId = resolvedStepId,
                 collectionComicId = resolvedColId,
                 guideId = stepEntity?.guideId ?: comicLink?.guideId,
+                rating = stepEntity?.rating?.coerceIn(0, 5) ?: 0,
                 linkSource = resolvedSource
             )
         }
@@ -270,6 +287,40 @@ class ComicDetailViewModel(
                 }
                 if (updated) {
                     reloadDetailInternal()
+                }
+            }
+        }
+    }
+
+    fun setRating(stars: Int) {
+        val tapped = stars.coerceIn(1, 5)
+        val currentState = _uiState.value
+        val nextRating = if (currentState.rating == tapped) 0 else tapped
+        _uiState.update { it.copy(rating = nextRating) }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            ratingMutex.withLock {
+                val latest = _uiState.value
+                val result = collectionRepository.setRatingForComic(
+                    stepId = initialStepId ?: latest.guideStepId,
+                    documentUri = latest.documentUri ?: initialDocUri,
+                    collectionComicId = latest.collectionComicId ?: initialColId,
+                    fallbackTitle = latest.title ?: latest.fileName?.substringBeforeLast('.'),
+                    fallbackSeriesName = latest.seriesName,
+                    fallbackIssueNumber = latest.issueNumber,
+                    fallbackPublisher = latest.publisher,
+                    fallbackCoverUrl = latest.remoteCoverUrl,
+                    rating = nextRating
+                )
+                if (result.stepId != null) {
+                    initialStepId = result.stepId
+                }
+                _uiState.update {
+                    it.copy(
+                        rating = result.rating,
+                        guideStepId = result.stepId ?: it.guideStepId,
+                        guideId = result.guideId ?: it.guideId
+                    )
                 }
             }
         }

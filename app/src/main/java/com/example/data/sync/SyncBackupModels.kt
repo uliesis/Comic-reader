@@ -88,7 +88,8 @@ data class BackupGuideStepRecord(
     val isReading: Boolean,
     val finishedAt: Long?,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val rating: Int = 0
 )
 
 data class BackupGuideRecord(
@@ -171,7 +172,8 @@ data class SingleComicSyncPayload(
     val targetStepSortOrder: Int?,
     val comicLink: BackupComicLinkRecord?,
     val readingHistory: BackupReadingHistoryRecord? = null,
-    val countedPagesToday: List<Int> = emptyList()
+    val countedPagesToday: List<Int> = emptyList(),
+    val rating: Int = 0
 )
 
 object SyncBackupJsonCodec {
@@ -258,6 +260,7 @@ object SyncBackupJsonCodec {
         root.put("countedPagesToday", JSONArray().apply {
             payload.countedPagesToday.forEach { put(it) }
         })
+        root.put("rating", payload.rating.coerceIn(0, 5))
         return root.toString()
     }
 
@@ -304,7 +307,8 @@ object SyncBackupJsonCodec {
                         if (!arr.isNull(i)) add(arr.optInt(i))
                     }
                 }
-            } ?: emptyList()
+            } ?: emptyList(),
+            rating = root.optInt("rating", 0).coerceIn(0, 5)
         )
     }
 
@@ -480,6 +484,7 @@ object SyncBackupJsonCodec {
                     if (s.finishedAt != null) put("finishedAt", s.finishedAt)
                     put("createdAt", s.createdAt)
                     put("updatedAt", s.updatedAt)
+                    put("rating", s.rating.coerceIn(0, 5))
                 })
             }
         })
@@ -513,7 +518,8 @@ object SyncBackupJsonCodec {
                 isReading = s.optBoolean("isReading", false),
                 finishedAt = s.optLongOrNull("finishedAt"),
                 createdAt = s.optLong("createdAt", 0L),
-                updatedAt = s.optLong("updatedAt", 0L)
+                updatedAt = s.optLong("updatedAt", 0L),
+                rating = s.optInt("rating", 0).coerceIn(0, 5)
             )
         }
     )

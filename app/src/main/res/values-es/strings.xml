@@ -1156,6 +1156,17 @@
     <string name="stats_tab_day">Día</string>
     <string name="stats_tab_week">Semana</string>
     <string name="stats_tab_month">Mes</string>
+    <string name="stats_tab_ratings">Calificaciones</string>
+    <string name="stats_ratings_all_time">Todo el tiempo</string>
+    <string name="stats_ratings_my_ratings">Mis calificaciones</string>
+    <string name="stats_ratings_average_label">promedio</string>
+    <string name="stats_ratings_last_rated">Últimos calificados</string>
+    <string name="stats_ratings_by_publisher">Promedio por editorial</string>
+    <string name="stats_ratings_comic_count_one">1 cómic</string>
+    <string name="stats_ratings_comic_count_many">%1$d cómics</string>
+    <string name="stats_ratings_empty">Aún no has calificado ningún cómic. Abre los detalles de un cómic para calificarlo de 1 a 5 estrellas.</string>
+    <string name="detail_your_rating">Tu calificación %1$d de 5</string>
+    <string name="detail_rate_star_cd">Calificar con %1$d de 5 estrellas</string>
     <string name="stats_today_title">Hoy</string>
     <string name="stats_period_minutes">Minutos</string>
     <string name="stats_chart_last_7_days">Últimos 7 días</string>

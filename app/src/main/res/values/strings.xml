@@ -1156,6 +1156,17 @@
     <string name="stats_tab_day">Day</string>
     <string name="stats_tab_week">Week</string>
     <string name="stats_tab_month">Month</string>
+    <string name="stats_tab_ratings">Ratings</string>
+    <string name="stats_ratings_all_time">All time</string>
+    <string name="stats_ratings_my_ratings">My ratings</string>
+    <string name="stats_ratings_average_label">average</string>
+    <string name="stats_ratings_last_rated">Last rated</string>
+    <string name="stats_ratings_by_publisher">Average by publisher</string>
+    <string name="stats_ratings_comic_count_one">1 comic</string>
+    <string name="stats_ratings_comic_count_many">%1$d comics</string>
+    <string name="stats_ratings_empty">No rated comics yet. Open any comic\'s details to rate it from 1 to 5 stars.</string>
+    <string name="detail_your_rating">Your rating %1$d of 5</string>
+    <string name="detail_rate_star_cd">Rate %1$d of 5 stars</string>
     <string name="stats_today_title">Today</string>
     <string name="stats_period_minutes">Minutes</string>
     <string name="stats_chart_last_7_days">Last 7 days</string>

@@ -170,7 +170,8 @@ class BackupSyncRepository(
                         isReading = s.isReading,
                         finishedAt = s.finishedAt,
                         createdAt = s.createdAt,
-                        updatedAt = s.updatedAt
+                        updatedAt = s.updatedAt,
+                        rating = s.rating
                     )
                 }
             )
@@ -458,6 +459,13 @@ class BackupSyncRepository(
                         else -> matchedStep.finishedAt ?: incStep.finishedAt
                     }
                     val mergedDocUri = matchedStep.linkedDocumentUri ?: matchedLocalBook?.documentUri
+                    val mergedRating = if (keepIncomingProgress) {
+                        incStep.rating.coerceIn(0, 5)
+                    } else if (matchedStep.rating > 0) {
+                        matchedStep.rating
+                    } else {
+                        incStep.rating.coerceIn(0, 5)
+                    }
                     collectionDao.insertStep(
                         matchedStep.copy(
                             linkedComicId = matchedStep.linkedComicId ?: mappedColId,
@@ -470,7 +478,8 @@ class BackupSyncRepository(
                             finishedAt = mergedFinishedAt,
                             coverUrl = matchedStep.coverUrl ?: incStep.coverUrl,
                             releaseDate = matchedStep.releaseDate.ifBlank { incStep.releaseDate },
-                            updatedAt = maxOf(matchedStep.updatedAt, incStep.updatedAt)
+                            updatedAt = maxOf(matchedStep.updatedAt, incStep.updatedAt),
+                            rating = mergedRating
                         )
                     )
                     exportGuideStepToLocalId[incGuide.exportId to incStep.sortOrder] = matchedStep.id
@@ -494,7 +503,8 @@ class BackupSyncRepository(
                             isReading = incStep.isReading,
                             finishedAt = incStep.finishedAt,
                             createdAt = incStep.createdAt.takeIf { it > 0L } ?: now,
-                            updatedAt = incStep.updatedAt.takeIf { it > 0L } ?: now
+                            updatedAt = incStep.updatedAt.takeIf { it > 0L } ?: now,
+                            rating = incStep.rating.coerceIn(0, 5)
                         )
                     )
                     exportGuideStepToLocalId[incGuide.exportId to incStep.sortOrder] = newStepId
@@ -704,6 +714,7 @@ class BackupSyncRepository(
         val link = collectionDao.getComicLinkByDocumentUri(book.documentUri)
         val colComic = link?.collectionComicId?.let { collectionDao.getComicById(it) }
         val step = link?.guideStepId?.let { collectionDao.getStepById(it) }
+            ?: collectionDao.getStepByDocumentUri(book.documentUri)
         val guideId = link?.guideId ?: step?.guideId
         val guideEntity = guideId?.let { id -> collectionDao.getAllGuidesOnce().firstOrNull { it.id == id } }
 
@@ -783,7 +794,8 @@ class BackupSyncRepository(
                         isReading = s.isReading,
                         finishedAt = s.finishedAt,
                         createdAt = s.createdAt,
-                        updatedAt = s.updatedAt
+                        updatedAt = s.updatedAt,
+                        rating = s.rating
                     )
                 }
             )
@@ -842,7 +854,8 @@ class BackupSyncRepository(
             targetStepSortOrder = step?.sortOrder,
             comicLink = backupLink,
             readingHistory = backupReadingHistory,
-            countedPagesToday = countedPagesToday
+            countedPagesToday = countedPagesToday,
+            rating = step?.rating?.coerceIn(0, 5) ?: 0
         )
 
         val json = SyncBackupJsonCodec.encodeSingleComic(payload)
@@ -890,6 +903,12 @@ class BackupSyncRepository(
         val matchKey = SyncBackupSchema.bookMatchKey(payload.fileName, payload.fileSizeBytes)
         val existingBook = libraryDao.getAllBooksOnce().firstOrNull {
             SyncBackupSchema.bookMatchKey(it.fileName, it.fileSizeBytes) == matchKey
+        }
+        val incomingProgressIsNewer = when {
+            existingBook == null -> true
+            payload.book.lastReadAt > existingBook.lastReadAt -> true
+            payload.book.lastReadAt < existingBook.lastReadAt -> false
+            else -> payload.book.currentPage > existingBook.currentPage
         }
 
         val finalDocUri: String
@@ -1057,6 +1076,11 @@ class BackupSyncRepository(
                 val stepId = if (matchedStep != null) {
                     val mergedRead = matchedStep.isRead || s.isRead || (isTargetStep && payload.isFinished)
                     val mergedReading = if (mergedRead) false else (matchedStep.isReading || s.isReading || (isTargetStep && payload.book.currentPage > 0))
+                    val mergedRating = if (isTargetStep) {
+                        if (incomingProgressIsNewer) payload.rating.coerceIn(0, 5) else matchedStep.rating
+                    } else {
+                        matchedStep.rating
+                    }
                     collectionDao.insertStep(
                         matchedStep.copy(
                             linkedComicId = if (isTargetStep) (localCollectionId ?: matchedStep.linkedComicId) else matchedStep.linkedComicId,
@@ -1067,7 +1091,8 @@ class BackupSyncRepository(
                             isRead = mergedRead,
                             isReading = mergedReading,
                             finishedAt = matchedStep.finishedAt ?: s.finishedAt,
-                            updatedAt = maxOf(matchedStep.updatedAt, now)
+                            updatedAt = maxOf(matchedStep.updatedAt, now),
+                            rating = mergedRating
                         )
                     )
                     matchedStep.id
@@ -1091,7 +1116,8 @@ class BackupSyncRepository(
                             isReading = if (s.isRead || (isTargetStep && payload.isFinished)) false else s.isReading,
                             finishedAt = s.finishedAt,
                             createdAt = s.createdAt.takeIf { it > 0L } ?: now,
-                            updatedAt = maxOf(s.updatedAt, now)
+                            updatedAt = maxOf(s.updatedAt, now),
+                            rating = if (isTargetStep) payload.rating.coerceIn(0, 5) else s.rating.coerceIn(0, 5)
                         )
                     )
                 }
@@ -1109,6 +1135,7 @@ class BackupSyncRepository(
                 if (step != null) {
                     val mergedRead = step.isRead || payload.isFinished
                     val mergedReading = if (mergedRead) false else (step.isReading || payload.book.currentPage > 0)
+                    val mergedRating = if (incomingProgressIsNewer) payload.rating.coerceIn(0, 5) else step.rating
                     collectionDao.insertStep(
                         step.copy(
                             currentPage = maxOf(step.currentPage, payload.book.currentPage),
@@ -1116,12 +1143,37 @@ class BackupSyncRepository(
                             isRead = mergedRead,
                             isReading = mergedReading,
                             finishedAt = step.finishedAt ?: if (mergedRead) payload.sentAtMs else null,
-                            updatedAt = now
+                            updatedAt = now,
+                            rating = mergedRating
                         )
                     )
                     linkedToGuide = true
                 }
             }
+        }
+
+        // If incoming payload carries a rating and no guide step existed yet on receiver, persist it via reading_guide_steps
+        if (localTargetStepId == null && payload.rating > 0 && incomingProgressIsNewer) {
+            val saved = collectionDao.setRatingForComicTransactional(
+                stepId = null,
+                documentUri = finalDocUri,
+                collectionComicId = localCollectionId,
+                fallbackTitle = payload.book.title.ifBlank { payload.fileName.substringBeforeLast('.') },
+                fallbackSeriesName = payload.book.manualSeriesName
+                    ?: com.example.data.library.SeriesNameParser.parse(payload.fileName).displaySeriesName,
+                fallbackIssueNumber = "",
+                fallbackPublisher = incCol?.publisher.orEmpty(),
+                fallbackCoverUrl = incCol?.coverUrl,
+                fallbackCurrentPage = payload.book.currentPage,
+                fallbackPageCount = payload.book.pageCount,
+                fallbackIsRead = payload.isFinished,
+                fallbackIsReading = !payload.isFinished && payload.book.currentPage > 0,
+                rating = payload.rating,
+                nowMs = now
+            )
+            localGuideId = saved.guideId ?: localGuideId
+            localTargetStepId = saved.stepId ?: localTargetStepId
+            linkedToGuide = localTargetStepId != null || linkedToGuide
         }
 
         // Save/refresh ComicLinkEntity connecting the new local file to its guide step & Comic Vine metadata

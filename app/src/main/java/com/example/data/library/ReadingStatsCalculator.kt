@@ -3,6 +3,8 @@ package com.example.data.library
 import androidx.compose.runtime.Immutable
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ReadingDailyStatsEntity
+import com.example.data.local.ReadingGuideEntity
+import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.local.ReadingHistoryEntity
 import com.example.model.AppLanguage
 import java.text.DateFormatSymbols
@@ -12,8 +14,39 @@ import java.util.Locale
 enum class StatsPeriodTab {
     DAY,
     WEEK,
-    MONTH
+    MONTH,
+    RATINGS
 }
+
+@Immutable
+data class RatedComicItem(
+    val stepId: Long,
+    val guideId: Long,
+    val title: String,
+    val issueNumber: String,
+    val publisher: String,
+    val rating: Int,
+    val updatedAt: Long,
+    val coverUrl: String?,
+    val localCoverPath: String?,
+    val linkedFileMissing: Boolean
+)
+
+@Immutable
+data class PublisherRatingSummary(
+    val publisher: String,
+    val averageRating: Double,
+    val ratedComicsCount: Int
+)
+
+@Immutable
+data class RatingsStatsSummary(
+    val ratedCount: Int = 0,
+    val averageRating: Double = 0.0,
+    val distribution: Map<Int, Int> = mapOf(5 to 0, 4 to 0, 3 to 0, 2 to 0, 1 to 0),
+    val lastRated: List<RatedComicItem> = emptyList(),
+    val publisherAverages: List<PublisherRatingSummary> = emptyList()
+)
 
 @Immutable
 data class DailyReadingPoint(
@@ -397,6 +430,98 @@ object ReadingStatsCalculator {
             maxDailyPages = maxDailyPages,
             hasNightReadingEvent = hasNightReadingEvent,
             distinctFinishedSeriesCount = finishedSeriesKeys.size
+        )
+    }
+
+    fun computeRatingsSummary(
+        steps: List<ReadingGuideStepEntity>,
+        guides: List<ReadingGuideEntity>,
+        books: List<ComicBookEntity>
+    ): RatingsStatsSummary {
+        val ratedSteps = steps.filter { it.rating in 1..5 }
+        if (ratedSteps.isEmpty()) {
+            return RatingsStatsSummary()
+        }
+
+        val guideById = guides.associateBy { it.id }
+        val bookByUri = books.associateBy { it.documentUri }
+
+        val counts = mutableMapOf(5 to 0, 4 to 0, 3 to 0, 2 to 0, 1 to 0)
+        var ratingSum = 0
+        for (step in ratedSteps) {
+            val r = step.rating.coerceIn(1, 5)
+            counts[r] = (counts[r] ?: 0) + 1
+            ratingSum += r
+        }
+        val avg = ratingSum.toDouble() / ratedSteps.size.toDouble()
+
+        val lastRated = ratedSteps
+            .sortedWith(
+                compareByDescending<ReadingGuideStepEntity> { it.updatedAt }
+                    .thenByDescending { it.id }
+            )
+            .take(5)
+            .map { step ->
+                val resolvedPublisher = step.publisher.trim()
+                    .ifBlank { guideById[step.guideId]?.publisher?.trim().orEmpty() }
+                val resolvedTitle = step.title.trim()
+                    .ifBlank { step.seriesName.trim().ifBlank { "Comic" } }
+                val localCover = if (!step.linkedFileMissing) {
+                    step.linkedDocumentUri?.let { uri -> bookByUri[uri]?.coverPath }
+                } else {
+                    null
+                }
+                RatedComicItem(
+                    stepId = step.id,
+                    guideId = step.guideId,
+                    title = resolvedTitle,
+                    issueNumber = step.issueNumber.trim(),
+                    publisher = resolvedPublisher,
+                    rating = step.rating.coerceIn(1, 5),
+                    updatedAt = step.updatedAt,
+                    coverUrl = step.coverUrl?.takeIf { it.isNotBlank() },
+                    localCoverPath = localCover?.takeIf { it.isNotBlank() },
+                    linkedFileMissing = step.linkedFileMissing
+                )
+            }
+
+        data class PubAcc(
+            val displayName: String,
+            var ratingSum: Int = 0,
+            var count: Int = 0
+        )
+
+        val byPublisher = LinkedHashMap<String, PubAcc>()
+        for (step in ratedSteps) {
+            val pub = step.publisher.trim()
+                .ifBlank { guideById[step.guideId]?.publisher?.trim().orEmpty() }
+            if (pub.isBlank()) continue
+            val key = pub.lowercase(Locale.ROOT)
+            val acc = byPublisher.getOrPut(key) { PubAcc(displayName = pub) }
+            acc.ratingSum += step.rating.coerceIn(1, 5)
+            acc.count += 1
+        }
+
+        val publisherAverages = byPublisher.values
+            .map { acc ->
+                PublisherRatingSummary(
+                    publisher = acc.displayName,
+                    averageRating = acc.ratingSum.toDouble() / acc.count.toDouble(),
+                    ratedComicsCount = acc.count
+                )
+            }
+            .sortedWith(
+                compareByDescending<PublisherRatingSummary> { it.averageRating }
+                    .thenByDescending { it.ratedComicsCount }
+                    .thenBy { it.publisher.lowercase(Locale.ROOT) }
+            )
+
+        return RatingsStatsSummary(
+            ratedCount = ratedSteps.size,
+            averageRating = avg,
+            distribution = counts,
+            lastRated = lastRated,
+            publisherAverages = publisherAverages
         )
     }
 
