@@ -3,6 +3,7 @@ package com.example.ui.library
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,13 +28,14 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -56,7 +58,7 @@ import com.example.model.LibraryDisplayLayout
 import java.io.File
 
 /**
- * Plain-text Expand/Collapse controls matching Reading Tracking + compact Grid/List segmented control.
+ * Loose Material 3 IconButtons for Grid/List layout and a single stateful Expand/Collapse all toggle.
  */
 @Composable
 fun LibraryExpandAndLayoutControls(
@@ -66,135 +68,75 @@ fun LibraryExpandAndLayoutControls(
     onCollapseAll: () -> Unit,
     onDisplayLayoutChange: (LibraryDisplayLayout) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    allExpanded: Boolean = false
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
-    val eInkPaper = if (isDark) Color.Black else Color.White
     val eInkInk = if (isDark) Color.White else Color.Black
+    val gridSelected = displayLayout == LibraryDisplayLayout.GRID
+    val listSelected = displayLayout == LibraryDisplayLayout.LIST
 
     Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.alpha(if (enabled) 1f else 0.38f),
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextButton(
-            onClick = onExpandAll,
+        IconButton(
+            onClick = { onDisplayLayoutChange(LibraryDisplayLayout.GRID) },
             enabled = enabled,
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = if (eInkMode) eInkInk else colorScheme.primary,
-                disabledContentColor = (if (eInkMode) eInkInk else colorScheme.onSurface).copy(alpha = 0.38f)
-            ),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("library_expand_all_button")
+            modifier = Modifier.testTag("library_view_grid_button")
         ) {
-            Text(
-                text = stringResource(R.string.action_expand),
-                maxLines = 1,
-                softWrap = false
+            Icon(
+                imageVector = Icons.Outlined.GridView,
+                contentDescription = stringResource(R.string.library_layout_grid),
+                tint = when {
+                    gridSelected && eInkMode -> eInkInk
+                    gridSelected -> colorScheme.primary
+                    eInkMode -> eInkInk.copy(alpha = 0.55f)
+                    else -> colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(22.dp)
             )
         }
 
-        TextButton(
-            onClick = onCollapseAll,
+        IconButton(
+            onClick = { onDisplayLayoutChange(LibraryDisplayLayout.LIST) },
             enabled = enabled,
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = if (eInkMode) eInkInk else colorScheme.primary,
-                disabledContentColor = (if (eInkMode) eInkInk else colorScheme.onSurface).copy(alpha = 0.38f)
-            ),
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .testTag("library_collapse_all_button")
+            modifier = Modifier.testTag("library_view_list_button")
         ) {
-            Text(
-                text = stringResource(R.string.action_collapse),
-                maxLines = 1,
-                softWrap = false
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ViewList,
+                contentDescription = stringResource(R.string.library_layout_list),
+                tint = when {
+                    listSelected && eInkMode -> eInkInk
+                    listSelected -> colorScheme.primary
+                    eInkMode -> eInkInk.copy(alpha = 0.55f)
+                    else -> colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(22.dp)
             )
         }
 
-        // Grid / List segmented compact control (~48dp height)
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (eInkMode) eInkPaper else colorScheme.surfaceContainerLow,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (eInkMode) eInkInk else colorScheme.outlineVariant
-            ),
-            modifier = Modifier
-                .height(48.dp)
-                .alpha(if (enabled) 1f else 0.38f)
+        IconButton(
+            onClick = { if (allExpanded) onCollapseAll() else onExpandAll() },
+            enabled = enabled,
+            modifier = Modifier.testTag("library_expand_collapse_toggle")
         ) {
-            Row(
-                modifier = Modifier.padding(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val gridSelected = displayLayout == LibraryDisplayLayout.GRID
-                val listSelected = displayLayout == LibraryDisplayLayout.LIST
-
-                Surface(
-                    onClick = { onDisplayLayoutChange(LibraryDisplayLayout.GRID) },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(10.dp),
-                    color = when {
-                        gridSelected && eInkMode -> eInkInk
-                        gridSelected -> colorScheme.primaryContainer
-                        else -> Color.Transparent
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("library_view_grid_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.GridView,
-                            contentDescription = stringResource(R.string.library_layout_grid),
-                            tint = when {
-                                gridSelected && eInkMode -> eInkPaper
-                                gridSelected -> colorScheme.onPrimaryContainer
-                                eInkMode -> eInkInk
-                                else -> colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { onDisplayLayoutChange(LibraryDisplayLayout.LIST) },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(10.dp),
-                    color = when {
-                        listSelected && eInkMode -> eInkInk
-                        listSelected -> colorScheme.primaryContainer
-                        else -> Color.Transparent
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("library_view_list_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ViewList,
-                            contentDescription = stringResource(R.string.library_layout_list),
-                            tint = when {
-                                listSelected && eInkMode -> eInkPaper
-                                listSelected -> colorScheme.onPrimaryContainer
-                                eInkMode -> eInkInk
-                                else -> colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
+            Icon(
+                imageVector = if (allExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
+                contentDescription = stringResource(
+                    if (allExpanded) R.string.action_collapse_all else R.string.action_expand_all
+                ),
+                tint = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
 
 /**
- * Clean Publisher group header matching Reading Guides expand/collapse aesthetic.
+ * Compact flat Publisher row with hairline divider, no card/logo/image.
  */
 @Composable
 fun LibraryPublisherHeaderRow(
@@ -209,35 +151,27 @@ fun LibraryPublisherHeaderRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
-    val eInkPaper = if (isDark) Color.Black else Color.White
     val eInkInk = if (isDark) Color.White else Color.Black
 
-    Surface(
-        onClick = onToggle,
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = if (eInkMode) eInkPaper else colorScheme.surfaceContainer,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (eInkMode) eInkInk else colorScheme.outlineVariant
-        ),
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.38f)
-            .testTag("library_publisher_header_$sectionKey")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .heightIn(min = 56.dp)
+                .clickable(enabled = enabled, onClick = onToggle)
+                .padding(horizontal = 4.dp, vertical = 8.dp)
+                .testTag("library_publisher_header_$sectionKey"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = if (eInkMode) eInkInk else colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -245,7 +179,7 @@ fun LibraryPublisherHeaderRow(
             )
             Text(
                 text = "$count",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant
             )
             Icon(
@@ -258,6 +192,10 @@ fun LibraryPublisherHeaderRow(
                 tint = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant
             )
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = if (eInkMode) eInkInk.copy(alpha = 0.4f) else colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
     }
 }
 

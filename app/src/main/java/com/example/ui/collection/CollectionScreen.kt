@@ -1,8 +1,8 @@
 package com.example.ui.collection
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,19 +38,24 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +65,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -282,46 +291,65 @@ fun CollectionScreen(
             } else {
                 state.readFilter
             }
+            val filterEyeIcon = when (activeFilter) {
+                CollectionReadFilter.HIDE_READ,
+                CollectionReadFilter.ONLY_READING -> Icons.Outlined.Visibility
+                CollectionReadFilter.ONLY_READ,
+                CollectionReadFilter.ALL -> Icons.Outlined.VisibilityOff
+            }
+            val allExpanded = remember(state.publisherTree) {
+                state.publisherTree.isNotEmpty() &&
+                    state.publisherTree.all { pub -> pub.isExpanded && pub.guideNodes.all { it.isExpanded } }
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
-                    Surface(
+                    FilterChip(
+                        selected = false,
                         onClick = { filterMenuExpanded = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, colorScheme.primary),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("collection_filter_dropdown")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        shape = CircleShape,
+                        label = {
                             Text(
                                 text = stringResource(activeFilter.labelRes),
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = filterEyeIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.KeyboardArrowDown,
                                 contentDescription = stringResource(R.string.cd_collection_change_filter),
-                                tint = colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-                    }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.Transparent,
+                            selectedContainerColor = Color.Transparent,
+                            labelColor = colorScheme.onSurface,
+                            iconColor = colorScheme.onSurfaceVariant
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = false,
+                            borderColor = colorScheme.outlineVariant,
+                            borderWidth = 1.dp
+                        ),
+                        modifier = Modifier.testTag("collection_filter_dropdown")
+                    )
                     DropdownMenu(
                         expanded = filterMenuExpanded,
                         onDismissRequest = { filterMenuExpanded = false }
@@ -357,20 +385,32 @@ fun CollectionScreen(
                     }
                 }
 
-                TextButton(
-                    onClick = onExpandAll,
-                    modifier = Modifier.testTag("collection_expand_all_button")
-                ) {
-                    Text(stringResource(R.string.action_expand))
-                }
+                Spacer(modifier = Modifier.weight(1f))
 
-                TextButton(
-                    onClick = onCollapseAll,
-                    modifier = Modifier.testTag("collection_collapse_all_button")
+                IconButton(
+                    onClick = { if (allExpanded) onCollapseAll() else onExpandAll() },
+                    modifier = Modifier.testTag("collection_expand_collapse_toggle")
                 ) {
-                    Text(stringResource(R.string.action_collapse))
+                    Icon(
+                        imageVector = if (allExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
+                        contentDescription = stringResource(
+                            if (allExpanded) R.string.action_collapse_all else R.string.action_expand_all
+                        ),
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
+
+            CollectionOverallProgressCard(
+                readCount = state.readComicsCount,
+                totalCount = state.totalComicsCount,
+                progressFraction = state.overallProgressFraction,
+                progressPercent = state.overallProgressPercent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             if (state.publisherTree.isEmpty()) {
                 Box(
@@ -398,10 +438,10 @@ fun CollectionScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 6.dp,
+                        top = 4.dp,
                         bottom = bottomContentPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { publisherNode ->
@@ -481,16 +521,144 @@ fun CollectionScreen(
 }
 
 @Composable
+private fun CollectionOverallProgressCard(
+    readCount: Int,
+    totalCount: Int,
+    progressFraction: Float,
+    progressPercent: Int,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.testTag("collection_overall_progress_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.collection_overall_progress_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.collection_overall_progress_read_pct, progressPercent),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(R.string.collection_overall_progress_chapters, readCount, totalCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { progressFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = colorScheme.primary,
+                    trackColor = colorScheme.surfaceVariant,
+                    drawStopIndicator = {},
+                    gapSize = 0.dp
+                )
+            }
+
+            Box(
+                modifier = Modifier.size(84.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val trackColor = colorScheme.surfaceVariant
+                val arcColor = colorScheme.primary
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 7.dp.toPx()
+                    val inset = strokePx / 2f
+                    val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                    val sweep = 360f * progressFraction.coerceIn(0f, 1f)
+                    if (sweep > 0f) {
+                        drawArc(
+                            color = arcColor,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "$progressPercent%",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = stringResource(R.string.collection_overall_progress_completed_short),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CollectionPublisherHeaderCard(
     publisherNode: CollectionPublisherNode,
     onToggleExpand: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onToggleExpand,
-        shape = MaterialTheme.shapes.small,
-        color = colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+    val displayPublisher = if (publisherNode.isNoPublisher) {
+        stringResource(R.string.collection_no_publisher)
+    } else {
+        publisherNode.publisherName
+    }
+    val guideCount = publisherNode.guideNodes.size
+    val guidesLabel = if (guideCount == 1) {
+        stringResource(R.string.collection_guide_one)
+    } else {
+        stringResource(R.string.collection_guide_many, guideCount)
+    }
+    val issuesLabel = if (publisherNode.totalComicsCount == 1) {
+        stringResource(R.string.collection_issue_one)
+    } else {
+        stringResource(R.string.collection_issue_many, publisherNode.totalComicsCount)
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("collection_publisher_card")
@@ -498,14 +666,11 @@ private fun CollectionPublisherHeaderCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                .heightIn(min = 64.dp)
+                .clickable(onClick = onToggleExpand)
+                .padding(start = 4.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val displayPublisher = if (publisherNode.isNoPublisher) {
-                stringResource(R.string.collection_no_publisher)
-            } else {
-                publisherNode.publisherName
-            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -513,26 +678,17 @@ private fun CollectionPublisherHeaderCard(
                 Text(
                     text = displayPublisher,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val guideCount = publisherNode.guideNodes.size
-                val guidesLabel = if (guideCount == 1) {
-                    stringResource(R.string.collection_guide_one)
-                } else {
-                    stringResource(R.string.collection_guide_many, guideCount)
-                }
-                val issuesLabel = if (publisherNode.totalComicsCount == 1) {
-                    stringResource(R.string.collection_issue_one)
-                } else {
-                    stringResource(R.string.collection_issue_many, publisherNode.totalComicsCount)
-                }
                 Text(
-                    text = stringResource(R.string.collection_publisher_summary, guidesLabel, issuesLabel),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant
+                    text = stringResource(R.string.collection_publisher_summary_compact, guidesLabel, issuesLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             IconButton(
@@ -546,10 +702,14 @@ private fun CollectionPublisherHeaderCard(
                     } else {
                         stringResource(R.string.cd_expand_publisher, displayPublisher)
                     },
-                    tint = colorScheme.primary
+                    tint = colorScheme.onSurfaceVariant
                 )
             }
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
     }
 }
 

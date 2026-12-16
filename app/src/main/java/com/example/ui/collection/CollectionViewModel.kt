@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Immutable
 data class CollectionGuideNode(
@@ -56,6 +57,10 @@ data class CollectionUiState(
     val searchQuery: String = "",
     val totalComicsCount: Int = 0,
     val readComicsCount: Int = 0,
+    val overallProgressFraction: Float = if (totalComicsCount > 0) {
+        (readComicsCount.toFloat() / totalComicsCount.toFloat()).coerceIn(0f, 1f)
+    } else 0f,
+    val overallProgressPercent: Int = (overallProgressFraction * 100f).roundToInt().coerceIn(0, 100),
     val editingComic: CollectionComicEntity? = null,
     val showAddComicDialog: Boolean = false,
     val statusMessage: String? = null
@@ -144,6 +149,10 @@ class CollectionViewModel(
             expandedGroupKeys = filters.expandedGroups
         )
         val editing = dialogs.editingId?.let { id -> comics.firstOrNull { it.id == id } }
+        val progressFraction = if (comics.isNotEmpty()) {
+            (readCount.toFloat() / comics.size.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val progressPercent = (progressFraction * 100f).roundToInt().coerceIn(0, 100)
         CollectionUiState(
             publisherTree = tree,
             readFilter = filters.readFilter,
@@ -151,6 +160,8 @@ class CollectionViewModel(
             searchQuery = filters.query,
             totalComicsCount = comics.size,
             readComicsCount = readCount,
+            overallProgressFraction = progressFraction,
+            overallProgressPercent = progressPercent,
             editingComic = editing,
             showAddComicDialog = dialogs.showAdd,
             statusMessage = dialogs.message

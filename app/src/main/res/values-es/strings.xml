@@ -1252,4 +1252,13 @@
     <string name="monthly_recap_card_achievements_desc_one">logro desbloqueado en %1$s</string>
     <string name="monthly_recap_card_achievements_desc_many">logros desbloqueados en %1$s</string>
     <string name="monthly_recap_card_achievements_none">Ninguno desbloqueado este mes</string>
+
+    <!-- Tarjetas de resumen de progreso (Seguimiento y Guías de lectura) -->
+    <string name="collection_overall_progress_title">Progreso general</string>
+    <string name="collection_overall_progress_read_pct">%1$d%% leído</string>
+    <string name="collection_overall_progress_chapters">%1$d de %2$d capítulos</string>
+    <string name="collection_overall_progress_completed_short">completado</string>
+    <string name="collection_publisher_summary_compact">%1$s, %2$s</string>
+    <string name="guides_steps_completed_summary">%1$d de %2$d pasos completados</string>
+    <string name="cd_guides_change_filter">Cambiar filtro de guías</string>
 </resources>

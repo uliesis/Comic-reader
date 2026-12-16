@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -64,9 +65,10 @@ class LibraryUiUpgradeTest {
     )
 
     @Test
-    fun libraryExpandCollapse_rendersPlainTextControlsInEnglishAndSpanish_andRespectsEnabledState() {
+    fun libraryExpandCollapse_singleStatefulToggleSwitchesActionAndRespectsEnabledState() {
         var expandedCalls = 0
         var collapsedCalls = 0
+        var allExpanded by mutableStateOf(false)
         var language by mutableStateOf(AppLanguage.ENGLISH)
         var controlsEnabled by mutableStateOf(true)
 
@@ -76,8 +78,15 @@ class LibraryUiUpgradeTest {
                     LibraryExpandAndLayoutControls(
                         displayLayout = LibraryDisplayLayout.GRID,
                         eInkMode = false,
-                        onExpandAll = { expandedCalls++ },
-                        onCollapseAll = { collapsedCalls++ },
+                        allExpanded = allExpanded,
+                        onExpandAll = {
+                            expandedCalls++
+                            allExpanded = true
+                        },
+                        onCollapseAll = {
+                            collapsedCalls++
+                            allExpanded = false
+                        },
                         onDisplayLayoutChange = {},
                         enabled = controlsEnabled
                     )
@@ -86,23 +95,25 @@ class LibraryUiUpgradeTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Expand").assertIsDisplayed()
-        composeRule.onNodeWithText("Collapse").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsEnabled().performClick()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsEnabled().performClick()
+        composeRule.onNodeWithContentDescription("Expand all").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, expandedCalls)
+        assertEquals(0, collapsedCalls)
+
+        composeRule.onNodeWithContentDescription("Collapse all").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertEquals(1, expandedCalls)
         assertEquals(1, collapsedCalls)
 
         language = AppLanguage.SPANISH
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Expandir").assertIsDisplayed()
-        composeRule.onNodeWithText("Colapsar").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Expandir todo").assertIsDisplayed()
 
         controlsEnabled = false
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsNotEnabled()
         composeRule.onNodeWithTag("library_view_grid_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("library_view_list_button").assertIsNotEnabled()
     }
@@ -287,9 +298,8 @@ class LibraryUiUpgradeTest {
         }
 
         composeRule.waitForIdle()
-        // Expand/Collapse are plain text right inside the Library filter row
-        composeRule.onNodeWithText("Expand").assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithText("Collapse").assertIsDisplayed().assertIsEnabled()
+        // Single stateful expand/collapse toggle right inside the Library filter row
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsDisplayed().assertIsEnabled()
 
         // Long-press first comic card to activate floating multi-select window
         val bookCards = composeRule.onAllNodesWithTag("comic_book_card")
@@ -303,8 +313,7 @@ class LibraryUiUpgradeTest {
         composeRule.onNodeWithTag("preferences_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("manage_folders_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("library_search_input").assertIsNotEnabled()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsNotEnabled()
         composeRule.onNodeWithTag("nav_tab_reading").assertIsNotEnabled()
 
         // Tapping second comic card toggles selection without opening it
@@ -320,7 +329,7 @@ class LibraryUiUpgradeTest {
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithTag("selection_action_bar").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("preferences_button").assertIsEnabled()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsEnabled()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsEnabled()
         composeRule.onNodeWithTag("nav_tab_reading").assertIsEnabled()
     }
 
@@ -477,8 +486,9 @@ class LibraryUiUpgradeTest {
         composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
         composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_view_grid_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_view_list_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsDisplayed()
 
         // Scroll down deeply in the grid -> all controls remain displayed
         composeRule.onNodeWithTag("library_grid_container").performScrollToIndex(20)
@@ -486,8 +496,7 @@ class LibraryUiUpgradeTest {
         composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
         composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsDisplayed()
 
         // Scroll back up -> all controls remain displayed
         composeRule.onNodeWithTag("library_grid_container").performScrollToIndex(0)
@@ -495,7 +504,6 @@ class LibraryUiUpgradeTest {
         composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("library_type_filter_dropdown").assertIsDisplayed()
         composeRule.onNodeWithTag("library_sort_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_expand_all_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_collapse_all_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_expand_collapse_toggle").assertIsDisplayed()
     }
 }

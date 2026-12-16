@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
@@ -88,6 +89,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
@@ -97,6 +99,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1961,19 +1965,34 @@ private fun LibraryHomeContent(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Filter dropdowns + Expand/Collapse + Grid/List layout controls
+                    val allLibraryGroupsExpanded = remember(
+                        state.libraryHierarchy,
+                        state.preferences.libraryDefaultExpanded
+                    ) {
+                        val pubs = state.libraryHierarchy.publisherGroups
+                        val unassigned = state.libraryHierarchy.unassignedSection
+                        if (pubs.isEmpty() && unassigned == null) {
+                            state.preferences.libraryDefaultExpanded
+                        } else {
+                            pubs.all { pub -> pub.isExpanded && pub.guideGroups.all { it.isExpanded } } &&
+                                (unassigned?.isExpanded ?: true)
+                        }
+                    }
+
+                    // Filter pill chips + loose Grid/List & single stateful Expand/Collapse toggle
                     FilterAndSortRow(
                         activeFilter = state.activeFilter,
                         sortOrder = state.sortOrder,
                         displayLayout = state.preferences.libraryDisplayLayout,
                         eInkMode = state.preferences.eInkMode,
+                        allExpanded = allLibraryGroupsExpanded,
                         onFilterChange = onFilterChange,
                         onSortOrderChange = onSortOrderChange,
                         onExpandAll = onExpandAllLibraryGroups,
                         onCollapseAll = onCollapseAllLibraryGroups,
                         onDisplayLayoutChange = onLibraryDisplayLayoutChange,
                         enabled = !anySelectionMode,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp)
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1984,7 +2003,7 @@ private fun LibraryHomeContent(
                 val listTopPadding = when {
                     isSelectionMode && state.books.isNotEmpty() -> 92.dp
                     isSeriesSelectionMode && state.books.isNotEmpty() -> 42.dp
-                    else -> 6.dp
+                    else -> 4.dp
                 }
                 val hierarchy = state.libraryHierarchy
                 val isEmptyHierarchy = hierarchy.publisherGroups.isEmpty() && hierarchy.unassignedSection == null
@@ -2008,7 +2027,7 @@ private fun LibraryHomeContent(
                                 top = listTopPadding,
                                 bottom = libraryBottomPadding
                             ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("library_list_container")
@@ -2181,7 +2200,7 @@ private fun LibraryHomeContent(
                                     bottom = libraryBottomPadding
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("library_grid_container")
@@ -2812,6 +2831,7 @@ private fun FilterAndSortRow(
     sortOrder: LibrarySortOrder,
     displayLayout: com.example.model.LibraryDisplayLayout,
     eInkMode: Boolean,
+    allExpanded: Boolean,
     onFilterChange: (LibraryFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
     onExpandAll: () -> Unit,
@@ -2821,6 +2841,8 @@ private fun FilterAndSortRow(
     enabled: Boolean = true
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val eInkInk = if (isDark) Color.White else Color.Black
     var typeMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val typeOptions = remember { listOf(LibraryFilter.ALL, LibraryFilter.MANGA, LibraryFilter.COMICS) }
@@ -2837,136 +2859,168 @@ private fun FilterAndSortRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .horizontalScroll(rememberScrollState()),
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Dropdown All - Manga - Comics
-        Box {
-            Surface(
-                shape = CircleShape,
-                color = if (typeFilterActive) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (typeFilterActive) colorScheme.primary else colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled) { typeMenuExpanded = true }
-                    .testTag("library_type_filter_dropdown")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Outlined M3 pill chip: All - Manga - Comics
+            Box {
+                FilterChip(
+                    selected = typeFilterActive,
+                    onClick = { typeMenuExpanded = true },
+                    enabled = enabled,
+                    shape = CircleShape,
+                    label = {
+                        Text(
+                            text = activeTypeLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (typeFilterActive) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.FilterList,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_filter_comic_type),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Transparent,
+                        selectedContainerColor = Color.Transparent,
+                        labelColor = if (eInkMode) eInkInk else colorScheme.onSurface,
+                        selectedLabelColor = if (eInkMode) eInkInk else colorScheme.primary,
+                        iconColor = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                        selectedLeadingIconColor = if (eInkMode) eInkInk else colorScheme.primary,
+                        selectedTrailingIconColor = if (eInkMode) eInkInk else colorScheme.primary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = enabled,
+                        selected = typeFilterActive,
+                        borderColor = if (eInkMode) eInkInk else colorScheme.outlineVariant,
+                        selectedBorderColor = if (eInkMode) eInkInk else colorScheme.primary,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.dp
+                    ),
+                    modifier = Modifier.testTag("library_type_filter_dropdown")
+                )
+
+                DropdownMenu(
+                    expanded = typeMenuExpanded,
+                    onDismissRequest = { typeMenuExpanded = false }
                 ) {
-                    Text(
-                        text = activeTypeLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (typeFilterActive) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (typeFilterActive) colorScheme.onPrimaryContainer else colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_filter_comic_type),
-                        tint = if (typeFilterActive) colorScheme.onPrimaryContainer else colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    ProvideAppLocale {
+                        typeOptions.forEach { option ->
+                            val isSelected = option == activeFilter
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(option.labelRes),
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    onFilterChange(option)
+                                    typeMenuExpanded = false
+                                },
+                                modifier = Modifier.testTag("filter_${option.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
 
-            DropdownMenu(
-                expanded = typeMenuExpanded,
-                onDismissRequest = { typeMenuExpanded = false }
-            ) {
-                ProvideAppLocale {
-                    typeOptions.forEach { option ->
-                        val isSelected = option == activeFilter
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(option.labelRes),
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) colorScheme.primary else colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                onFilterChange(option)
-                                typeMenuExpanded = false
-                            },
-                            modifier = Modifier.testTag("filter_${option.name.lowercase()}")
+            // Outlined M3 pill chip: Title / Recent
+            Box {
+                FilterChip(
+                    selected = false,
+                    onClick = { sortMenuExpanded = true },
+                    enabled = enabled,
+                    shape = CircleShape,
+                    label = {
+                        Text(
+                            text = stringResource(sortOrder.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
                         )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.SwapVert,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_sort_order),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color.Transparent,
+                        selectedContainerColor = Color.Transparent,
+                        labelColor = if (eInkMode) eInkInk else colorScheme.onSurface,
+                        iconColor = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = enabled,
+                        selected = false,
+                        borderColor = if (eInkMode) eInkInk else colorScheme.outlineVariant,
+                        borderWidth = 1.dp
+                    ),
+                    modifier = Modifier.testTag("library_sort_button")
+                )
+
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false }
+                ) {
+                    ProvideAppLocale {
+                        LibrarySortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(order.labelRes),
+                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (order == sortOrder) colorScheme.primary else colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    onSortOrderChange(order)
+                                    sortMenuExpanded = false
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Dropdown Title / Recent
-        Box {
-            Surface(
-                shape = CircleShape,
-                color = colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, colorScheme.outlineVariant),
-                modifier = Modifier
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled) { sortMenuExpanded = true }
-                    .testTag("library_sort_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = stringResource(sortOrder.labelRes),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_sort_order),
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            DropdownMenu(
-                expanded = sortMenuExpanded,
-                onDismissRequest = { sortMenuExpanded = false }
-            ) {
-                ProvideAppLocale {
-                    LibrarySortOrder.entries.forEach { order ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(order.labelRes),
-                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (order == sortOrder) colorScheme.primary else colorScheme.onSurface
-                                )
-                            },
-                            onClick = {
-                                onSortOrderChange(order)
-                                sortMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Expand / Collapse all & Grid / List view options right next to filters
+        // Loose Grid/List icons + single stateful Expand/Collapse toggle pinned to right
         LibraryExpandAndLayoutControls(
             displayLayout = displayLayout,
             eInkMode = eInkMode,
+            allExpanded = allExpanded,
             onExpandAll = onExpandAll,
             onCollapseAll = onCollapseAll,
             onDisplayLayoutChange = onDisplayLayoutChange,

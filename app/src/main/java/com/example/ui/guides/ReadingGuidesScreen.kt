@@ -2,7 +2,6 @@ package com.example.ui.guides
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,15 +27,25 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -188,56 +198,128 @@ fun ReadingGuidesScreen(
                 }
             }
 
-            // Single filter bar: Unread / Show read / Show all + expand/collapse controls
+            var filterMenuExpanded by remember { mutableStateOf(false) }
+            val filterEyeIcon = when (state.stepsFilter) {
+                GuideStepsFilter.UNREAD -> Icons.Outlined.Visibility
+                GuideStepsFilter.READ,
+                GuideStepsFilter.ALL -> Icons.Outlined.VisibilityOff
+            }
+            val allExpanded = remember(state.publisherTree) {
+                state.publisherTree.isNotEmpty() &&
+                    state.publisherTree.all { pub -> pub.isExpanded && pub.guides.all { it.isExpanded } }
+            }
+
+            // Single filter pill chip dropdown + stateful expand/collapse toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GuideStepsFilter.entries.forEach { sf ->
-                    val selected = state.stepsFilter == sf
-                    Surface(
+                Box {
+                    FilterChip(
+                        selected = false,
+                        onClick = { filterMenuExpanded = true },
                         shape = CircleShape,
-                        color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) colorScheme.primary else colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(CircleShape)
-                            .clickable { onStepsFilterChange(sf) }
-                            .testTag("guides_steps_filter_${sf.name.lowercase()}")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
+                        label = {
                             Text(
-                                text = stringResource(sf.labelRes),
+                                text = stringResource(state.stepsFilter.labelRes),
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = filterEyeIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.cd_guides_change_filter),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.Transparent,
+                            selectedContainerColor = Color.Transparent,
+                            labelColor = colorScheme.onSurface,
+                            iconColor = colorScheme.onSurfaceVariant
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = false,
+                            borderColor = colorScheme.outlineVariant,
+                            borderWidth = 1.dp
+                        ),
+                        modifier = Modifier.testTag("guides_filter_dropdown")
+                    )
+
+                    DropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false }
+                    ) {
+                        ProvideAppLocale {
+                            GuideStepsFilter.entries.forEach { sf ->
+                                val selected = state.stepsFilter == sf
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(sf.labelRes),
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        filterMenuExpanded = false
+                                        onStepsFilterChange(sf)
+                                    },
+                                    modifier = Modifier.testTag("guides_steps_filter_${sf.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
-                TextButton(
-                    onClick = onExpandAll,
-                    modifier = Modifier.testTag("guides_expand_all_button")
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                IconButton(
+                    onClick = { if (allExpanded) onCollapseAll() else onExpandAll() },
+                    modifier = Modifier.testTag("guides_expand_collapse_toggle")
                 ) {
-                    Text(stringResource(R.string.action_expand))
-                }
-                TextButton(
-                    onClick = onCollapseAll,
-                    modifier = Modifier.testTag("guides_collapse_all_button")
-                ) {
-                    Text(stringResource(R.string.action_collapse))
+                    Icon(
+                        imageVector = if (allExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
+                        contentDescription = stringResource(
+                            if (allExpanded) R.string.action_collapse_all else R.string.action_expand_all
+                        ),
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
+
+            GuidesStepsProgressBar(
+                completedSteps = state.completedStepsCount,
+                totalSteps = state.totalStepsCount,
+                progressFraction = state.stepsProgressFraction,
+                progressPercent = state.stepsProgressPercent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
 
             if (state.publisherTree.isEmpty()) {
                 Box(
@@ -263,10 +345,10 @@ fun ReadingGuidesScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 8.dp,
+                        top = 4.dp,
                         bottom = 32.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     state.publisherTree.forEach { pubNode ->
@@ -276,11 +358,7 @@ fun ReadingGuidesScreen(
                             } else {
                                 pubNode.publisherName
                             }
-                            Surface(
-                                onClick = { onTogglePublisherExpanded(pubNode.publisherKey) },
-                                shape = MaterialTheme.shapes.small,
-                                color = colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("guides_publisher_card")
@@ -288,7 +366,9 @@ fun ReadingGuidesScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        .heightIn(min = 56.dp)
+                                        .clickable { onTogglePublisherExpanded(pubNode.publisherKey) }
+                                        .padding(start = 4.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(
@@ -298,7 +378,7 @@ fun ReadingGuidesScreen(
                                         Text(
                                             text = displayPublisher,
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -309,8 +389,10 @@ fun ReadingGuidesScreen(
                                             } else {
                                                 stringResource(R.string.collection_guide_many, pubNode.guides.size)
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colorScheme.onSurfaceVariant
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     IconButton(
@@ -334,10 +416,14 @@ fun ReadingGuidesScreen(
                                             } else {
                                                 stringResource(R.string.cd_expand_publisher, displayPublisher)
                                             },
-                                            tint = colorScheme.primary
+                                            tint = colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                )
                             }
                         }
 
@@ -502,6 +588,64 @@ fun ReadingGuidesScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun GuidesStepsProgressBar(
+    completedSteps: Int,
+    totalSteps: Int,
+    progressFraction: Float,
+    progressPercent: Int,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.testTag("guides_steps_progress_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.guides_steps_completed_summary, completedSteps, totalSteps),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "$progressPercent%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.primary,
+                    maxLines = 1
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progressFraction.coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+                color = colorScheme.primary,
+                trackColor = colorScheme.surfaceVariant,
+                drawStopIndicator = {},
+                gapSize = 0.dp
+            )
+        }
     }
 }
 

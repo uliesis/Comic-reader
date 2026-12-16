@@ -290,29 +290,30 @@ class CollectionAndGuidesTest {
             seriesName = "Saga"
         )
 
-        // 1. Guides collapsed by default; publisher collapsible too
+        // 1. Both publishers and guides start collapsed by default; publisher expands when toggled
         val guides0 = db.collectionDao().observeAllGuides().first()
         val steps0 = db.collectionDao().observeAllGuideSteps().first()
         val (treeCollapsed, _) = ReadingGuidesViewModel.buildGuidesTree(
             guides = guides0,
             steps = steps0,
             stepsFilter = GuideStepsFilter.UNREAD,
-            collapsedPublisherKeys = emptySet(),
+            expandedPublisherKeys = emptySet(),
             expandedGuideIds = emptySet(),
             guidesShowingReadSteps = emptySet()
         )
-        assertTrue(treeCollapsed.first().isExpanded)
+        assertFalse(treeCollapsed.first().isExpanded)
         assertFalse(treeCollapsed.first().guides.first().isExpanded)
 
-        val (pubCollapsedTree, _) = ReadingGuidesViewModel.buildGuidesTree(
+        val (pubExpandedTree, _) = ReadingGuidesViewModel.buildGuidesTree(
             guides = guides0,
             steps = steps0,
             stepsFilter = GuideStepsFilter.UNREAD,
-            collapsedPublisherKeys = setOf("image comics"),
+            expandedPublisherKeys = setOf("image comics"),
             expandedGuideIds = emptySet(),
             guidesShowingReadSteps = emptySet()
         )
-        assertFalse(pubCollapsedTree.first().isExpanded)
+        assertTrue(pubExpandedTree.first().isExpanded)
+        assertFalse(pubExpandedTree.first().guides.first().isExpanded)
 
         // 2. "Marcar como leyendo" on unlinked step creates comic in LEYENDO without touching isRead
         repo.toggleStepReading(step1Id, markAsReading = true)

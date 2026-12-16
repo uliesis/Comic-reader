@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Immutable
 data class ReadingGuideNode(
@@ -60,6 +61,12 @@ data class ReadingGuidesUiState(
     val stepsFilter: GuideStepsFilter = GuideStepsFilter.UNREAD,
     val totalGuidesCount: Int = 0,
     val completedGuidesCount: Int = 0,
+    val totalStepsCount: Int = 0,
+    val completedStepsCount: Int = 0,
+    val stepsProgressFraction: Float = if (totalStepsCount > 0) {
+        (completedStepsCount.toFloat() / totalStepsCount.toFloat()).coerceIn(0f, 1f)
+    } else 0f,
+    val stepsProgressPercent: Int = (stepsProgressFraction * 100f).roundToInt().coerceIn(0, 100),
     val collectionComics: List<CollectionComicEntity> = emptyList(),
     val editingComic: CollectionComicEntity? = null,
     val showCreateGuideDialog: Boolean = false,
@@ -83,8 +90,8 @@ class ReadingGuidesViewModel(
 
     private val libraryDao = AppDatabase.getInstance(application).libraryDao()
     private val stepsFilter = MutableStateFlow(GuideStepsFilter.UNREAD)
-    // Guides are collapsed by default; editorials can also be collapsed/expanded
-    private val collapsedPublisherKeys = MutableStateFlow<Set<String>>(emptySet())
+    // All publishers and reading guides start collapsed by default
+    private val expandedPublisherKeys = MutableStateFlow<Set<String>>(emptySet())
     private val expandedGuideIds = MutableStateFlow<Set<Long>>(emptySet())
     private val guidesShowingReadSteps = MutableStateFlow<Set<Long>>(emptySet())
     private val editingComicId = MutableStateFlow<Long?>(null)
@@ -98,20 +105,20 @@ class ReadingGuidesViewModel(
 
     private data class GuideControls(
         val stepsFilter: GuideStepsFilter,
-        val collapsedPublishers: Set<String>,
+        val expandedPublishers: Set<String>,
         val expandedIds: Set<Long>,
         val perGuideShowRead: Set<Long>
     )
 
     private val filterControlsFlow = combine(
         stepsFilter,
-        collapsedPublisherKeys,
+        expandedPublisherKeys,
         expandedGuideIds,
         guidesShowingReadSteps
-    ) { sf, collapsedPubs, exp, showRead ->
+    ) { sf, expandedPubs, exp, showRead ->
         GuideControls(
             stepsFilter = sf,
-            collapsedPublishers = collapsedPubs,
+            expandedPublishers = expandedPubs,
             expandedIds = exp,
             perGuideShowRead = showRead
         )
@@ -167,10 +174,19 @@ class ReadingGuidesViewModel(
             guides = guides,
             steps = steps,
             stepsFilter = controls.stepsFilter,
-            collapsedPublisherKeys = controls.collapsedPublishers,
+            expandedPublisherKeys = controls.expandedPublishers,
             expandedGuideIds = controls.expandedIds,
             guidesShowingReadSteps = controls.perGuideShowRead
         )
+
+        val validGuideIds = guides.mapTo(HashSet()) { it.id }
+        val validSteps = steps.filter { it.guideId in validGuideIds }
+        val totalStepsCount = validSteps.size
+        val completedStepsCount = validSteps.count { it.isRead }
+        val stepsProgressFraction = if (totalStepsCount > 0) {
+            (completedStepsCount.toFloat() / totalStepsCount.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        val stepsProgressPercent = (stepsProgressFraction * 100f).roundToInt().coerceIn(0, 100)
 
         val editingComic = dialogs.editId?.let { id -> comics.firstOrNull { it.id == id } }
         val renamingGuide = dialogs.renameGuideId?.let { id -> guides.firstOrNull { it.id == id } }
@@ -181,6 +197,10 @@ class ReadingGuidesViewModel(
             stepsFilter = controls.stepsFilter,
             totalGuidesCount = guides.size,
             completedGuidesCount = treeResult.second,
+            totalStepsCount = totalStepsCount,
+            completedStepsCount = completedStepsCount,
+            stepsProgressFraction = stepsProgressFraction,
+            stepsProgressPercent = stepsProgressPercent,
             collectionComics = comics,
             editingComic = editingComic,
             showCreateGuideDialog = dialogs.showCreate,
@@ -202,7 +222,7 @@ class ReadingGuidesViewModel(
     }
 
     fun togglePublisherExpanded(publisherKey: String) {
-        collapsedPublisherKeys.update { current ->
+        expandedPublisherKeys.update { current ->
             if (publisherKey in current) current - publisherKey else current + publisherKey
         }
     }
@@ -214,18 +234,16 @@ class ReadingGuidesViewModel(
     }
 
     fun expandAllGuides() {
-        collapsedPublisherKeys.value = emptySet()
-        val visibleIds = uiState.value.publisherTree
+        val tree = uiState.value.publisherTree
+        expandedPublisherKeys.value = tree.mapTo(LinkedHashSet()) { it.publisherKey }
+        expandedGuideIds.value = tree
             .flatMap { it.guides }
             .mapTo(LinkedHashSet()) { it.guide.id }
-        expandedGuideIds.value = visibleIds
     }
 
     fun collapseAllGuides() {
+        expandedPublisherKeys.value = emptySet()
         expandedGuideIds.value = emptySet()
-        val visiblePubs = uiState.value.publisherTree
-            .mapTo(LinkedHashSet()) { it.publisherKey }
-        collapsedPublisherKeys.value = visiblePubs
     }
 
     fun toggleShowReadStepsForGuide(guideId: Long) {
@@ -319,7 +337,7 @@ class ReadingGuidesViewModel(
             val id = repository.createManualGuide(name = name, publisher = publisher, seriesName = seriesName)
             val trimmedPub = publisher.trim()
             val pubKey = if (trimmedPub.isBlank()) NO_PUBLISHER_KEY else trimmedPub.lowercase()
-            collapsedPublisherKeys.update { it - pubKey }
+            expandedPublisherKeys.update { it + pubKey }
             showCreateGuideDialog.value = false
             expandedGuideIds.update { it + id }
             statusMessage.value = str(R.string.msg_guide_created)
@@ -398,10 +416,10 @@ class ReadingGuidesViewModel(
             )
             if (updated) {
                 val newKey = cleanNew.lowercase()
-                collapsedPublisherKeys.update { current ->
+                expandedPublisherKeys.update { current ->
                     val next = current.toMutableSet()
-                    val wasCollapsed = next.remove(target.publisherKey)
-                    if (wasCollapsed) next.add(newKey) else next.remove(newKey)
+                    val wasExpanded = next.remove(target.publisherKey)
+                    if (wasExpanded) next.add(newKey)
                     next
                 }
                 renamingPublisherTarget.value = null
@@ -453,7 +471,7 @@ class ReadingGuidesViewModel(
             guides: List<ReadingGuideEntity>,
             steps: List<ReadingGuideStepEntity>,
             stepsFilter: GuideStepsFilter,
-            collapsedPublisherKeys: Set<String> = emptySet(),
+            expandedPublisherKeys: Set<String> = emptySet(),
             expandedGuideIds: Set<Long> = emptySet(),
             guidesShowingReadSteps: Set<Long> = emptySet()
         ): Pair<List<ReadingGuidePublisherNode>, Int> {
@@ -519,7 +537,7 @@ class ReadingGuidesViewModel(
                         guides = list.sortedWith { a, b ->
                             NaturalOrderComparator.compare(a.guide.name, b.guide.name)
                         },
-                        isExpanded = pubKey !in collapsedPublisherKeys,
+                        isExpanded = pubKey in expandedPublisherKeys,
                         isNoPublisher = pubKey == NO_PUBLISHER_KEY
                     )
                 }

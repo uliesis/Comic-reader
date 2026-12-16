@@ -494,11 +494,10 @@ class AppLocalizationTest {
         composeRule.onNodeWithText("Mostrar todos").assertDoesNotExist()
         composeRule.onNodeWithText("Solo leyendo").assertDoesNotExist()
 
-        // Verify Expand / Collapse text controls are also rendered in English
-        composeRule.onNodeWithTag("collection_expand_all_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("collection_collapse_all_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Expand").assertIsDisplayed()
-        composeRule.onNodeWithText("Collapse").assertIsDisplayed()
+        // Verify single stateful expand/collapse toggle and Overall progress card in English
+        composeRule.onNodeWithTag("collection_expand_collapse_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_overall_progress_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Overall progress").assertIsDisplayed()
     }
 
     @Test

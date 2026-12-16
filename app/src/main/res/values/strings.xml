@@ -1252,4 +1252,13 @@
     <string name="monthly_recap_card_achievements_desc_one">achievement unlocked in %1$s</string>
     <string name="monthly_recap_card_achievements_desc_many">achievements unlocked in %1$s</string>
     <string name="monthly_recap_card_achievements_none">None unlocked this month</string>
+
+    <!-- Progress summary cards (Reading Tracker & Reading Guides) -->
+    <string name="collection_overall_progress_title">Overall progress</string>
+    <string name="collection_overall_progress_read_pct">%1$d%% read</string>
+    <string name="collection_overall_progress_chapters">%1$d of %2$d chapters</string>
+    <string name="collection_overall_progress_completed_short">completed</string>
+    <string name="collection_publisher_summary_compact">%1$s, %2$s</string>
+    <string name="guides_steps_completed_summary">%1$d of %2$d steps completed</string>
+    <string name="cd_guides_change_filter">Change guides filter</string>
 </resources>
