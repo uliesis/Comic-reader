@@ -50,7 +50,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
@@ -121,7 +120,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import com.example.data.vision.DetectedBubble
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
@@ -174,7 +172,6 @@ fun ReaderScreen(
     onGetCachedPageThumbnail: (Int) -> Bitmap?,
     onLoadPageThumbnail: suspend (Int) -> Bitmap?,
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
-    onDetectBubblesForPage: (suspend (Int, Bitmap) -> List<DetectedBubble>)? = null,
     onToggleGuidedMode: () -> Unit,
     onClearDirectionToast: () -> Unit,
     onEnterPanelEditMode: () -> Unit,
@@ -443,8 +440,6 @@ fun ReaderScreen(
                     pageZoomStates = pageZoomStates,
                     onPageZoomStateChange = onPageZoomStateChange,
                     onEnsurePageBitmapReady = onEnsurePageBitmapReady,
-                    pageBubbles = state.pageBubbles,
-                    onDetectBubblesForPage = onDetectBubblesForPage,
                     onStepNext = onStepNext,
                     onStepPrev = onStepPrev,
                     onPageNext = onPageNext,
@@ -627,68 +622,49 @@ fun ReaderScreen(
                         }
                     }
 
-                    // Compact quick-mode & reading direction strips
-                    Column(
+                    // Compact quick-mode & reading direction strip
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ReaderQuickToggleChip(
-                                selected = state.readingMode == ReadingMode.FULL_PAGE,
-                                label = stringResource(ReadingMode.FULL_PAGE.shortLabelRes),
-                                icon = Icons.Outlined.FitScreen,
-                                onClick = { onReadingModeChange(ReadingMode.FULL_PAGE) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("reader_mode_full_button")
-                            )
-                            ReaderQuickToggleChip(
-                                selected = state.readingMode == ReadingMode.BUBBLE_ZOOM,
-                                label = stringResource(ReadingMode.BUBBLE_ZOOM.labelRes),
-                                icon = Icons.Outlined.ChatBubbleOutline,
-                                onClick = { onReadingModeChange(ReadingMode.BUBBLE_ZOOM) },
-                                modifier = Modifier
-                                    .weight(1.1f)
-                                    .testTag("reader_mode_bubble_button")
-                            )
-                            ReaderQuickToggleChip(
-                                selected = state.readingMode == ReadingMode.PANEL_BY_PANEL,
-                                label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
-                                icon = Icons.Outlined.ViewCarousel,
-                                onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("reader_mode_panel_button")
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ReaderQuickToggleChip(
-                                selected = state.comicType == ComicType.COMIC,
-                                label = "${stringResource(R.string.type_comic_short)} ${ComicType.COMIC.readingDirection.arrowLabel}",
-                                icon = Icons.Outlined.MenuBook,
-                                onClick = { onComicTypeChange(ComicType.COMIC) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("reader_type_comic_button")
-                            )
-                            ReaderQuickToggleChip(
-                                selected = state.comicType == ComicType.MANGA,
-                                label = "${stringResource(R.string.type_manga_short)} ${ComicType.MANGA.readingDirection.arrowLabel}",
-                                icon = Icons.Outlined.AutoStories,
-                                onClick = { onComicTypeChange(ComicType.MANGA) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("reader_type_manga_button")
-                            )
-                        }
+                        ReaderQuickToggleChip(
+                            selected = state.readingMode == ReadingMode.FULL_PAGE,
+                            label = stringResource(ReadingMode.FULL_PAGE.shortLabelRes),
+                            icon = Icons.Outlined.FitScreen,
+                            onClick = { onReadingModeChange(ReadingMode.FULL_PAGE) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reader_mode_full_button")
+                        )
+                        ReaderQuickToggleChip(
+                            selected = state.readingMode == ReadingMode.PANEL_BY_PANEL,
+                            label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
+                            icon = Icons.Outlined.ViewCarousel,
+                            onClick = { onReadingModeChange(ReadingMode.PANEL_BY_PANEL) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reader_mode_panel_button")
+                        )
+                        ReaderQuickToggleChip(
+                            selected = state.comicType == ComicType.COMIC,
+                            label = "${stringResource(R.string.type_comic_short)} ${ComicType.COMIC.readingDirection.arrowLabel}",
+                            icon = Icons.Outlined.MenuBook,
+                            onClick = { onComicTypeChange(ComicType.COMIC) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reader_type_comic_button")
+                        )
+                        ReaderQuickToggleChip(
+                            selected = state.comicType == ComicType.MANGA,
+                            label = "${stringResource(R.string.type_manga_short)} ${ComicType.MANGA.readingDirection.arrowLabel}",
+                            icon = Icons.Outlined.AutoStories,
+                            onClick = { onComicTypeChange(ComicType.MANGA) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reader_type_manga_button")
+                        )
                     }
                 }
             }
@@ -1395,7 +1371,6 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
     }
     return when (state.readingMode) {
         ReadingMode.FULL_PAGE -> stringResource(R.string.reader_status_full, pagePart)
-        ReadingMode.BUBBLE_ZOOM -> stringResource(R.string.reader_status_bubble, pagePart)
         ReadingMode.PANEL_BY_PANEL -> {
             val pStep = state.analysis?.panelSteps?.getOrNull(state.currentStepIndex)
             val panelCount = state.analysis?.panels?.size ?: 1

@@ -64,7 +64,6 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Coffee
@@ -3404,7 +3403,7 @@ private fun QuickDefaultsStrip(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ModePillButton(
                     selected = defaultMode == ReadingMode.FULL_PAGE,
@@ -3412,17 +3411,8 @@ private fun QuickDefaultsStrip(
                     icon = Icons.Outlined.FitScreen,
                     onClick = { onModeChange(ReadingMode.FULL_PAGE) },
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(1f)
                         .testTag("quick_mode_full")
-                )
-                ModePillButton(
-                    selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
-                    label = stringResource(ReadingMode.BUBBLE_ZOOM.shortLabelRes),
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .testTag("quick_mode_bubble")
                 )
                 ModePillButton(
                     selected = defaultMode == ReadingMode.PANEL_BY_PANEL,
@@ -3430,7 +3420,7 @@ private fun QuickDefaultsStrip(
                     icon = Icons.Outlined.ViewCarousel,
                     onClick = { onModeChange(ReadingMode.PANEL_BY_PANEL) },
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1f)
                         .testTag("quick_mode_panel")
                 )
             }

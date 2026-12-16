@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BrightnessAuto
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Coffee
@@ -422,39 +421,23 @@ fun ReadingModeSelectorBlock(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.FULL_PAGE,
                 title = stringResource(R.string.mode_full_page),
                 subtitle = stringResource(R.string.mode_full_page_subtitle),
                 icon = Icons.Outlined.FitScreen,
-                compactHorizontal = true,
-                maxTitleLines = 2,
                 onClick = { onSelectMode(ReadingMode.FULL_PAGE) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("mode_full_page_option")
             )
             CompactSegmentedChoice(
-                selected = selectedMode == ReadingMode.BUBBLE_ZOOM,
-                title = stringResource(R.string.mode_bubble_zoom),
-                subtitle = stringResource(R.string.mode_bubble_zoom_subtitle),
-                icon = Icons.Outlined.ChatBubbleOutline,
-                compactHorizontal = true,
-                maxTitleLines = 2,
-                onClick = { onSelectMode(ReadingMode.BUBBLE_ZOOM) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("mode_bubble_zoom_option")
-            )
-            CompactSegmentedChoice(
                 selected = selectedMode == ReadingMode.PANEL_BY_PANEL,
                 title = stringResource(R.string.mode_panel_by_panel),
                 subtitle = stringResource(R.string.mode_guided_view),
                 icon = Icons.Outlined.ViewCarousel,
-                compactHorizontal = true,
-                maxTitleLines = 2,
                 onClick = { onSelectMode(ReadingMode.PANEL_BY_PANEL) },
                 modifier = Modifier
                     .weight(1f)
@@ -511,9 +494,7 @@ private fun CompactSegmentedChoice(
     subtitle: String? = null,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    compactHorizontal: Boolean = false,
-    maxTitleLines: Int = 1
+    modifier: Modifier = Modifier
 ) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primaryContainer
@@ -541,7 +522,7 @@ private fun CompactSegmentedChoice(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (compactHorizontal) 6.dp else 10.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -550,19 +531,19 @@ private fun CompactSegmentedChoice(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(if (compactHorizontal) 15.dp else 16.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(if (compactHorizontal) 4.dp else 6.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
             Column(
                 horizontalAlignment = if (icon != null) Alignment.Start else Alignment.CenterHorizontally
             ) {
                 Text(
                     text = title,
-                    style = if (compactHorizontal) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = contentColor,
-                    maxLines = maxTitleLines,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!subtitle.isNullOrBlank()) {
