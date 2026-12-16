@@ -1,6 +1,7 @@
 package com.example.ui.reader
 
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -75,6 +76,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.vision.BubbleZoomDetector
+import com.example.data.vision.DetectedBubble
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
@@ -190,6 +193,8 @@ fun ReaderViewport(
     pageZoomStates: Map<Int, ZoomState>? = null,
     onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
+    pageBubbles: Map<Int, List<DetectedBubble>> = emptyMap(),
+    onDetectBubblesForPage: (suspend (Int, Bitmap) -> List<DetectedBubble>)? = null,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
     onPageNext: () -> Unit = {},
@@ -259,9 +264,22 @@ fun ReaderViewport(
     var pendingDoubleTapZoom by remember(currentPage) { mutableStateOf<Pair<Int, Offset>?>(null) }
     var cacheReadyTick by remember { mutableIntStateOf(0) }
 
+    val fallbackBubbleDetector = remember(comicId) { BubbleZoomDetector() }
+    var activeBubblePopup by remember { mutableStateOf<ActiveBubblePopup?>(null) }
+    var bubblePopupVisible by remember { mutableStateOf(false) }
+    var bubbleDetectLookupJob by remember { mutableStateOf<Job?>(null) }
+    val closeBubbleContentDescription = stringResource(R.string.cd_bubble_zoom_close)
+
     LaunchedEffect(currentPage) {
         fullPageZoomAnimJob?.cancel()
         fullPageZoomAnimJob = null
+    }
+
+    LaunchedEffect(currentPage, readingMode, isTwoPageSpreadActive, activeSpread, fullPageFitMode, isFullPagePeek) {
+        bubbleDetectLookupJob?.cancel()
+        bubbleDetectLookupJob = null
+        bubblePopupVisible = false
+        activeBubblePopup = null
     }
 
     // Scroll offset at 1.0x for Fit Width / Fit Height modes (independent of double-tap zoom)
@@ -428,7 +446,9 @@ fun ReaderViewport(
         panelHasManualPan = false
     }
 
-    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE || isFullPagePeek
+    val isNormalFullPageMode = readingMode == ReadingMode.FULL_PAGE ||
+        readingMode == ReadingMode.BUBBLE_ZOOM ||
+        isFullPagePeek
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -438,11 +458,12 @@ fun ReaderViewport(
             onViewportSizeChanged(boxW.roundToInt(), boxH.roundToInt())
         }
 
-        // High-res decode is requested ONLY for Panel-by-Panel guided mode.
-        // In Full Page mode, zoom reuses the already-cached page bitmap without reloading from disk.
-        val isGuidedModeActive = readingMode == ReadingMode.PANEL_BY_PANEL && !isFullPagePeek
-        LaunchedEffect(currentPage, isGuidedModeActive) {
-            if (isGuidedModeActive) {
+        // High-res decode is requested for Panel-by-Panel and Bubble Zoom modes.
+        // In plain Full Page mode, zoom reuses the already-cached page bitmap without reloading from disk.
+        val needsHighResPage = (readingMode == ReadingMode.PANEL_BY_PANEL || readingMode == ReadingMode.BUBBLE_ZOOM) &&
+            !isFullPagePeek
+        LaunchedEffect(currentPage, needsHighResPage) {
+            if (needsHighResPage) {
                 onRequestHighRes()
             }
         }
@@ -471,7 +492,7 @@ fun ReaderViewport(
         val isWideSpread = isTwoPageSpreadActive && (spreadSlot?.isWideSinglePage == true || currentBitmapIsWide)
         val applyPreDoublePairRule = showTwoPageSlots &&
             !isWideSpread &&
-            readingMode == ReadingMode.FULL_PAGE &&
+            (readingMode == ReadingMode.FULL_PAGE || readingMode == ReadingMode.BUBBLE_ZOOM) &&
             spreadSlot?.isPrecedingWideDoublePage == true
         val showFillerOnLeft = applyPreDoublePairRule && alwaysShowInPairs && spreadSlot?.hasFillerOnLeft == true
         val showFillerOnRight = applyPreDoublePairRule && alwaysShowInPairs && spreadSlot?.hasFillerOnRight == true
@@ -548,6 +569,91 @@ fun ReaderViewport(
             fitScrollTy = defaultManualTy
         }
 
+        val displayedPageSlots: List<DisplayedPageSlot> = remember(
+            isDualBitmapSpread,
+            spreadSlot,
+            currentPage,
+            activeBitmap,
+            imageBitmap,
+            validSecondaryBitmap,
+            leftSpreadImage,
+            rightSpreadImage,
+            baseLeft,
+            baseTop,
+            fittedW,
+            fittedH,
+            fitScrollTx,
+            fitScrollTy
+        ) {
+            val dstLeft = baseLeft + fitScrollTx
+            val dstTop = baseTop + fitScrollTy
+            val dstW = fittedW
+            val dstH = fittedH
+            if (isDualBitmapSpread && spreadSlot != null) {
+                val halfW = dstW * 0.5f
+                val spineX = dstLeft + halfW
+                buildList {
+                    val leftIdx = spreadSlot.leftPageIndex
+                    if (leftIdx != null && leftSpreadImage != null) {
+                        val leftBmp = if (leftIdx == currentPage) activeBitmap else validSecondaryBitmap
+                        if (leftBmp != null && !leftBmp.isRecycled) {
+                            val scaleL = min(
+                                halfW / leftSpreadImage.width.toFloat().coerceAtLeast(1f),
+                                dstH / leftSpreadImage.height.toFloat().coerceAtLeast(1f)
+                            )
+                            val drawW = leftSpreadImage.width * scaleL
+                            val drawH = leftSpreadImage.height * scaleL
+                            val drawLeft = spineX - drawW
+                            val drawTop = dstTop + (dstH - drawH) * 0.5f
+                            add(
+                                DisplayedPageSlot(
+                                    pageIndex = leftIdx,
+                                    bitmap = leftBmp,
+                                    imageBitmap = leftSpreadImage,
+                                    screenRect = RectF(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+                                )
+                            )
+                        }
+                    }
+                    val rightIdx = spreadSlot.rightPageIndex
+                    if (rightIdx != null && rightSpreadImage != null) {
+                        val rightBmp = if (rightIdx == currentPage) activeBitmap else validSecondaryBitmap
+                        if (rightBmp != null && !rightBmp.isRecycled) {
+                            val scaleR = min(
+                                halfW / rightSpreadImage.width.toFloat().coerceAtLeast(1f),
+                                dstH / rightSpreadImage.height.toFloat().coerceAtLeast(1f)
+                            )
+                            val drawW = rightSpreadImage.width * scaleR
+                            val drawH = rightSpreadImage.height * scaleR
+                            val drawLeft = spineX
+                            val drawTop = dstTop + (dstH - drawH) * 0.5f
+                            add(
+                                DisplayedPageSlot(
+                                    pageIndex = rightIdx,
+                                    bitmap = rightBmp,
+                                    imageBitmap = rightSpreadImage,
+                                    screenRect = RectF(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (!activeBitmap.isRecycled) {
+                    listOf(
+                        DisplayedPageSlot(
+                            pageIndex = currentPage,
+                            bitmap = activeBitmap,
+                            imageBitmap = imageBitmap,
+                            screenRect = RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+        }
+
         val useSpreadPanelSteps = showTwoPageSlots &&
             readingMode == ReadingMode.PANEL_BY_PANEL &&
             spreadPanelSteps.isNotEmpty()
@@ -567,7 +673,8 @@ fun ReaderViewport(
             } else {
                 activePanelStep?.isFullPageOverview == true
             }
-            ReadingMode.FULL_PAGE -> true
+            ReadingMode.FULL_PAGE,
+            ReadingMode.BUBBLE_ZOOM -> true
         }
 
         val activeFocusRect: NormalizedRect = when {
@@ -764,6 +871,12 @@ fun ReaderViewport(
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
         val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+        val latestActiveBubblePopup by rememberUpdatedState(activeBubblePopup)
+        val latestBubblePopupVisible by rememberUpdatedState(bubblePopupVisible)
+        val latestPageBubbles by rememberUpdatedState(pageBubbles)
+        val latestOnDetectBubblesForPage by rememberUpdatedState(onDetectBubblesForPage)
+        val latestDisplayedPageSlots by rememberUpdatedState(displayedPageSlots)
+        val latestFallbackBubbleDetector by rememberUpdatedState(fallbackBubbleDetector)
 
         fun resolveCachedPageBitmap(pageIdx: Int): Bitmap? {
             pageBitmapCache[pageCacheKey(latestComicId, pageIdx)]?.takeIf { !it.isRecycled }?.let { return it }
@@ -876,6 +989,12 @@ fun ReaderViewport(
         val turnPage: (Int, Float, (() -> Unit)?) -> Unit = turnPage@{ rawDirection, startProgress, explicitCommit ->
             val direction = if (rawDirection >= 0) 1 else -1
             val isFromInteractiveDrag = startProgress > 0f
+            if (latestActiveBubblePopup != null || latestBubblePopupVisible) {
+                bubbleDetectLookupJob?.cancel()
+                bubbleDetectLookupJob = null
+                bubblePopupVisible = false
+                activeBubblePopup = null
+            }
 
             // Preserve Panel-by-Panel intra-page / intra-spread stepping order
             if (explicitCommit == null && !isFromInteractiveDrag) {
@@ -1102,7 +1221,130 @@ fun ReaderViewport(
             }
         }
 
-        val onFullPageSingleTap: (Offset) -> Unit = { offset ->
+        fun handleDoubleTapInFullOrBubbleMode(tapOffset: Offset) {
+            if (latestReadingMode != ReadingMode.BUBBLE_ZOOM || latestIsFullPagePeek) {
+                toggleFullPageZoom(tapOffset)
+                return
+            }
+            latestOnUserActivity()
+
+            val curScale = if (latestEInkMode) {
+                latestCurrentPageZoomState.scale
+            } else {
+                latestFullPageZoomScaleAnim.value
+            }
+            if (curScale > 1.01f) {
+                bubbleDetectLookupJob?.cancel()
+                bubbleDetectLookupJob = null
+                bubblePopupVisible = false
+                activeBubblePopup = null
+                toggleFullPageZoom(tapOffset)
+                return
+            }
+
+            val curPopup = latestActiveBubblePopup
+            val popupTouchPad = with(density) { 12.dp.toPx() }
+            if (curPopup != null &&
+                latestBubblePopupVisible &&
+                curPopup.targetRect.containsPoint(tapOffset, popupTouchPad)
+            ) {
+                bubbleDetectLookupJob?.cancel()
+                bubbleDetectLookupJob = null
+                bubblePopupVisible = false
+                return
+            }
+
+            val hit = findDisplayedSlotForTap(tapOffset, latestDisplayedPageSlots)
+            if (hit == null) {
+                if (curPopup != null && latestBubblePopupVisible) {
+                    bubblePopupVisible = false
+                } else {
+                    toggleFullPageZoom(tapOffset)
+                }
+                return
+            }
+
+            bubbleDetectLookupJob?.cancel()
+            val pageIndexSnapshot = hit.slot.pageIndex
+            val bitmapSnapshot = hit.slot.bitmap
+            val imageBitmapSnapshot = hit.slot.imageBitmap
+            val screenRectSnapshot = RectF(hit.slot.screenRect)
+            val normXSnapshot = hit.normX
+            val normYSnapshot = hit.normY
+
+            bubbleDetectLookupJob = coroutineScope.launch {
+                val precomputed = latestPageBubbles[pageIndexSnapshot]
+                val bubbles = precomputed
+                    ?: latestOnDetectBubblesForPage?.invoke(pageIndexSnapshot, bitmapSnapshot)
+                    ?: latestFallbackBubbleDetector.detectBubbles(
+                        bitmap = bitmapSnapshot,
+                        pageIndex = pageIndexSnapshot,
+                        cacheKey = BubbleZoomDetector.buildPageCacheKey(
+                            comicId = latestComicId,
+                            pageIndex = pageIndexSnapshot,
+                            width = bitmapSnapshot.width,
+                            height = bitmapSnapshot.height,
+                            isCleanScan = false
+                        )
+                    )
+
+                if (latestReadingMode != ReadingMode.BUBBLE_ZOOM || latestIsFullPagePeek) return@launch
+                if (latestDisplayedPageSlots.none { it.pageIndex == pageIndexSnapshot }) return@launch
+
+                val match = BubbleZoomDetector.findBubbleAt(
+                    bubbles = bubbles,
+                    normX = normXSnapshot,
+                    normY = normYSnapshot
+                )
+                if (match != null) {
+                    val currentOpen = latestActiveBubblePopup
+                    if (currentOpen != null &&
+                        latestBubblePopupVisible &&
+                        currentOpen.pageIndex == pageIndexSnapshot &&
+                        currentOpen.bubble.bounds == match.bounds
+                    ) {
+                        bubblePopupVisible = false
+                        return@launch
+                    }
+                    val originRect = computeBubbleOriginRect(screenRectSnapshot, match.bounds)
+                    val marginPx = with(density) { 14.dp.toPx() }
+                    val targetRect = computeBubblePopupTargetRect(
+                        originRect = originRect,
+                        viewportW = latestBoxW,
+                        viewportH = latestBoxH,
+                        marginPx = marginPx,
+                        preferredZoom = latestDoubleTapZoomScale
+                    )
+                    activeBubblePopup = ActiveBubblePopup(
+                        pageIndex = pageIndexSnapshot,
+                        bubble = match,
+                        imageBitmap = imageBitmapSnapshot,
+                        originRect = originRect,
+                        targetRect = targetRect
+                    )
+                    bubblePopupVisible = true
+                } else {
+                    if (latestActiveBubblePopup != null && latestBubblePopupVisible) {
+                        bubblePopupVisible = false
+                    } else {
+                        toggleFullPageZoom(tapOffset)
+                    }
+                }
+            }
+        }
+
+        val onFullPageSingleTap: (Offset) -> Unit = singleTap@{ offset ->
+            if (latestReadingMode == ReadingMode.BUBBLE_ZOOM &&
+                !latestIsFullPagePeek &&
+                latestActiveBubblePopup != null &&
+                latestBubblePopupVisible
+            ) {
+                bubbleDetectLookupJob?.cancel()
+                bubbleDetectLookupJob = null
+                bubblePopupVisible = false
+                latestOnUserActivity()
+                return@singleTap
+            }
             val curScale = if (latestEInkMode) {
                 latestCurrentPageZoomState.scale
             } else {
@@ -1128,7 +1370,7 @@ fun ReaderViewport(
         }
         val latestOnFullPageSingleTap by rememberUpdatedState(onFullPageSingleTap)
         val latestOnFullPageDoubleTap by rememberUpdatedState(newValue = { offset: Offset ->
-            toggleFullPageZoom(offset)
+            handleDoubleTapInFullOrBubbleMode(offset)
         })
 
         // Panel-by-Panel tap & transform detectors (kept completely unchanged)
@@ -1284,6 +1526,11 @@ fun ReaderViewport(
                                 }
 
                                 if (pastSlop) {
+                                    if (latestBubblePopupVisible) {
+                                        bubbleDetectLookupJob?.cancel()
+                                        bubbleDetectLookupJob = null
+                                        bubblePopupVisible = false
+                                    }
                                     val curBoxW = latestBoxW
                                     val curBoxH = latestBoxH
                                     val curFittedW = latestFittedW
@@ -1807,6 +2054,7 @@ fun ReaderViewport(
 
                     // Optional numbered sequence overlay (in Panel-by-Panel mode, only visible on full-page overview / full-page peek)
                     val shouldDrawGuides = showPanelGuides &&
+                        readingMode != ReadingMode.BUBBLE_ZOOM &&
                         (analysis != null || useSpreadPanelSteps) &&
                         (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview || isFullPagePeek)
                     if (shouldDrawGuides) {
@@ -1870,6 +2118,22 @@ fun ReaderViewport(
                     }
                 }
             }
+            }
+
+            if (readingMode == ReadingMode.BUBBLE_ZOOM && !isFullPagePeek) {
+                BubbleZoomPopupOverlay(
+                    popup = activeBubblePopup,
+                    isVisible = bubblePopupVisible,
+                    eInkMode = eInkMode,
+                    activeColorFilter = activeColorFilter,
+                    closeContentDescription = closeBubbleContentDescription,
+                    onDismissFinished = {
+                        if (!bubblePopupVisible) {
+                            activeBubblePopup = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             // Play Books-style 3D flat hinged page flip overlay (single-page & 2-page spread; instant in E-Ink mode)
@@ -1959,7 +2223,8 @@ private fun buildActiveSpreadCurlVisual(
         activeSpread.rightPageIndex != null -> validSecondary
         else -> null
     }
-    val applyPreDouble = readingMode == ReadingMode.FULL_PAGE && activeSpread.isPrecedingWideDoublePage
+    val applyPreDouble = (readingMode == ReadingMode.FULL_PAGE || readingMode == ReadingMode.BUBBLE_ZOOM) &&
+        activeSpread.isPrecedingWideDoublePage
     return SpreadFlipVisual(
         leftBitmap = leftBmp,
         rightBitmap = rightBmp,
@@ -1996,7 +2261,8 @@ private fun buildAdjacentSpreadCurlVisual(
         spread.rightPageIndex == spread.secondaryPageIndex -> validSecondary
         else -> null
     }
-    val applyPreDouble = readingMode == ReadingMode.FULL_PAGE && spread.isPrecedingWideDoublePage
+    val applyPreDouble = (readingMode == ReadingMode.FULL_PAGE || readingMode == ReadingMode.BUBBLE_ZOOM) &&
+        spread.isPrecedingWideDoublePage
     val visual = SpreadFlipVisual(
         leftBitmap = leftBmp,
         rightBitmap = rightBmp,

@@ -592,6 +592,7 @@ fun PanelFlowNavHost(
                 onGetCachedPageThumbnail = readerViewModel::getCachedPageThumbnail,
                 onLoadPageThumbnail = readerViewModel::loadPageThumbnail,
                 onEnsurePageBitmapReady = readerViewModel::ensurePageBitmapReady,
+                onDetectBubblesForPage = readerViewModel::detectBubblesForPage,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
                 onClearDirectionToast = readerViewModel::clearDirectionToast,
                 onEnterPanelEditMode = readerViewModel::enterPanelEditMode,

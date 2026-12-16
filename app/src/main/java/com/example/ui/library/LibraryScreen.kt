@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Coffee
@@ -3415,12 +3416,21 @@ private fun QuickDefaultsStrip(
                         .testTag("quick_mode_full")
                 )
                 ModePillButton(
+                    selected = defaultMode == ReadingMode.BUBBLE_ZOOM,
+                    label = stringResource(ReadingMode.BUBBLE_ZOOM.shortLabelRes),
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    onClick = { onModeChange(ReadingMode.BUBBLE_ZOOM) },
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("quick_mode_bubble")
+                )
+                ModePillButton(
                     selected = defaultMode == ReadingMode.PANEL_BY_PANEL,
                     label = stringResource(ReadingMode.PANEL_BY_PANEL.shortLabelRes),
                     icon = Icons.Outlined.ViewCarousel,
                     onClick = { onModeChange(ReadingMode.PANEL_BY_PANEL) },
                     modifier = Modifier
-                        .weight(1.1f)
+                        .weight(1.15f)
                         .testTag("quick_mode_panel")
                 )
             }

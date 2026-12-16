@@ -32,6 +32,7 @@ enum class ReadingMode(
     @StringRes val shortLabelRes: Int
 ) {
     FULL_PAGE("Full Page", "Normal", R.string.mode_full_page, R.string.mode_full_page_short),
+    BUBBLE_ZOOM("Bubble Zoom", "Bubbles", R.string.mode_bubble_zoom, R.string.mode_bubble_zoom_short),
     PANEL_BY_PANEL("Panel by Panel", "Guided View", R.string.mode_panel_by_panel, R.string.mode_guided_view)
 }
 

@@ -16,6 +16,8 @@ import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.repository.LibraryRepository
+import com.example.data.vision.BubbleZoomDetector
+import com.example.data.vision.DetectedBubble
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
@@ -105,6 +107,7 @@ data class ReaderUiState(
     val adjacentNextSpreadSecondaryBitmap: Bitmap? = null,
     val spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
     val currentSpreadStepIndex: Int = 0,
+    val pageBubbles: Map<Int, List<DetectedBubble>> = emptyMap(),
     val endOfComicCard: EndOfComicCardState = EndOfComicCardState()
 )
 
@@ -112,6 +115,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = LibraryRepository(application)
     private val detector = PanelAndBubbleDetector(application)
+    private val bubbleDetector = BubbleZoomDetector()
     private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
@@ -130,6 +134,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var analysisJob: Job? = null
     private var highResJob: Job? = null
     private var sharpenJob: Job? = null
+    private var bubbleDetectJob: Job? = null
     private var persistJob: Job? = null
     private var statsTickerJob: Job? = null
     private var linkedReadingConfirmJob: Job? = null
@@ -197,7 +202,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         analysisJob?.cancel()
         highResJob?.cancel()
         sharpenJob?.cancel()
+        bubbleDetectJob?.cancel()
         persistJob?.cancel()
+        bubbleDetector.clearCache()
         activeSession?.close()
         activeSession = null
         super.onCleared()
@@ -397,7 +404,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             spread.primaryPageIndex
         }?.takeIf { it != primaryPage && it in 0 until session.pageCount }
 
-        val needHighRes = snapshot.readingMode == ReadingMode.PANEL_BY_PANEL &&
+        val needHighRes = (snapshot.readingMode == ReadingMode.PANEL_BY_PANEL ||
+            snapshot.readingMode == ReadingMode.BUBBLE_ZOOM) &&
             session.detectedFormat != ArchiveFormat.PDF
         val secBmp = if (secPage != null) {
             val cachedSec = repository.getCachedPageBitmap(session, secPage)?.takeIf { !it.isRecycled }
@@ -511,6 +519,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 spreadPanelSteps = spreadSteps,
                 currentSpreadStepIndex = spreadStepIdx
             )
+        }
+        if (snapshot.readingMode == ReadingMode.BUBBLE_ZOOM) {
+            scheduleBubbleDetectionForCurrentContext()
         }
         preloadAdjacentPages(session, primaryPage)
     }
@@ -650,6 +661,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 widePageIndices.clear()
                 spreadAnalysisCache.clear()
+                bubbleDetector.clearCache()
                 _pageZoomStates.value = emptyMap()
                 lastZoomPageIndex = -1
                 onActivePageChangedForZoom(initialPage)
@@ -719,6 +731,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         analysisJob?.cancel()
         highResJob?.cancel()
         sharpenJob?.cancel()
+        bubbleDetectJob?.cancel()
         spreadSyncJob?.cancel()
         endOfComicJob?.cancel()
     }
@@ -740,7 +753,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
             return cached
         }
-        val needHighRes = _uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL &&
+        val needHighRes = (_uiState.value.readingMode == ReadingMode.PANEL_BY_PANEL ||
+            _uiState.value.readingMode == ReadingMode.BUBBLE_ZOOM) &&
             session.detectedFormat != ArchiveFormat.PDF
         return try {
             val decoded = repository.decodePage(
@@ -783,7 +797,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         try {
             val beforeSnapshot = _uiState.value
-            val needHighRes = beforeSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL &&
+            val needHighRes = (beforeSnapshot.readingMode == ReadingMode.PANEL_BY_PANEL ||
+                beforeSnapshot.readingMode == ReadingMode.BUBBLE_ZOOM) &&
                 session.detectedFormat != ArchiveFormat.PDF
             val cachedPrimary = repository.getCachedPageBitmap(session, safePage)?.takeIf { !it.isRecycled }
             val bitmap = if (cachedPrimary != null && !needHighRes) {
@@ -807,7 +822,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             val refreshedNext = if (safePage + 1 < session.pageCount) repository.getCachedPageBitmap(session, safePage + 1) else null
             val currentSnapshot = _uiState.value
 
-            if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE) {
+            if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE ||
+                currentSnapshot.readingMode == ReadingMode.BUBBLE_ZOOM
+            ) {
                 val twoPageActive = isLandscapeTwoPageActiveNow(currentSnapshot.twoPageLandscapeEnabled)
                 if (twoPageActive) {
                     // Probe cached neighbors so spread layout reflects known wide double-pages
@@ -960,6 +977,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
                 scheduleSharpenCurrentPage(safePage, bitmap)
+                if (currentSnapshot.readingMode == ReadingMode.BUBBLE_ZOOM) {
+                    scheduleBubbleDetectionForCurrentContext()
+                }
                 preloadAdjacentPages(session, safePage)
                 persistProgress(safePage, 0, session.pageCount)
             } else {
@@ -1134,7 +1154,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val targetW = viewportWidthPx
         val targetH = viewportHeightPx
         val isPdf = session.detectedFormat == ArchiveFormat.PDF
-        val useHighRes = !isPdf && !isRar5 && snapshot.readingMode == ReadingMode.PANEL_BY_PANEL
+        val useHighRes = !isPdf && !isRar5 &&
+            (snapshot.readingMode == ReadingMode.PANEL_BY_PANEL || snapshot.readingMode == ReadingMode.BUBBLE_ZOOM)
         val twoPageActive = isLandscapeTwoPageActiveNow(snapshot.twoPageLandscapeEnabled)
         val allSpreads = if (twoPageActive) {
             SpreadLayoutCalculator.buildSpreads(
@@ -1289,7 +1310,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val session = activeSession ?: return
 
         if (state.isLoading) return
-        if (state.isAnalyzing && state.readingMode != ReadingMode.FULL_PAGE) {
+        if (state.isAnalyzing && state.readingMode == ReadingMode.PANEL_BY_PANEL) {
             if (pendingAnalysisStepDelta < 1) {
                 pendingAnalysisStepDelta += 1
             }
@@ -1351,7 +1372,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val session = activeSession ?: return
 
         if (state.isLoading) return
-        if (state.isAnalyzing && state.readingMode != ReadingMode.FULL_PAGE) {
+        if (state.isAnalyzing && state.readingMode == ReadingMode.PANEL_BY_PANEL) {
             if (pendingAnalysisStepDelta > -1) {
                 pendingAnalysisStepDelta -= 1
             }
@@ -1468,18 +1489,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setReadingMode(requestedMode: ReadingMode) {
         val state = _uiState.value
-        val targetMode = if (state.readingMode == requestedMode && requestedMode != ReadingMode.FULL_PAGE) {
-            ReadingMode.FULL_PAGE
-        } else {
-            requestedMode
-        }
+        val targetMode = requestedMode
         if (state.readingMode == targetMode) return
 
         if (targetMode == ReadingMode.PANEL_BY_PANEL) {
             configuredGuidedMode = targetMode
         }
 
-        if (state.readingMode != ReadingMode.FULL_PAGE && targetMode == ReadingMode.FULL_PAGE) {
+        if (state.readingMode == ReadingMode.PANEL_BY_PANEL && targetMode != ReadingMode.PANEL_BY_PANEL) {
             lastGuidedPage = state.currentPage
             lastGuidedStepIndex = state.currentStepIndex
         }
@@ -1487,9 +1504,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val analysis = state.analysis
         val mappedStep = if (analysis != null) {
             when (targetMode) {
-                ReadingMode.FULL_PAGE -> 0
+                ReadingMode.FULL_PAGE, ReadingMode.BUBBLE_ZOOM -> 0
                 ReadingMode.PANEL_BY_PANEL -> {
-                    if (state.readingMode == ReadingMode.FULL_PAGE && lastGuidedPage == state.currentPage) {
+                    if (state.readingMode != ReadingMode.PANEL_BY_PANEL && lastGuidedPage == state.currentPage) {
                         lastGuidedStepIndex.coerceIn(0, (analysis.panelSteps.size - 1).coerceAtLeast(0))
                     } else {
                         0
@@ -1507,7 +1524,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 currentStepIndex = mappedStep,
                 totalStepsOnPage = totalSteps,
                 isFullPagePeek = false,
-                isEditingPanels = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.isEditingPanels else false
+                isEditingPanels = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.isEditingPanels else false,
+                spreadPanelSteps = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.spreadPanelSteps else emptyList(),
+                currentSpreadStepIndex = if (targetMode == ReadingMode.PANEL_BY_PANEL) it.currentSpreadStepIndex else 0
             )
         }
 
@@ -1528,6 +1547,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+        } else if (targetMode == ReadingMode.BUBBLE_ZOOM && session != null) {
+            if (bmp != null && !bmp.isRecycled) {
+                requestHighResForZoom(state.currentPage)
+            }
+            if (state.readingMode == ReadingMode.PANEL_BY_PANEL) {
+                refreshSpreadStateForCurrentContext()
+            } else {
+                scheduleBubbleDetectionForCurrentContext()
+            }
+        } else if (targetMode == ReadingMode.FULL_PAGE && state.readingMode == ReadingMode.PANEL_BY_PANEL && session != null) {
+            refreshSpreadStateForCurrentContext()
         }
 
         viewModelScope.launch {
@@ -1554,6 +1584,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         setReadingMode(targetMode)
         val banner = when (targetMode) {
             ReadingMode.FULL_PAGE -> str(R.string.mode_full_page)
+            ReadingMode.BUBBLE_ZOOM -> str(R.string.mode_bubble_zoom)
             ReadingMode.PANEL_BY_PANEL -> str(R.string.mode_panel_by_panel)
         }
         _uiState.update { it.copy(directionToastMessage = banner) }
@@ -2169,9 +2200,65 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun countStepsForMode(analysis: PageAnalysisResult, mode: ReadingMode): Int {
         return when (mode) {
-            ReadingMode.FULL_PAGE -> 1
+            ReadingMode.FULL_PAGE, ReadingMode.BUBBLE_ZOOM -> 1
             ReadingMode.PANEL_BY_PANEL -> analysis.panelSteps.size.coerceAtLeast(1)
         }
+    }
+
+    private fun scheduleBubbleDetectionForCurrentContext() {
+        val snapshot = _uiState.value
+        if (snapshot.readingMode != ReadingMode.BUBBLE_ZOOM) return
+        val comicId = snapshot.documentUri
+        val primaryPage = snapshot.currentPage
+        val primaryBmp = snapshot.bitmap?.takeIf { !it.isRecycled }
+        val secondaryPage = if (snapshot.isTwoPageSpreadActive) {
+            snapshot.activeSpread?.secondaryPageIndex?.takeIf { it != primaryPage }
+        } else {
+            null
+        }
+        val secondaryBmp = snapshot.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+
+        bubbleDetectJob?.cancel()
+        bubbleDetectJob = viewModelScope.launch {
+            val updates = mutableMapOf<Int, List<DetectedBubble>>()
+            if (primaryBmp != null) {
+                updates[primaryPage] = detectBubblesForPage(comicId, primaryPage, primaryBmp)
+            }
+            if (secondaryPage != null && secondaryBmp != null) {
+                updates[secondaryPage] = detectBubblesForPage(comicId, secondaryPage, secondaryBmp)
+            }
+            if (updates.isNotEmpty() && _uiState.value.currentPage == primaryPage) {
+                _uiState.update { cur ->
+                    cur.copy(pageBubbles = cur.pageBubbles + updates)
+                }
+            }
+        }
+    }
+
+    suspend fun detectBubblesForPage(pageIndex: Int, bitmap: Bitmap): List<DetectedBubble> {
+        val comicId = _uiState.value.documentUri
+        val detected = detectBubblesForPage(comicId, pageIndex, bitmap)
+        _uiState.update { cur ->
+            if (cur.pageBubbles[pageIndex] == detected) cur
+            else cur.copy(pageBubbles = cur.pageBubbles + (pageIndex to detected))
+        }
+        return detected
+    }
+
+    private suspend fun detectBubblesForPage(
+        comicId: String,
+        pageIndex: Int,
+        bitmap: Bitmap
+    ): List<DetectedBubble> {
+        if (bitmap.isRecycled) return emptyList()
+        val cacheKey = BubbleZoomDetector.buildPageCacheKey(
+            comicId = comicId,
+            pageIndex = pageIndex,
+            width = bitmap.width,
+            height = bitmap.height,
+            isCleanScan = false
+        )
+        return bubbleDetector.detectBubbles(bitmap, pageIndex, cacheKey)
     }
 
     private fun trackPageStatsIfNeeded(

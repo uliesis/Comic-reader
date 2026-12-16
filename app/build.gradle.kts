@@ -203,6 +203,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.junrar)
   implementation(libs.litert)
+  implementation(libs.mlkit.text.recognition)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
