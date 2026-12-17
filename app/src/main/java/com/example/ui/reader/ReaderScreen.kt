@@ -52,9 +52,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,6 +115,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.data.translation.TranslationLanguage
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
@@ -188,10 +189,17 @@ fun ReaderScreen(
     onTwoPageLandscapeEnabledChange: (Boolean) -> Unit = {},
     onDismissEndOfComicCard: () -> Unit = {},
     onOpenNextComic: (String) -> Unit = {},
-    onBackToLibrary: () -> Unit = onBack
+    onBackToLibrary: () -> Unit = onBack,
+    onOpenTranslateSheet: () -> Unit = {},
+    onDismissTranslateSheet: () -> Unit = {},
+    onSelectManualSourceLanguage: (TranslationLanguage?) -> Unit = {},
+    onSelectTargetTranslationLanguage: (TranslationLanguage) -> Unit = {},
+    onConfirmTranslatePage: () -> Unit = {},
+    onTogglePageTranslationVisibility: () -> Unit = {}
 ) {
     BackHandler {
         when {
+            state.translation.isDialogVisible -> onDismissTranslateSheet()
             state.endOfComicCard.isVisible -> onDismissEndOfComicCard()
             state.isEditingPanels -> onClosePanelEditMode()
             else -> onBack()
@@ -221,6 +229,9 @@ fun ReaderScreen(
 
     // Show status/system bars whenever the menu or panel editor is visible; hide them when only the comic is shown
     val view = LocalView.current
+    val visiblePageTranslations = remember(state.pageTranslations, state.hiddenTranslationPages) {
+        state.pageTranslations.filterKeys { it !in state.hiddenTranslationPages }
+    }
     val showSystemBars = showHud || state.isEditingPanels || state.errorMessage != null
     LaunchedEffect(view, showSystemBars) {
         val window = view.context.findActivity()?.window
@@ -412,6 +423,7 @@ fun ReaderScreen(
                     eInkMode = state.eInkMode,
                     scanPreset = state.scanPreset,
                     scanContrast = state.scanContrast,
+                    visiblePageTranslations = visiblePageTranslations,
                     pageZoomStates = pageZoomStates,
                     onPageZoomStateChange = onPageZoomStateChange,
                     onGetCachedPageBitmap = { idx ->
@@ -467,6 +479,7 @@ fun ReaderScreen(
                     accentColor = colorScheme.primary,
                     onAccentColor = colorScheme.onPrimary,
                     secondaryAccentColor = colorScheme.tertiary,
+                    visiblePageTranslations = visiblePageTranslations,
                     pageTurnHandle = pageTurnHandle,
                     pageZoomStates = pageZoomStates,
                     onPageZoomStateChange = onPageZoomStateChange,
@@ -617,17 +630,23 @@ fun ReaderScreen(
                             )
                         }
 
-                        if (state.readingMode == ReadingMode.PANEL_BY_PANEL) {
-                            IconButton(
-                                onClick = onToggleFullPagePeek,
-                                modifier = Modifier.testTag("full_page_peek_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Fullscreen,
-                                    contentDescription = stringResource(R.string.cd_toggle_full_page_overview),
-                                    tint = if (state.isFullPagePeek) colorScheme.primary else colorScheme.onSurface
-                                )
-                            }
+                        // Page Translation button (100% offline ML Kit OCR + Translate)
+                        IconButton(
+                            onClick = onOpenTranslateSheet,
+                            modifier = Modifier.testTag("reader_translate_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Translate,
+                                contentDescription = stringResource(R.string.cd_translate_page),
+                                tint = if (state.isTranslationVisibleOnCurrentPage ||
+                                    state.translation.isTranslating ||
+                                    state.translation.isDownloadingModel
+                                ) {
+                                    colorScheme.primary
+                                } else {
+                                    colorScheme.onSurface
+                                }
+                            )
                         }
 
                         IconButton(
@@ -652,6 +671,101 @@ fun ReaderScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        val activeOverlay = state.activePageOverlay
+        val showTranslationProgressPill = state.translation.isTranslating || state.translation.isDownloadingModel
+        val showActiveTranslationPill = !showTranslationProgressPill &&
+            showHud &&
+            !state.isEditingPanels &&
+            activeOverlay != null
+
+        if (showTranslationProgressPill) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
+                shadowElevation = if (state.eInkMode) 0.dp else 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                    .padding(top = 68.dp)
+                    .testTag("reader_translate_progress_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (state.translation.isDownloadingModel) {
+                            stringResource(
+                                R.string.reader_translate_status_downloading,
+                                stringResource(state.translation.effectiveSourceLanguage.labelRes),
+                                stringResource(state.translation.targetLanguage.labelRes)
+                            )
+                        } else {
+                            stringResource(R.string.reader_translate_status_translating)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else if (showActiveTranslationPill && activeOverlay != null) {
+            Surface(
+                onClick = onTogglePageTranslationVisibility,
+                shape = CircleShape,
+                color = if (state.isTranslationVisibleOnCurrentPage) {
+                    colorScheme.primaryContainer
+                } else {
+                    colorScheme.surfaceVariant
+                },
+                contentColor = if (state.isTranslationVisibleOnCurrentPage) {
+                    colorScheme.onPrimaryContainer
+                } else {
+                    colorScheme.onSurfaceVariant
+                },
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                shadowElevation = if (state.eInkMode) 0.dp else 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                    .padding(top = 68.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("reader_translate_toggle_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Translate,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (state.isTranslationVisibleOnCurrentPage) {
+                            stringResource(
+                                R.string.reader_translate_active_pill,
+                                stringResource(activeOverlay.sourceLanguage.labelRes),
+                                stringResource(activeOverlay.targetLanguage.labelRes)
+                            )
+                        } else {
+                            stringResource(R.string.reader_translate_original_short)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -941,6 +1055,31 @@ fun ReaderScreen(
                         checked = state.showPanelGuides,
                         onCheckedChange = { onTogglePanelGuides() }
                     )
+                }
+
+                if (state.readingMode == ReadingMode.PANEL_BY_PANEL) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.reader_full_page_peek_title),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = stringResource(R.string.reader_full_page_peek_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.isFullPagePeek,
+                            onCheckedChange = { onToggleFullPagePeek() },
+                            modifier = Modifier.testTag("setting_full_page_peek")
+                        )
+                    }
                 }
 
                 Row(
@@ -1266,6 +1405,19 @@ fun ReaderScreen(
             }
             }
         }
+    }
+
+    if (state.translation.isDialogVisible) {
+        ReaderTranslationSheet(
+            translationState = state.translation,
+            hasOverlayOnCurrentPage = state.activePageOverlay != null,
+            isOverlayVisibleOnCurrentPage = state.isTranslationVisibleOnCurrentPage,
+            onDismiss = onDismissTranslateSheet,
+            onSelectManualSource = onSelectManualSourceLanguage,
+            onSelectTargetLanguage = onSelectTargetTranslationLanguage,
+            onConfirmTranslate = onConfirmTranslatePage,
+            onToggleOverlayVisibility = onTogglePageTranslationVisibility
+        )
     }
 }
 

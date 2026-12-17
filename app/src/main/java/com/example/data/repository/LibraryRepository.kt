@@ -38,6 +38,7 @@ import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
 import com.example.model.ScanPreset
+import com.example.widget.ReadingProgressWidgetUpdater
 import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -484,6 +485,7 @@ class LibraryRepository(context: Context) {
                 withContext(Dispatchers.IO) {
                     if (coverPath != null) {
                         dao.updateBookCover(latestBook.documentUri, coverPath, hasCustomCover = false)
+                        ReadingProgressWidgetUpdater.requestUpdate(appContext)
                     }
                     if (detectedFormat.name != latestBook.format) {
                         dao.updateBookPageCountAndFormat(
@@ -516,6 +518,7 @@ class LibraryRepository(context: Context) {
         withContext(Dispatchers.IO) {
             dao.updateBookCover(documentUri, savedPath, hasCustomCover = true)
         }
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
         return true
     }
 
@@ -542,6 +545,7 @@ class LibraryRepository(context: Context) {
                 dao.updateBookPageCountAndFormat(book.documentUri, book.pageCount, detectedFormat.name)
             }
         }
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
         return page1Path != null
     }
 
@@ -619,6 +623,7 @@ class LibraryRepository(context: Context) {
         }
         dao.deleteBooksForFolder(treeUri)
         dao.deleteFolder(treeUri)
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
     }
 
     data class BatchDeleteResult(
@@ -656,6 +661,7 @@ class LibraryRepository(context: Context) {
                 collectionDao.handleFileDeletion(deleted.documentUri, now)
             }
             dao.deleteBooksAndCachesBatch(deletedBooks.map { it.documentUri })
+            ReadingProgressWidgetUpdater.requestUpdate(appContext)
         }
         BatchDeleteResult(
             deletedCount = deletedBooks.size,
@@ -675,6 +681,7 @@ class LibraryRepository(context: Context) {
         }
         if (!deleteFromDevice || deletedPhysical) {
             deleteBookAndCaches(book)
+            ReadingProgressWidgetUpdater.requestUpdate(appContext)
         }
         deletedPhysical
     }
@@ -760,6 +767,7 @@ class LibraryRepository(context: Context) {
             pageCount = pageCount,
             lastReadAt = System.currentTimeMillis()
         )
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
     }
 
     suspend fun openBookSession(documentUri: String): OpenedBookSession {
@@ -952,7 +960,10 @@ class LibraryRepository(context: Context) {
     suspend fun setDimOutsidePanel(enabled: Boolean) = prefsStore.setDimOutsidePanel(enabled)
     suspend fun setAutoRotateWidePanels(enabled: Boolean) = prefsStore.setAutoRotateWidePanels(enabled)
     suspend fun setPanelSwipeAction(action: PanelSwipeAction) = prefsStore.setPanelSwipeAction(action)
-    suspend fun setThemeMode(mode: AppThemeMode) = prefsStore.setThemeMode(mode)
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        prefsStore.setThemeMode(mode)
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
+    }
     suspend fun setVolumeKeysNavigate(enabled: Boolean) = prefsStore.setVolumeKeysNavigate(enabled)
     suspend fun setDoubleTapZoomScale(scale: Float) = prefsStore.setDoubleTapZoomScale(scale)
     suspend fun setPageTurnAnimation(animation: PageTurnAnimation) = prefsStore.setPageTurnAnimation(animation)
@@ -1069,6 +1080,7 @@ class LibraryRepository(context: Context) {
                 statsDao.deleteStatsForBooksBatch(uris)
             }
         }
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
     }
 
     suspend fun markBooksAsRead(books: List<ComicBookEntity>) {
@@ -1092,6 +1104,7 @@ class LibraryRepository(context: Context) {
                 )
             }
         }
+        ReadingProgressWidgetUpdater.requestUpdate(appContext)
     }
 
     suspend fun ensureCleanStatsResetOnce() {
@@ -1234,7 +1247,15 @@ class LibraryRepository(context: Context) {
 
                 val linkedUriList = linkedUris.toList()
                 if (linkedUriList.isNotEmpty()) {
-                    libraryDao.updateBooksComicTypeBatch(linkedUriList, comicType.name)
+                    if (comicType == ComicType.WEBTOON) {
+                        libraryDao.updateBooksComicTypeAndModeBatch(
+                            documentUris = linkedUriList,
+                            comicType = comicType.name,
+                            readingMode = ReadingMode.VERTICAL_SCROLL.name
+                        )
+                    } else {
+                        libraryDao.updateBooksComicTypeBatch(linkedUriList, comicType.name)
+                    }
                 }
                 for (guideId in distinctGuideIds) {
                     collectionDao.updateGuideComicType(
@@ -1276,7 +1297,15 @@ class LibraryRepository(context: Context) {
             val collectionDao = db.collectionDao()
 
             return db.withTransaction {
-                libraryDao.updateBooksComicTypeBatch(distinctUris, comicType.name)
+                if (comicType == ComicType.WEBTOON) {
+                    libraryDao.updateBooksComicTypeAndModeBatch(
+                        documentUris = distinctUris,
+                        comicType = comicType.name,
+                        readingMode = ReadingMode.VERTICAL_SCROLL.name
+                    )
+                } else {
+                    libraryDao.updateBooksComicTypeBatch(distinctUris, comicType.name)
+                }
 
                 val allSteps = collectionDao.getAllGuideStepsOnce()
                 val allLinks = collectionDao.getAllComicLinksOnce()

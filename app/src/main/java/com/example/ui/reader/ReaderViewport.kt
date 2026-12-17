@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.translation.TranslatedPageOverlay
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
 import com.example.model.NormalizedRect
@@ -186,6 +187,7 @@ fun ReaderViewport(
     accentColor: Color,
     onAccentColor: Color,
     secondaryAccentColor: Color,
+    visiblePageTranslations: Map<Int, TranslatedPageOverlay> = emptyMap(),
     pageTurnHandle: PageTurnHandle? = null,
     pageZoomStates: Map<Int, ZoomState>? = null,
     onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
@@ -225,6 +227,7 @@ fun ReaderViewport(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val translatedOverlayPainter = remember { TranslatedOverlayPainter() }
     val fillerStoryContinuesText = stringResource(R.string.reader_filler_story_continues)
 
     // Full Page zoom state lives in ReaderViewModel (pageZoomStates Map<Int, ZoomState>).
@@ -974,7 +977,7 @@ fun ReaderViewport(
 
                         val advancing = direction > 0
                         val movingRtoL = if (curComicType == ComicType.MANGA) !advancing else advancing
-                        val turningOnLeft = (curComicType == ComicType.COMIC)
+                        val turningOnLeft = (curComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT)
                         val curVisual = buildActiveSpreadCurlVisual(
                             isTwoPageSpreadActive = true,
                             activeSpread = curSpread,
@@ -1022,7 +1025,7 @@ fun ReaderViewport(
 
                         val advancing = direction > 0
                         val movingRtoL = if (curComicType == ComicType.MANGA) !advancing else advancing
-                        val turningOnLeft = (curComicType == ComicType.COMIC)
+                        val turningOnLeft = (curComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT)
 
                         curlIsSpreadMode = false
                         curlMovingRightToLeft = movingRtoL
@@ -1384,7 +1387,7 @@ fun ReaderViewport(
                                                     val curBmp = latestBitmap
                                                     val targetSingleIdx = latestCurrentPage + requestedDelta
                                                     val targetBmp = resolveCachedPageBitmap(targetSingleIdx)
-                                                    val turningOnLeft = (latestComicType == ComicType.COMIC)
+                                                    val turningOnLeft = (latestComicType.readingDirection != ReadingDirection.RIGHT_TO_LEFT)
 
                                                     curlAnimationJob?.cancel()
                                                     curlAnimationJob = null
@@ -1698,6 +1701,21 @@ fun ReaderViewport(
                                 filterQuality = FilterQuality.High,
                                 colorFilter = activeColorFilter
                             )
+                            val leftPageIdx = activeSpread?.leftPageIndex
+                            val leftOverlay = leftPageIdx?.let { visiblePageTranslations[it] }
+                            if (leftOverlay != null) {
+                                drawIntoCanvas { canvas ->
+                                    translatedOverlayPainter.drawOverlay(
+                                        canvas = canvas.nativeCanvas,
+                                        overlay = leftOverlay,
+                                        pageLeft = drawLeft,
+                                        pageTop = drawTop,
+                                        pageWidth = drawW,
+                                        pageHeight = drawH,
+                                        eInkMode = eInkMode
+                                    )
+                                }
+                            }
                         } else if (showFillerOnLeft) {
                             drawIntoCanvas { canvas ->
                                 drawComicFillerPage(
@@ -1731,6 +1749,21 @@ fun ReaderViewport(
                                 filterQuality = FilterQuality.High,
                                 colorFilter = activeColorFilter
                             )
+                            val rightPageIdx = activeSpread?.rightPageIndex
+                            val rightOverlay = rightPageIdx?.let { visiblePageTranslations[it] }
+                            if (rightOverlay != null) {
+                                drawIntoCanvas { canvas ->
+                                    translatedOverlayPainter.drawOverlay(
+                                        canvas = canvas.nativeCanvas,
+                                        overlay = rightOverlay,
+                                        pageLeft = drawLeft,
+                                        pageTop = drawTop,
+                                        pageWidth = drawW,
+                                        pageHeight = drawH,
+                                        eInkMode = eInkMode
+                                    )
+                                }
+                            }
                         } else if (showFillerOnRight) {
                             drawIntoCanvas { canvas ->
                                 drawComicFillerPage(
@@ -1773,6 +1806,20 @@ fun ReaderViewport(
                             filterQuality = FilterQuality.High,
                             colorFilter = activeColorFilter
                         )
+                        val pageOverlay = visiblePageTranslations[currentPage]
+                        if (pageOverlay != null) {
+                            drawIntoCanvas { canvas ->
+                                translatedOverlayPainter.drawOverlay(
+                                    canvas = canvas.nativeCanvas,
+                                    overlay = pageOverlay,
+                                    pageLeft = dstLeft,
+                                    pageTop = dstTop,
+                                    pageWidth = dstW,
+                                    pageHeight = dstH,
+                                    eInkMode = eInkMode
+                                )
+                            }
+                        }
                     }
 
                     // Theater Scrim outside active panel/bubble using ClipOp.Difference (never erases image pixels!)

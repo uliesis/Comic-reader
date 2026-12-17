@@ -509,9 +509,10 @@ class LinkedSeriesTypeTest {
             .performTouchInput { longClick() }
 
         composeRule.onNodeWithTag("series_selection_mixed_status").assertIsDisplayed()
-        composeRule.onNodeWithText("Mixto (Cómic y Manga)").assertIsDisplayed()
+        composeRule.onNodeWithText("Tipos mixtos").assertIsDisplayed()
         composeRule.onNodeWithTag("series_selection_mark_comic_button").assertIsNotSelected()
         composeRule.onNodeWithTag("series_selection_mark_manga_button").assertIsNotSelected()
+        composeRule.onNodeWithTag("series_selection_mark_webtoon_button").assertIsNotSelected()
 
         // Selecting Manga on a mixed series requires confirmation and unifies all issues
         composeRule.onNodeWithTag("series_selection_mark_manga_button").performClick()
@@ -788,14 +789,15 @@ class LinkedSeriesTypeTest {
         selectedUris = setOf("content://lib/b1", "content://lib/b2")
         composeRule.waitForIdle()
 
-        // 1) Mixed selection shows "Asignar tipo" + "Mixto (Cómic y Manga)" with neither preselected
+        // 1) Mixed selection shows "Asignar tipo" + "Tipos mixtos" with none preselected
         composeRule.onNodeWithTag("selection_action_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("selection_assign_type_label").assertIsDisplayed()
         composeRule.onNodeWithText("Asignar tipo").assertIsDisplayed()
         composeRule.onNodeWithTag("selection_type_mixed_status").assertIsDisplayed()
-        composeRule.onNodeWithText("Mixto (Cómic y Manga)").assertIsDisplayed()
+        composeRule.onNodeWithText("Tipos mixtos").assertIsDisplayed()
         composeRule.onNodeWithTag("selection_mark_comic_button").assertIsNotSelected()
         composeRule.onNodeWithTag("selection_mark_manga_button").assertIsNotSelected()
+        composeRule.onNodeWithTag("selection_mark_webtoon_button").assertIsNotSelected()
 
         // Bottom nav untouched
         composeRule.onNodeWithTag("nav_tab_reading").assertIsDisplayed()

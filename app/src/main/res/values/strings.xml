@@ -71,8 +71,10 @@
     <string name="dir_rtl_desc">Right to Left</string>
     <string name="type_comic">Comic (L→R)</string>
     <string name="type_manga">Manga (R→L)</string>
+    <string name="type_webtoon">Webtoon (Vertical)</string>
     <string name="type_comic_short">Comic</string>
     <string name="type_manga_short">Manga</string>
+    <string name="type_webtoon_short">Webtoon</string>
 
     <string name="filter_all">All</string>
     <string name="filter_comics">Comics</string>
@@ -1277,8 +1279,8 @@
     <string name="guides_steps_completed_summary">%1$d of %2$d steps completed</string>
     <string name="cd_guides_change_filter">Change guides filter</string>
 
-    <!-- Series Comic / Manga type switching (linked & unlinked series) -->
-    <string name="series_type_mixed_label">Mixed (Comic &amp; Manga)</string>
+    <!-- Series Comic / Manga / Webtoon type switching (linked & unlinked series) -->
+    <string name="series_type_mixed_label">Mixed types</string>
     <string name="series_type_change_dialog_title">Change entire series to %1$s</string>
     <string name="series_type_change_dialog_title_plural">Change %1$d series to %2$s</string>
     <string name="series_type_change_dialog_body">All %1$d linked issues in this series will be updated to %2$s.</string>
@@ -1292,4 +1294,51 @@
     <string name="msg_books_marked_single">1 comic marked as %1$s</string>
     <string name="msg_books_marked_plural">%1$d comics marked as %2$s</string>
     <string name="msg_books_type_update_failed">Could not update selected comics type</string>
+
+    <!-- Home Screen Reading Progress Widget (4x2) -->
+    <string name="widget_reading_progress_name">Reading in progress</string>
+    <string name="widget_reading_progress_description">Shows your current comic in progress and up to two recent ongoing readings.</string>
+    <string name="widget_reading_now_label">Reading now</string>
+    <string name="widget_reading_percent">%1$d%% read</string>
+    <string name="widget_reading_percent_short">%1$d%%</string>
+    <string name="widget_reading_page_of">Page %1$d of %2$d</string>
+    <string name="widget_empty_title">No comics in progress</string>
+    <string name="widget_empty_subtitle">Tap to open PanelFlow and start reading</string>
+    <string name="cd_widget_cover">Comic cover</string>
+
+    <!-- Offline Page Translation (ML Kit) -->
+    <string name="cd_translate_page">Translate page</string>
+    <string name="reader_translate_sheet_title">Translate page</string>
+    <string name="reader_translate_sheet_subtitle">100% offline using on-device ML Kit models</string>
+    <string name="reader_translate_source_label">Source language</string>
+    <string name="reader_translate_source_detecting">Detecting source language…</string>
+    <string name="reader_translate_source_auto_detected">Auto-detected: %1$s</string>
+    <string name="reader_translate_source_auto_unknown">Auto-detect (not detected yet)</string>
+    <string name="reader_translate_source_manual_badge">Manual</string>
+    <string name="reader_translate_source_auto_option">Automatic (%1$s)</string>
+    <string name="reader_translate_source_auto_option_unknown">Automatic (auto-detect)</string>
+    <string name="reader_translate_target_label">Target language</string>
+    <string name="reader_translate_confirm_button">Translate page</string>
+    <string name="reader_translate_retranslate_button">Apply &amp; re-translate</string>
+    <string name="reader_translate_show_original_button">Show original</string>
+    <string name="reader_translate_show_translated_button">Show translation</string>
+    <string name="reader_translate_status_translating">Translating page…</string>
+    <string name="reader_translate_status_downloading">Downloading %1$s / %2$s language pack (~30 MB, once)…</string>
+    <string name="reader_translate_no_text_found">No readable text detected on this page</string>
+    <string name="reader_translate_model_offline_error">Connect to internet once to download the %1$s → %2$s offline language pack (~30 MB). After that, it works 100%% offline.</string>
+    <string name="reader_translate_failed">Could not translate this page</string>
+    <string name="reader_translate_active_pill">%1$s → %2$s</string>
+    <string name="reader_translate_original_short">Original</string>
+    <string name="reader_full_page_peek_title">Full-page overview</string>
+    <string name="reader_full_page_peek_subtitle">Temporarily zoom out to see the whole page</string>
+    <string name="translate_lang_spanish">Spanish</string>
+    <string name="translate_lang_english">English</string>
+    <string name="translate_lang_japanese">Japanese</string>
+    <string name="translate_lang_korean">Korean</string>
+    <string name="translate_lang_chinese">Chinese</string>
+    <string name="translate_lang_french">French</string>
+    <string name="translate_lang_portuguese">Portuguese</string>
+    <string name="translate_lang_italian">Italian</string>
+    <string name="translate_lang_german">German</string>
+    <string name="translate_lang_russian">Russian</string>
 </resources>

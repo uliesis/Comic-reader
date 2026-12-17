@@ -538,6 +538,7 @@ data class LibraryGroupedHierarchy(
 enum class SeriesComicTypeState {
     COMIC,
     MANGA,
+    WEBTOON,
     MIXED,
     NONE
 }
@@ -549,10 +550,17 @@ data class LinkedGuideTypeResolution(
     val totalLinkedCount: Int = 0,
     val comicCount: Int = 0,
     val mangaCount: Int = 0,
+    val webtoonCount: Int = 0,
     val observedTypes: Set<ComicType> = emptySet()
 ) {
     fun willChangeAnyIssue(targetType: ComicType): Boolean =
         observedTypes.any { it != targetType }
+}
+
+private fun ComicType.toSeriesState(): SeriesComicTypeState = when (this) {
+    ComicType.COMIC -> SeriesComicTypeState.COMIC
+    ComicType.MANGA -> SeriesComicTypeState.MANGA
+    ComicType.WEBTOON -> SeriesComicTypeState.WEBTOON
 }
 
 fun resolveLinkedGuidesComicType(
@@ -596,10 +604,15 @@ fun resolveLinkedGuidesComicType(
     val observedTypes = LinkedHashSet<ComicType>()
     var comicCount = 0
     var mangaCount = 0
+    var webtoonCount = 0
     for (book in linkedBooks) {
         val type = book.comicTypeEnum()
         observedTypes.add(type)
-        if (type == ComicType.MANGA) mangaCount++ else comicCount++
+        when (type) {
+            ComicType.MANGA -> mangaCount++
+            ComicType.WEBTOON -> webtoonCount++
+            ComicType.COMIC -> comicCount++
+        }
     }
     for (step in guideSteps) {
         val isLinkedStep = !step.linkedDocumentUri.isNullOrBlank() || step.id in linkedStepIdsFromLinks
@@ -617,8 +630,7 @@ fun resolveLinkedGuidesComicType(
     val detectedState = when {
         observedTypes.isEmpty() -> SeriesComicTypeState.NONE
         observedTypes.size > 1 -> SeriesComicTypeState.MIXED
-        observedTypes.first() == ComicType.MANGA -> SeriesComicTypeState.MANGA
-        else -> SeriesComicTypeState.COMIC
+        else -> observedTypes.first().toSeriesState()
     }
 
     return LinkedGuideTypeResolution(
@@ -627,19 +639,19 @@ fun resolveLinkedGuidesComicType(
         totalLinkedCount = linkedBooks.size,
         comicCount = comicCount,
         mangaCount = mangaCount,
+        webtoonCount = webtoonCount,
         observedTypes = observedTypes
     )
 }
 
 fun resolveBooksComicTypeState(books: List<ComicBookEntity>): SeriesComicTypeState {
     if (books.isEmpty()) return SeriesComicTypeState.NONE
-    var hasComic = false
-    var hasManga = false
+    val observed = LinkedHashSet<ComicType>()
     for (book in books) {
-        if (book.comicTypeEnum() == ComicType.MANGA) hasManga = true else hasComic = true
-        if (hasComic && hasManga) return SeriesComicTypeState.MIXED
+        observed.add(book.comicTypeEnum())
+        if (observed.size > 1) return SeriesComicTypeState.MIXED
     }
-    return if (hasManga) SeriesComicTypeState.MANGA else SeriesComicTypeState.COMIC
+    return observed.first().toSeriesState()
 }
 
 @Immutable
@@ -686,8 +698,7 @@ fun resolveSelectedBooksComicType(
     val detectedState = when {
         observedTypes.isEmpty() -> SeriesComicTypeState.NONE
         observedTypes.size > 1 -> SeriesComicTypeState.MIXED
-        observedTypes.first() == ComicType.MANGA -> SeriesComicTypeState.MANGA
-        else -> SeriesComicTypeState.COMIC
+        else -> observedTypes.first().toSeriesState()
     }
     return SelectedBooksTypeResolution(
         detectedState = detectedState,

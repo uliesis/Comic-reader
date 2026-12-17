@@ -1604,6 +1604,7 @@ internal fun SelectionActionTopBar(
     onLinkToGuide: () -> Unit,
     onMarkAsComic: () -> Unit = {},
     onMarkAsManga: () -> Unit = {},
+    onMarkAsWebtoon: () -> Unit = {},
     onSearchOnComicVine: () -> Unit,
     onRemoveFromSeries: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -1616,6 +1617,7 @@ internal fun SelectionActionTopBar(
     val eInkInk = if (isDark) Color.White else Color.Black
     val isComicSelected = currentTypeState == SeriesComicTypeState.COMIC
     val isMangaSelected = currentTypeState == SeriesComicTypeState.MANGA
+    val isWebtoonSelected = currentTypeState == SeriesComicTypeState.WEBTOON
     val countLabel = if (selectedCount == 1) {
         stringResource(R.string.reading_selected_one)
     } else {
@@ -1719,7 +1721,7 @@ internal fun SelectionActionTopBar(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = onMarkAsComic,
@@ -1739,7 +1741,7 @@ internal fun SelectionActionTopBar(
                     } else {
                         ButtonDefaults.outlinedButtonBorder(enabled = true)
                     },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -1749,9 +1751,9 @@ internal fun SelectionActionTopBar(
                     Icon(
                         imageVector = if (isComicSelected) Icons.Outlined.Check else Icons.AutoMirrored.Outlined.MenuBook,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.type_comic_short),
                         style = MaterialTheme.typography.labelMedium,
@@ -1778,7 +1780,7 @@ internal fun SelectionActionTopBar(
                     } else {
                         ButtonDefaults.outlinedButtonBorder(enabled = true)
                     },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -1788,11 +1790,50 @@ internal fun SelectionActionTopBar(
                     Icon(
                         imageVector = if (isMangaSelected) Icons.Outlined.Check else Icons.Outlined.AutoStories,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = stringResource(R.string.type_manga_short),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onMarkAsWebtoon,
+                    colors = if (isWebtoonSelected) {
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                            contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonColors()
+                    },
+                    border = if (isWebtoonSelected) {
+                        BorderStroke(
+                            width = 1.5.dp,
+                            color = if (eInkMode) eInkInk else colorScheme.primary
+                        )
+                    } else {
+                        ButtonDefaults.outlinedButtonBorder(enabled = true)
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = isWebtoonSelected }
+                        .testTag("selection_mark_webtoon_button")
+                ) {
+                    Icon(
+                        imageVector = if (isWebtoonSelected) Icons.Outlined.Check else Icons.Outlined.SwapVert,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.type_webtoon_short),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1880,7 +1921,7 @@ internal fun SelectionActionTopBar(
 }
 
 @Composable
-private fun SeriesSelectionActionTopBar(
+internal fun SeriesSelectionActionTopBar(
     selectedCount: Int,
     allVisibleSelected: Boolean,
     currentTypeState: SeriesComicTypeState = SeriesComicTypeState.NONE,
@@ -1889,6 +1930,7 @@ private fun SeriesSelectionActionTopBar(
     onSelectAll: () -> Unit,
     onMarkAsManga: () -> Unit,
     onMarkAsComic: () -> Unit,
+    onMarkAsWebtoon: () -> Unit = {},
     onDeleteSelected: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
@@ -1899,6 +1941,7 @@ private fun SeriesSelectionActionTopBar(
     val eInkInk = if (isDark) Color.White else Color.Black
     val isMangaSelected = currentTypeState == SeriesComicTypeState.MANGA
     val isComicSelected = currentTypeState == SeriesComicTypeState.COMIC
+    val isWebtoonSelected = currentTypeState == SeriesComicTypeState.WEBTOON
 
     val countLabel = if (selectedCount == 1) {
         stringResource(R.string.library_series_selected_one)
@@ -1918,60 +1961,37 @@ private fun SeriesSelectionActionTopBar(
         onCancel = onCancel,
         modifier = modifier
     ) {
-        if (currentTypeState == SeriesComicTypeState.MIXED) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Text(
-                text = stringResource(R.string.series_type_mixed_label),
+                text = stringResource(R.string.library_selection_assign_type),
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
                 color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .testTag("series_selection_mixed_status")
+                modifier = Modifier.testTag("series_selection_assign_type_label")
             )
+            if (currentTypeState == SeriesComicTypeState.MIXED) {
+                Text(
+                    text = stringResource(R.string.series_type_mixed_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (eInkMode) eInkInk else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("series_selection_mixed_status")
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedButton(
-                onClick = onMarkAsManga,
-                colors = if (isMangaSelected) {
-                    ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
-                        contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    ButtonDefaults.outlinedButtonColors()
-                },
-                border = if (isMangaSelected) {
-                    BorderStroke(
-                        width = 1.5.dp,
-                        color = if (eInkMode) eInkInk else colorScheme.primary
-                    )
-                } else {
-                    ButtonDefaults.outlinedButtonBorder(enabled = true)
-                },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .semantics { selected = isMangaSelected }
-                    .testTag("series_selection_mark_manga_button")
-            ) {
-                Icon(
-                    imageVector = if (isMangaSelected) Icons.Outlined.Check else Icons.Outlined.AutoStories,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.type_manga_short),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             OutlinedButton(
                 onClick = onMarkAsComic,
                 colors = if (isComicSelected) {
@@ -1990,7 +2010,7 @@ private fun SeriesSelectionActionTopBar(
                 } else {
                     ButtonDefaults.outlinedButtonBorder(enabled = true)
                 },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -1998,43 +2018,123 @@ private fun SeriesSelectionActionTopBar(
                     .testTag("series_selection_mark_comic_button")
             ) {
                 Icon(
-                    imageVector = if (isComicSelected) Icons.Outlined.Check else Icons.Outlined.MenuBook,
+                    imageVector = if (isComicSelected) Icons.Outlined.Check else Icons.AutoMirrored.Outlined.MenuBook,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = stringResource(R.string.type_comic_short),
+                    style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            FilledTonalButton(
-                onClick = onDeleteSelected,
-                enabled = deleteEnabled,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = colorScheme.errorContainer,
-                    contentColor = colorScheme.onErrorContainer
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            OutlinedButton(
+                onClick = onMarkAsManga,
+                colors = if (isMangaSelected) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                        contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonColors()
+                },
+                border = if (isMangaSelected) {
+                    BorderStroke(
+                        width = 1.5.dp,
+                        color = if (eInkMode) eInkInk else colorScheme.primary
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonBorder(enabled = true)
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .weight(1.05f)
+                    .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("series_selection_delete_button")
+                    .semantics { selected = isMangaSelected }
+                    .testTag("series_selection_mark_manga_button")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
+                    imageVector = if (isMangaSelected) Icons.Outlined.Check else Icons.Outlined.AutoStories,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = stringResource(R.string.action_delete),
+                    text = stringResource(R.string.type_manga_short),
+                    style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            OutlinedButton(
+                onClick = onMarkAsWebtoon,
+                colors = if (isWebtoonSelected) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (eInkMode) eInkInk else colorScheme.primaryContainer,
+                        contentColor = if (eInkMode) eInkPaper else colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonColors()
+                },
+                border = if (isWebtoonSelected) {
+                    BorderStroke(
+                        width = 1.5.dp,
+                        color = if (eInkMode) eInkInk else colorScheme.primary
+                    )
+                } else {
+                    ButtonDefaults.outlinedButtonBorder(enabled = true)
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1.1f)
+                    .heightIn(min = 48.dp)
+                    .semantics { selected = isWebtoonSelected }
+                    .testTag("series_selection_mark_webtoon_button")
+            ) {
+                Icon(
+                    imageVector = if (isWebtoonSelected) Icons.Outlined.Check else Icons.Outlined.SwapVert,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.type_webtoon_short),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        FilledTonalButton(
+            onClick = onDeleteSelected,
+            enabled = deleteEnabled,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colorScheme.errorContainer,
+                contentColor = colorScheme.onErrorContainer
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("series_selection_delete_button")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.action_delete),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -2748,6 +2848,7 @@ private fun LibraryHomeContent(
                     onSelectAll = { onSelectAllLinkedGuides(visibleLinkedGuideIds) },
                     onMarkAsManga = { onRequestMarkSelectedLinkedGuidesType(ComicType.MANGA) },
                     onMarkAsComic = { onRequestMarkSelectedLinkedGuidesType(ComicType.COMIC) },
+                    onMarkAsWebtoon = { onRequestMarkSelectedLinkedGuidesType(ComicType.WEBTOON) },
                     onDeleteSelected = onRequestDeleteSelectedLinkedGuides,
                     onCancel = onClearLinkedGuideSelection,
                     modifier = floatingOverlayModifier
@@ -2765,6 +2866,7 @@ private fun LibraryHomeContent(
                     onSelectAll = { onSelectAllSeries(visibleSeriesKeys) },
                     onMarkAsManga = { onMarkSelectedSeriesType(ComicType.MANGA) },
                     onMarkAsComic = { onMarkSelectedSeriesType(ComicType.COMIC) },
+                    onMarkAsWebtoon = { onMarkSelectedSeriesType(ComicType.WEBTOON) },
                     onDeleteSelected = onRequestDeleteSelectedSeries,
                     onCancel = onClearSeriesSelection,
                     modifier = floatingOverlayModifier
@@ -2781,6 +2883,7 @@ private fun LibraryHomeContent(
                     onLinkToGuide = onLinkSelectedToGuide,
                     onMarkAsComic = { onRequestMarkSelectedBooksType(ComicType.COMIC) },
                     onMarkAsManga = { onRequestMarkSelectedBooksType(ComicType.MANGA) },
+                    onMarkAsWebtoon = { onRequestMarkSelectedBooksType(ComicType.WEBTOON) },
                     onSearchOnComicVine = onSearchSelectedOnComicVine,
                     onRemoveFromSeries = onRemoveSelectedFromSeries,
                     onDeleteSelected = onDeleteSelected,
@@ -3238,6 +3341,7 @@ private fun SeriesDetailContent(
                 onLinkToGuide = onLinkSelectedToGuide,
                 onMarkAsComic = { onRequestMarkSelectedBooksType(ComicType.COMIC) },
                 onMarkAsManga = { onRequestMarkSelectedBooksType(ComicType.MANGA) },
+                onMarkAsWebtoon = { onRequestMarkSelectedBooksType(ComicType.WEBTOON) },
                 onSearchOnComicVine = onSearchSelectedOnComicVine,
                 onRemoveFromSeries = onRemoveSelectedFromSeries,
                 onDeleteSelected = onDeleteSelected,

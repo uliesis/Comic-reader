@@ -51,9 +51,10 @@ enum class ComicType(
     @StringRes val labelRes: Int,
     @StringRes val fullLabelRes: Int
 ) {
-    // Comic reads Left to Right; Manga reads Right to Left
+    // Comic reads Left to Right; Manga reads Right to Left; Webtoon reads vertically (L→R fallback)
     COMIC("Comic", ReadingDirection.LEFT_TO_RIGHT, R.string.type_comic_short, R.string.type_comic),
-    MANGA("Manga", ReadingDirection.RIGHT_TO_LEFT, R.string.type_manga_short, R.string.type_manga)
+    MANGA("Manga", ReadingDirection.RIGHT_TO_LEFT, R.string.type_manga_short, R.string.type_manga),
+    WEBTOON("Webtoon", ReadingDirection.LEFT_TO_RIGHT, R.string.type_webtoon_short, R.string.type_webtoon)
 }
 
 enum class ArchiveFormat(val extension: String) {

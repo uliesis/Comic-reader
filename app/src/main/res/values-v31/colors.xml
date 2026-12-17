@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Translucent Light / White widget colors for API 31+ automatic mode -->
+    <color name="widget_background">#EBFFFFFF</color>
+    <color name="widget_text_primary">#FF12151C</color>
+    <color name="widget_text_secondary">#FF4B5565</color>
+    <color name="widget_accent">@android:color/system_accent1_600</color>
+    <color name="widget_cover_bg">@android:color/system_neutral2_100</color>
+</resources>

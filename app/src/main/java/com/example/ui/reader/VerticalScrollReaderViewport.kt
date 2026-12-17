@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -49,7 +50,9 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -58,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.translation.TranslatedPageOverlay
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
 import kotlinx.coroutines.Job
@@ -99,6 +103,7 @@ fun VerticalScrollReaderViewport(
     eInkMode: Boolean = false,
     scanPreset: ScanPreset = ScanPreset.ORIGINAL,
     scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
+    visiblePageTranslations: Map<Int, TranslatedPageOverlay> = emptyMap(),
     pageZoomStates: Map<Int, ZoomState>? = null,
     onPageZoomStateChange: ((Int, ZoomState) -> Unit)? = null,
     onGetCachedPageBitmap: (Int) -> Bitmap? = { null },
@@ -114,6 +119,7 @@ fun VerticalScrollReaderViewport(
     val initialPage = currentPage.coerceIn(0, (safePageCount - 1).coerceAtLeast(0))
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage)
     val coroutineScope = rememberCoroutineScope()
+    val translatedOverlayPainter = remember { TranslatedOverlayPainter() }
 
     val latestOnVisiblePageChanged by rememberUpdatedState(onVisiblePageChanged)
     val latestOnUserActivity by rememberUpdatedState(onUserActivity)
@@ -223,6 +229,8 @@ fun VerticalScrollReaderViewport(
                     doubleTapZoomScale = doubleTapZoomScale,
                     eInkMode = eInkMode,
                     colorFilter = activeColorFilter,
+                    pageOverlay = visiblePageTranslations[pageIdx],
+                    translatedOverlayPainter = translatedOverlayPainter,
                     getCachedBitmap = { latestGetCachedBitmap(pageIdx) },
                     ensureBitmapReady = { latestEnsureBitmapReady?.invoke(pageIdx) },
                     onAspectRatioResolved = { ratio ->
@@ -246,6 +254,8 @@ private fun VerticalScrollPageItem(
     doubleTapZoomScale: Float,
     eInkMode: Boolean,
     colorFilter: ColorFilter?,
+    pageOverlay: TranslatedPageOverlay?,
+    translatedOverlayPainter: TranslatedOverlayPainter,
     getCachedBitmap: () -> Bitmap?,
     ensureBitmapReady: suspend () -> Bitmap?,
     onAspectRatioResolved: (Float) -> Unit,
@@ -412,12 +422,7 @@ private fun VerticalScrollPageItem(
     ) {
         if (validBitmap != null) {
             val imageBitmap = remember(validBitmap) { validBitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
-                contentScale = ContentScale.FillWidth,
-                colorFilter = colorFilter,
-                filterQuality = FilterQuality.Medium,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -426,7 +431,31 @@ private fun VerticalScrollPageItem(
                         translationX = offsetAnim.value.x
                         translationY = offsetAnim.value.y
                     }
-            )
+            ) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
+                    contentScale = ContentScale.FillWidth,
+                    colorFilter = colorFilter,
+                    filterQuality = FilterQuality.Medium,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawIntoCanvas { canvas ->
+                            translatedOverlayPainter.drawOverlay(
+                                canvas = canvas.nativeCanvas,
+                                overlay = pageOverlay,
+                                pageLeft = 0f,
+                                pageTop = 0f,
+                                pageWidth = size.width,
+                                pageHeight = size.height,
+                                eInkMode = eInkMode
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,

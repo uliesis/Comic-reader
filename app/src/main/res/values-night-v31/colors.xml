@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Translucent Dark slate widget colors for API 31+ automatic mode matching screenshot -->
+    <color name="widget_background">#DE1B2432</color>
+    <color name="widget_text_primary">#FFFFFFFF</color>
+    <color name="widget_text_secondary">#FFB8C2D1</color>
+    <color name="widget_accent">@android:color/system_accent1_200</color>
+    <color name="widget_cover_bg">#FF273244</color>
+</resources>

@@ -7,4 +7,13 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Reading Progress Widget colors (Light / White mode) -->
+    <color name="widget_background">#EBFFFFFF</color>
+    <color name="widget_background_light">#EBFFFFFF</color>
+    <color name="widget_background_dark">#DE1B2432</color>
+    <color name="widget_text_primary">#FF12151C</color>
+    <color name="widget_text_secondary">#FF4B5565</color>
+    <color name="widget_accent">#FF2B59C3</color>
+    <color name="widget_cover_bg">#FFE3E8F2</color>
 </resources>

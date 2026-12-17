@@ -130,6 +130,25 @@ interface LibraryDao {
         }
     }
 
+    @Query("UPDATE comic_books SET comicType = :comicType, readingMode = :readingMode WHERE documentUri IN (:documentUris)")
+    suspend fun updateBooksComicTypeAndModeByUris(
+        documentUris: List<String>,
+        comicType: String,
+        readingMode: String
+    )
+
+    @Transaction
+    suspend fun updateBooksComicTypeAndModeBatch(
+        documentUris: List<String>,
+        comicType: String,
+        readingMode: String
+    ) {
+        if (documentUris.isEmpty()) return
+        documentUris.chunked(400).forEach { chunk ->
+            updateBooksComicTypeAndModeByUris(chunk, comicType, readingMode)
+        }
+    }
+
     @Query("UPDATE comic_books SET currentPage = 0, currentPanelIndex = 0, lastReadAt = 0 WHERE documentUri IN (:documentUris)")
     suspend fun resetBooksProgressByUris(documentUris: List<String>)
 

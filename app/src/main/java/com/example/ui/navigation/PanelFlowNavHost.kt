@@ -96,7 +96,9 @@ object Routes {
 
 @Composable
 fun PanelFlowNavHost(
-    libraryViewModel: LibraryViewModel = viewModel()
+    libraryViewModel: LibraryViewModel = viewModel(),
+    pendingOpenBookUri: String? = null,
+    onConsumePendingOpenBookUri: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
@@ -110,6 +112,14 @@ fun PanelFlowNavHost(
     val opdsBrowserState by opdsViewModel.browserState.collectAsStateWithLifecycle()
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
     var lastAutoOpenedSyncUri by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingOpenBookUri) {
+        val targetUri = pendingOpenBookUri?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        onConsumePendingOpenBookUri()
+        navController.navigate(Routes.reader(targetUri)) {
+            launchSingleTop = true
+        }
+    }
 
     val completedSyncUri = (nearbySyncState.phase as? NearbySyncPhase.Completed)?.receivedComicDocumentUri
     LaunchedEffect(completedSyncUri) {
@@ -702,7 +712,13 @@ fun PanelFlowNavHost(
                     if (!popped) {
                         navController.popBackStack()
                     }
-                }
+                },
+                onOpenTranslateSheet = readerViewModel::openTranslateSheet,
+                onDismissTranslateSheet = readerViewModel::dismissTranslateSheet,
+                onSelectManualSourceLanguage = readerViewModel::setManualSourceLanguage,
+                onSelectTargetTranslationLanguage = readerViewModel::setTargetTranslationLanguage,
+                onConfirmTranslatePage = readerViewModel::confirmTranslatePage,
+                onTogglePageTranslationVisibility = readerViewModel::togglePageTranslationVisibility
             )
         }
     }

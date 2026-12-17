@@ -71,8 +71,10 @@
     <string name="dir_rtl_desc">Derecha a izquierda</string>
     <string name="type_comic">Cómic (I→D)</string>
     <string name="type_manga">Manga (D→I)</string>
+    <string name="type_webtoon">Webtoon (Vertical)</string>
     <string name="type_comic_short">Cómic</string>
     <string name="type_manga_short">Manga</string>
+    <string name="type_webtoon_short">Webtoon</string>
 
     <string name="filter_all">Todos</string>
     <string name="filter_comics">Cómics</string>
@@ -1277,8 +1279,8 @@
     <string name="guides_steps_completed_summary">%1$d de %2$d pasos completados</string>
     <string name="cd_guides_change_filter">Cambiar filtro de guías</string>
 
-    <!-- Cambio de tipo Cómic / Manga para series completas (vinculadas y no vinculadas) -->
-    <string name="series_type_mixed_label">Mixto (Cómic y Manga)</string>
+    <!-- Cambio de tipo Cómic / Manga / Webtoon para series completas (vinculadas y no vinculadas) -->
+    <string name="series_type_mixed_label">Tipos mixtos</string>
     <string name="series_type_change_dialog_title">Cambiar toda la serie a %1$s</string>
     <string name="series_type_change_dialog_title_plural">Cambiar %1$d series a %2$s</string>
     <string name="series_type_change_dialog_body">Todos los %1$d números vinculados de esta serie pasarán a %2$s.</string>
@@ -1292,4 +1294,51 @@
     <string name="msg_books_marked_single">1 cómic marcado como %1$s</string>
     <string name="msg_books_marked_plural">%1$d cómics marcados como %2$s</string>
     <string name="msg_books_type_update_failed">No se pudo actualizar el tipo de los cómics seleccionados</string>
+
+    <!-- Widget de pantalla de inicio: Lecturas en curso (4x2) -->
+    <string name="widget_reading_progress_name">Lecturas en curso</string>
+    <string name="widget_reading_progress_description">Muestra tu lectura actual en progreso y hasta dos lecturas recientes en curso.</string>
+    <string name="widget_reading_now_label">Leyendo ahora</string>
+    <string name="widget_reading_percent">%1$d%% leído</string>
+    <string name="widget_reading_percent_short">%1$d%%</string>
+    <string name="widget_reading_page_of">Página %1$d de %2$d</string>
+    <string name="widget_empty_title">Sin lecturas en curso</string>
+    <string name="widget_empty_subtitle">Toca para abrir PanelFlow y empezar a leer</string>
+    <string name="cd_widget_cover">Portada del cómic</string>
+
+    <!-- Traducción sin conexión de página (ML Kit) -->
+    <string name="cd_translate_page">Traducir página</string>
+    <string name="reader_translate_sheet_title">Traducir página</string>
+    <string name="reader_translate_sheet_subtitle">100% sin conexión usando modelos locales de ML Kit</string>
+    <string name="reader_translate_source_label">Idioma de origen</string>
+    <string name="reader_translate_source_detecting">Detectando idioma de origen…</string>
+    <string name="reader_translate_source_auto_detected">Detectado automáticamente: %1$s</string>
+    <string name="reader_translate_source_auto_unknown">Automático (sin detectar aún)</string>
+    <string name="reader_translate_source_manual_badge">Manual</string>
+    <string name="reader_translate_source_auto_option">Automático (%1$s)</string>
+    <string name="reader_translate_source_auto_option_unknown">Automático (detectar)</string>
+    <string name="reader_translate_target_label">Idioma de destino</string>
+    <string name="reader_translate_confirm_button">Traducir página</string>
+    <string name="reader_translate_retranslate_button">Aplicar y re-traducir</string>
+    <string name="reader_translate_show_original_button">Mostrar original</string>
+    <string name="reader_translate_show_translated_button">Mostrar traducción</string>
+    <string name="reader_translate_status_translating">Traduciendo página…</string>
+    <string name="reader_translate_status_downloading">Descargando paquete %1$s / %2$s (~30 MB, única vez)…</string>
+    <string name="reader_translate_no_text_found">No se detectó texto legible en esta página</string>
+    <string name="reader_translate_model_offline_error">Conéctate a internet una vez para descargar el paquete %1$s → %2$s (~30 MB). Después funcionará 100%% sin conexión.</string>
+    <string name="reader_translate_failed">No se pudo traducir esta página</string>
+    <string name="reader_translate_active_pill">%1$s → %2$s</string>
+    <string name="reader_translate_original_short">Original</string>
+    <string name="reader_full_page_peek_title">Vista general de página</string>
+    <string name="reader_full_page_peek_subtitle">Alejar temporalmente para ver la página completa</string>
+    <string name="translate_lang_spanish">Español</string>
+    <string name="translate_lang_english">Inglés</string>
+    <string name="translate_lang_japanese">Japonés</string>
+    <string name="translate_lang_korean">Coreano</string>
+    <string name="translate_lang_chinese">Chino</string>
+    <string name="translate_lang_french">Francés</string>
+    <string name="translate_lang_portuguese">Portugués</string>
+    <string name="translate_lang_italian">Italiano</string>
+    <string name="translate_lang_german">Alemán</string>
+    <string name="translate_lang_russian">Ruso</string>
 </resources>

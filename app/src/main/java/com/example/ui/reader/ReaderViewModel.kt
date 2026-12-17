@@ -16,6 +16,14 @@ import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.repository.LibraryRepository
+import com.example.data.translation.DetectedPageOcrResult
+import com.example.data.translation.MlKitPageTranslationBackend
+import com.example.data.translation.OfflineModelMissingException
+import com.example.data.translation.PageTranslationBackend
+import com.example.data.translation.PageTranslationUiState
+import com.example.data.translation.TranslatedPageOverlay
+import com.example.data.translation.TranslationLanguage
+import com.example.data.translation.TranslationProgressEvent
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
@@ -105,8 +113,17 @@ data class ReaderUiState(
     val adjacentNextSpreadSecondaryBitmap: Bitmap? = null,
     val spreadPanelSteps: List<SpreadPanelStep> = emptyList(),
     val currentSpreadStepIndex: Int = 0,
-    val endOfComicCard: EndOfComicCardState = EndOfComicCardState()
-)
+    val endOfComicCard: EndOfComicCardState = EndOfComicCardState(),
+    val translation: PageTranslationUiState = PageTranslationUiState(),
+    val pageTranslations: Map<Int, TranslatedPageOverlay> = emptyMap(),
+    val hiddenTranslationPages: Set<Int> = emptySet()
+) {
+    val activePageOverlay: TranslatedPageOverlay?
+        get() = pageTranslations[currentPage]
+
+    val isTranslationVisibleOnCurrentPage: Boolean
+        get() = activePageOverlay != null && currentPage !in hiddenTranslationPages
+}
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -161,6 +178,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var spreadSyncJob: Job? = null
     private var endOfComicJob: Job? = null
 
+    internal var translationBackend: PageTranslationBackend = MlKitPageTranslationBackend()
+    private val pageOcrCache = mutableMapOf<String, DetectedPageOcrResult>()
+    private val translatedOverlayCache = mutableMapOf<String, TranslatedPageOverlay>()
+    private var translationDetectJob: Job? = null
+    private var translationRunJob: Job? = null
+    private var hasUserPickedTargetLanguage: Boolean = false
+
     init {
         viewModelScope.launch {
             repository.preferences.collect { prefs: ReaderPreferences ->
@@ -198,6 +222,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         highResJob?.cancel()
         sharpenJob?.cancel()
         persistJob?.cancel()
+        translationDetectJob?.cancel()
+        translationRunJob?.cancel()
         activeSession?.close()
         activeSession = null
         super.onCleared()
@@ -653,6 +679,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
                 widePageIndices.clear()
                 spreadAnalysisCache.clear()
+                pageOcrCache.clear()
+                translatedOverlayCache.clear()
+                translationDetectJob?.cancel()
+                translationRunJob?.cancel()
                 _pageZoomStates.value = emptyMap()
                 lastZoomPageIndex = -1
                 onActivePageChangedForZoom(initialPage)
@@ -681,7 +711,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         fullPageFitMode = prefs.fullPageFitMode,
                         twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
                         alwaysShowInPairs = prefs.alwaysShowInPairs,
-                        endOfComicCard = EndOfComicCardState()
+                        endOfComicCard = EndOfComicCardState(),
+                        translation = PageTranslationUiState(
+                            targetLanguage = if (hasUserPickedTargetLanguage) {
+                                it.translation.targetLanguage
+                            } else {
+                                TranslationLanguage.defaultTargetFor()
+                            }
+                        ),
+                        pageTranslations = emptyMap(),
+                        hiddenTranslationPages = emptySet()
                     )
                 }
 
@@ -2397,5 +2436,284 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (uri.isNotBlank() && pageCount > 0) {
             repository.updateReadingProgress(uri, page, stepIndex, pageCount)
         }
+    }
+
+    fun openTranslateSheet() {
+        val state = _uiState.value
+        val pageIndex = state.currentPage
+        val docUri = state.documentUri
+        val targetBitmap = resolveBestBitmapForPage(pageIndex, state.bitmap)
+
+        translationDetectJob?.cancel()
+        _uiState.update { cur ->
+            val currentOverlay = cur.pageTranslations[pageIndex]
+            cur.copy(
+                translation = cur.translation.copy(
+                    isDialogVisible = true,
+                    isDetectingLanguage = targetBitmap != null,
+                    manualSourceLanguage = null,
+                    detectedSourceLanguage = currentOverlay?.detectedSourceLanguage,
+                    activeOverlay = currentOverlay,
+                    isOverlayVisible = currentOverlay != null && pageIndex !in cur.hiddenTranslationPages,
+                    errorMessage = null
+                )
+            )
+        }
+
+        if (targetBitmap == null || targetBitmap.isRecycled) return
+
+        translationDetectJob = viewModelScope.launch {
+            try {
+                val cachedAutoOcr = pageOcrCache["$docUri#$pageIndex#AUTO"]
+                val detected = cachedAutoOcr ?: translationBackend.detectLanguageAndBlocks(
+                    bitmap = targetBitmap,
+                    comicType = state.comicType,
+                    preferredSource = null
+                ).also { res ->
+                    pageOcrCache["$docUri#$pageIndex#AUTO"] = res
+                    pageOcrCache["$docUri#$pageIndex#${res.ocrScript.name}"] = res
+                }
+
+                _uiState.update { cur ->
+                    val detectedLang = detected.detectedLanguage
+                    val smartTarget = if (!hasUserPickedTargetLanguage &&
+                        detectedLang != null &&
+                        detectedLang == cur.translation.targetLanguage
+                    ) {
+                        if (detectedLang == TranslationLanguage.SPANISH) {
+                            TranslationLanguage.ENGLISH
+                        } else {
+                            TranslationLanguage.SPANISH
+                        }
+                    } else {
+                        cur.translation.targetLanguage
+                    }
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isDetectingLanguage = false,
+                            detectedSourceLanguage = detectedLang,
+                            targetLanguage = smartTarget
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isDetectingLanguage = false
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTranslateSheet() {
+        translationDetectJob?.cancel()
+        _uiState.update { cur ->
+            cur.copy(
+                translation = cur.translation.copy(
+                    isDialogVisible = false,
+                    isDetectingLanguage = false,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun setManualSourceLanguage(language: TranslationLanguage?) {
+        _uiState.update { cur ->
+            cur.copy(
+                translation = cur.translation.copy(
+                    manualSourceLanguage = language,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun setTargetTranslationLanguage(language: TranslationLanguage) {
+        hasUserPickedTargetLanguage = true
+        _uiState.update { cur ->
+            cur.copy(
+                translation = cur.translation.copy(
+                    targetLanguage = language,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun confirmTranslatePage() {
+        val state = _uiState.value
+        val pageIndex = state.currentPage
+        val docUri = state.documentUri
+        val sourceLang = state.translation.effectiveSourceLanguage
+        val targetLang = state.translation.targetLanguage
+
+        val targetPages = buildList {
+            if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+                addAll(state.activeSpread.readingOrderPages.distinct())
+            } else {
+                add(pageIndex)
+            }
+        }
+
+        translationDetectJob?.cancel()
+        translationRunJob?.cancel()
+
+        _uiState.update { cur ->
+            cur.copy(
+                translation = cur.translation.copy(
+                    isDialogVisible = false,
+                    isDetectingLanguage = false,
+                    isTranslating = true,
+                    isDownloadingModel = false,
+                    errorMessage = null
+                )
+            )
+        }
+
+        translationRunJob = viewModelScope.launch {
+            try {
+                val updatedPages = state.pageTranslations.toMutableMap()
+                val updatedHidden = state.hiddenTranslationPages.toMutableSet()
+                var anyBlocksTranslated = false
+
+                for (pIdx in targetPages) {
+                    val bmp = resolveBestBitmapForPage(pIdx, if (pIdx == pageIndex) state.bitmap else null)
+                        ?: continue
+                    val cacheKey = "$docUri#$pIdx#${sourceLang.name}->${targetLang.name}"
+                    val overlay = translatedOverlayCache[cacheKey] ?: run {
+                        val ocrKey = "$docUri#$pIdx#${sourceLang.ocrScript.name}"
+                        val cachedOcr = pageOcrCache[ocrKey]
+                        val result = translationBackend.translatePage(
+                            bitmap = bmp,
+                            documentUri = docUri,
+                            pageIndex = pIdx,
+                            comicType = state.comicType,
+                            ocrResult = cachedOcr,
+                            sourceLanguage = sourceLang,
+                            targetLanguage = targetLang,
+                            onProgress = { event ->
+                                _uiState.update { cur ->
+                                    cur.copy(
+                                        translation = cur.translation.copy(
+                                            isDownloadingModel = event is TranslationProgressEvent.DownloadingModels
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                        translatedOverlayCache[cacheKey] = result
+                        result
+                    }
+                    if (overlay.blocks.isNotEmpty()) {
+                        anyBlocksTranslated = true
+                        updatedPages[pIdx] = overlay
+                        updatedHidden.remove(pIdx)
+                    }
+                }
+
+                _uiState.update { cur ->
+                    val currentOverlay = updatedPages[cur.currentPage]
+                    cur.copy(
+                        pageTranslations = updatedPages,
+                        hiddenTranslationPages = updatedHidden,
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false,
+                            activeOverlay = currentOverlay,
+                            isOverlayVisible = currentOverlay != null && cur.currentPage !in updatedHidden,
+                            errorMessage = null
+                        ),
+                        directionToastMessage = if (!anyBlocksTranslated) {
+                            str(R.string.reader_translate_no_text_found)
+                        } else {
+                            cur.directionToastMessage
+                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OfflineModelMissingException) {
+                val msg = str(
+                    R.string.reader_translate_model_offline_error,
+                    str(e.sourceLanguage.labelRes),
+                    str(e.targetLanguage.labelRes)
+                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false,
+                            errorMessage = msg
+                        ),
+                        directionToastMessage = msg
+                    )
+                }
+            } catch (_: Throwable) {
+                val msg = str(R.string.reader_translate_failed)
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false,
+                            errorMessage = msg
+                        ),
+                        directionToastMessage = msg
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePageTranslationVisibility() {
+        val state = _uiState.value
+        val pageIndex = state.currentPage
+        if (!state.pageTranslations.containsKey(pageIndex)) return
+        val targetPages = if (state.isTwoPageSpreadActive && state.activeSpread != null) {
+            state.activeSpread.readingOrderPages.filter { it in state.pageTranslations }
+        } else {
+            listOf(pageIndex)
+        }
+        val currentlyVisible = pageIndex !in state.hiddenTranslationPages
+        val nextHidden = state.hiddenTranslationPages.toMutableSet()
+        if (currentlyVisible) {
+            nextHidden.addAll(targetPages)
+        } else {
+            nextHidden.removeAll(targetPages.toSet())
+        }
+        _uiState.update { cur ->
+            val currentOverlay = cur.pageTranslations[cur.currentPage]
+            cur.copy(
+                hiddenTranslationPages = nextHidden,
+                translation = cur.translation.copy(
+                    isDialogVisible = false,
+                    activeOverlay = currentOverlay,
+                    isOverlayVisible = currentOverlay != null && cur.currentPage !in nextHidden
+                )
+            )
+        }
+    }
+
+    private fun resolveBestBitmapForPage(pageIndex: Int, fallback: Bitmap?): Bitmap? {
+        val session = activeSession
+        val fromCache = if (session != null && pageIndex in 0 until session.pageCount) {
+            repository.getCachedPageBitmap(session, pageIndex)?.takeIf { !it.isRecycled }
+        } else {
+            null
+        }
+        val candidate = fromCache ?: fallback?.takeIf { !it.isRecycled }
+        if (candidate != null) return candidate
+        val currentState = _uiState.value
+        if (currentState.isTwoPageSpreadActive &&
+            currentState.activeSpread?.secondaryPageIndex == pageIndex
+        ) {
+            return currentState.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+        }
+        return null
     }
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
@@ -20,6 +21,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.LegacyStorageCleanup
 import com.example.model.AppLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.example.model.AppThemeMode
 import com.example.ui.i18n.AppLocaleManager
@@ -29,10 +31,13 @@ import com.example.ui.navigation.PanelFlowNavHost
 import com.example.ui.reader.LocalVolumeKeyController
 import com.example.ui.reader.VolumeKeyController
 import com.example.ui.theme.PanelFlowTheme
+import com.example.widget.ReadingProgressWidgetProvider
+import com.example.widget.ReadingProgressWidgetUpdater
 
 class MainActivity : ComponentActivity() {
 
     private val volumeKeyController = VolumeKeyController()
+    private val pendingWidgetBookUri = MutableStateFlow<String?>(null)
 
     @Volatile
     private var currentAppLanguage: AppLanguage = AppLanguage.ENGLISH
@@ -74,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        extractWidgetBookUri(intent)
         lifecycleScope.launch(Dispatchers.IO) {
             LegacyStorageCleanup.runOnce(applicationContext)
         }
@@ -81,14 +87,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val libraryViewModel: LibraryViewModel = viewModel()
             val state by libraryViewModel.uiState.collectAsStateWithLifecycle()
+            val pendingOpenBookUri by pendingWidgetBookUri.collectAsStateWithLifecycle()
             val appLanguage = state.preferences.appLanguage
 
             // Synchronously update Activity resources and AppLocaleManager so any newly opened
             // Dialog, AlertDialog, ModalBottomSheet, or DropdownMenu resolves in the active language.
             currentAppLanguage = appLanguage
             AppLocaleManager.setLanguage(appLanguage)
-            LaunchedEffect(appLanguage) {
+            val appThemeMode = state.preferences.themeMode
+            LaunchedEffect(appLanguage, appThemeMode) {
                 AppLocaleManager.persistLanguageSync(applicationContext, appLanguage)
+                ReadingProgressWidgetUpdater.requestUpdate(applicationContext)
             }
 
             val darkTheme = when (state.preferences.themeMode) {
@@ -113,11 +122,30 @@ class MainActivity : ComponentActivity() {
                         dynamicColor = !isEInk,
                         eInkMode = isEInk
                     ) {
-                        PanelFlowNavHost(libraryViewModel = libraryViewModel)
+                        PanelFlowNavHost(
+                            libraryViewModel = libraryViewModel,
+                            pendingOpenBookUri = pendingOpenBookUri,
+                            onConsumePendingOpenBookUri = { pendingWidgetBookUri.value = null }
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractWidgetBookUri(intent)
+    }
+
+    private fun extractWidgetBookUri(intent: Intent?) {
+        val uri = intent?.getStringExtra(ReadingProgressWidgetProvider.EXTRA_OPEN_BOOK_URI)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+        pendingWidgetBookUri.value = uri
+        intent.removeExtra(ReadingProgressWidgetProvider.EXTRA_OPEN_BOOK_URI)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
