@@ -200,6 +200,7 @@ fun ReaderViewport(
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
     onStepNext: () -> Unit,
     onStepPrev: () -> Unit,
+    onSelectBubbleStep: (Int, Boolean) -> Unit = { _, _ -> },
     onPageNext: () -> Unit = {},
     onPagePrev: () -> Unit = {},
     onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
@@ -736,6 +737,8 @@ fun ReaderViewport(
         val latestBoxH by rememberUpdatedState(boxH)
         val latestFittedW by rememberUpdatedState(fittedW)
         val latestFittedH by rememberUpdatedState(fittedH)
+        val latestBaseLeft by rememberUpdatedState(baseLeft)
+        val latestBaseTop by rememberUpdatedState(baseTop)
         val latestCurrentPageZoomState by rememberUpdatedState(currentPageZoomState)
         val latestPersistFullPageZoomState by rememberUpdatedState(persistFullPageZoomState)
         val latestFullPageZoomScaleAnim by rememberUpdatedState(fullPageZoomScaleAnim)
@@ -759,6 +762,8 @@ fun ReaderViewport(
         val latestCurrentStepIndex by rememberUpdatedState(currentStepIndex)
         val latestSpreadPanelSteps by rememberUpdatedState(spreadPanelSteps)
         val latestCurrentSpreadStepIndex by rememberUpdatedState(currentSpreadStepIndex)
+        val latestUseSpreadPanelSteps by rememberUpdatedState(useSpreadPanelSteps)
+        val latestActiveStepIsOverview by rememberUpdatedState(activeStepIsOverview)
         val latestIsNormalFullPageMode by rememberUpdatedState(isNormalFullPageMode)
         val latestIsFullPagePeek by rememberUpdatedState(isFullPagePeek)
         val latestComicType by rememberUpdatedState(comicType)
@@ -768,6 +773,7 @@ fun ReaderViewport(
         val latestDoubleTapZoomScale by rememberUpdatedState(doubleTapZoomScale)
         val latestOnStepNext by rememberUpdatedState(onStepNext)
         val latestOnStepPrev by rememberUpdatedState(onStepPrev)
+        val latestOnSelectBubbleStep by rememberUpdatedState(onSelectBubbleStep)
         val latestOnPageNext by rememberUpdatedState(onPageNext)
         val latestOnPagePrev by rememberUpdatedState(onPagePrev)
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
@@ -1152,10 +1158,9 @@ fun ReaderViewport(
                     doubleTapMaxDistancePx = doubleTapMaxDistancePx,
                     shouldDetectLongPress = { true },
                     shouldAwaitDoubleTap = { _ ->
-                        val isZoomed = latestReadingMode == ReadingMode.PANEL_BY_PANEL &&
-                            !latestIsFullPagePeek &&
-                            (panelExtraScale > 1.03f || panelHasManualPan)
-                        isZoomed || (latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek)
+                        val isPanelMode = latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek
+                        val isBubbleMode = latestReadingMode == ReadingMode.BUBBLE_ZOOM && !latestIsFullPagePeek
+                        isPanelMode || isBubbleMode
                     },
                     onDoubleTap = { tapOffset ->
                         val curMode = latestReadingMode
@@ -1189,6 +1194,34 @@ fun ReaderViewport(
                                 panelExtraScale = actualExtra
                                 panelExtraTx = cx
                                 panelExtraTy = cy
+                            }
+                        } else if (curMode == ReadingMode.BUBBLE_ZOOM && !latestIsFullPagePeek) {
+                            val useSpread = latestUseSpreadPanelSteps
+                            if (!latestActiveStepIsOverview) {
+                                // Dismiss enlarged bubble on double-tap anywhere on screen
+                                latestOnSelectBubbleStep(0, useSpread)
+                            } else {
+                                val normX = (tapOffset.x - latestBaseLeft) / latestFittedW.coerceAtLeast(1f)
+                                val normY = (tapOffset.y - latestBaseTop) / latestFittedH.coerceAtLeast(1f)
+                                if (normX in -0.02f..1.02f && normY in -0.02f..1.02f) {
+                                    val candidates = if (useSpread) {
+                                        latestSpreadPanelSteps.mapIndexedNotNull { idx, step ->
+                                            if (step.isFullPageOverview) null else idx to step.spreadBounds
+                                        }
+                                    } else {
+                                        latestAnalysis?.bubbleSteps.orEmpty().mapIndexedNotNull { idx, step ->
+                                            if (step.isFullPageOverview) null else idx to step.bounds
+                                        }
+                                    }
+                                    val hitStepIdx = findBubbleStepIndexAtNormalizedPoint(
+                                        normX = normX,
+                                        normY = normY,
+                                        steps = candidates
+                                    )
+                                    if (hitStepIdx != null) {
+                                        latestOnSelectBubbleStep(hitStepIdx, useSpread)
+                                    }
+                                }
                             }
                         }
                     },
@@ -2384,4 +2417,34 @@ private suspend fun AwaitPointerEventScope.awaitRemainingPointersUp() {
     while (currentEvent.changes.any { it.pressed }) {
         awaitPointerEvent()
     }
+}
+
+internal fun findBubbleStepIndexAtNormalizedPoint(
+    normX: Float,
+    normY: Float,
+    steps: List<Pair<Int, NormalizedRect>>
+): Int? {
+    if (steps.isEmpty()) return null
+
+    fun distSqToCenter(rect: NormalizedRect): Float {
+        val dx = normX - rect.centerX
+        val dy = normY - rect.centerY
+        return dx * dx + dy * dy
+    }
+
+    val exactMatches = steps.filter { (_, rect) -> rect.contains(normX, normY) }
+    if (exactMatches.isNotEmpty()) {
+        return exactMatches
+            .minWith(compareBy<Pair<Int, NormalizedRect>> { it.second.area }.thenBy { distSqToCenter(it.second) })
+            .first
+    }
+
+    val paddedMatches = steps.filter { (_, rect) -> rect.padded(0.018f, 0.015f).contains(normX, normY) }
+    if (paddedMatches.isNotEmpty()) {
+        return paddedMatches
+            .minByOrNull { distSqToCenter(it.second) }
+            ?.first
+    }
+
+    return null
 }

@@ -657,6 +657,7 @@ fun PanelFlowNavHost(
                 onBack = { navController.popBackStack() },
                 onStepNext = readerViewModel::stepNext,
                 onStepPrev = readerViewModel::stepPrevious,
+                onSelectBubbleStep = readerViewModel::selectGuidedStep,
                 onPageNext = readerViewModel::turnPageNext,
                 onPagePrev = readerViewModel::turnPagePrevious,
                 onJumpToPage = readerViewModel::jumpToPage,

@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,10 +36,12 @@ import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.ReadingModeSelectorBlock
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderUiState
+import com.example.ui.reader.findBubbleStepIndexAtNormalizedPoint
 import com.example.ui.theme.PanelFlowTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -392,6 +395,7 @@ class BubbleZoomTest {
             composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
                 click(Offset(width * 0.88f, height * 0.50f))
             }
+            composeRule.mainClock.advanceTimeBy(300L)
             composeRule.waitForIdle()
         }
 
@@ -502,5 +506,166 @@ class BubbleZoomTest {
         composeRule.waitForIdle()
         assertEquals(2, togglePreferredClicks)
         assertFalse(preferBubble)
+    }
+
+    @Test
+    fun `findBubbleStepIndexAtNormalizedPoint handles exact hits overlap tiebreak padding and misses`() {
+        val steps = listOf(
+            1 to NormalizedRect(0.10f, 0.10f, 0.50f, 0.40f), // larger bubble
+            2 to NormalizedRect(0.20f, 0.15f, 0.35f, 0.25f), // smaller nested/overlapping bubble
+            3 to NormalizedRect(0.60f, 0.60f, 0.85f, 0.78f)  // separate bubble
+        )
+
+        // Exact hit inside overlap picks smaller bubble (index 2)
+        assertEquals(2, findBubbleStepIndexAtNormalizedPoint(0.25f, 0.20f, steps))
+
+        // Exact hit only in larger bubble picks index 1
+        assertEquals(1, findBubbleStepIndexAtNormalizedPoint(0.12f, 0.35f, steps))
+
+        // Slightly outside bubble 3 within finger padding picks index 3
+        assertEquals(3, findBubbleStepIndexAtNormalizedPoint(0.86f, 0.70f, steps))
+
+        // Empty artwork far from any bubble returns null
+        assertNull(findBubbleStepIndexAtNormalizedPoint(0.10f, 0.90f, steps))
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-port")
+    fun `bubble zoom double tap opens tapped bubble and double tap anywhere closes it without toggling hud`() {
+        AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
+        // Bitmap aspect ratio 400x800 matches w400dp-h800dp viewport cleanly (baseLeft=0, baseTop=0)
+        val bmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        val panel = DetectedPanel(0, NormalizedRect(0.05f, 0.05f, 0.95f, 0.95f))
+        val bubble1 = NormalizedRect(0.10f, 0.10f, 0.42f, 0.24f)
+        val bubble2 = NormalizedRect(0.50f, 0.42f, 0.88f, 0.60f)
+        val (orderedBubbles, bubbleSteps) = PanelAndBubbleDetector.buildBubbleStepsForPanels(
+            panels = listOf(panel),
+            rawBubbles = listOf(bubble1, bubble2),
+            direction = ReadingDirection.LEFT_TO_RIGHT
+        )
+
+        var stepIdx by mutableIntStateOf(0)
+
+        composeRule.setContent {
+            val state = ReaderUiState(
+                documentUri = "content://test/bubble_double_tap.cbz",
+                title = "Bubble Double Tap",
+                readingMode = ReadingMode.BUBBLE_ZOOM,
+                comicType = ComicType.COMIC,
+                pageCount = 3,
+                currentPage = 0,
+                currentStepIndex = stepIdx,
+                totalStepsOnPage = bubbleSteps.size,
+                bitmap = bmp,
+                isLoading = false,
+                panelTransitionAnimated = false,
+                analysis = PageAnalysisResult(
+                    pageIndex = 0,
+                    imageWidth = 400,
+                    imageHeight = 800,
+                    panels = listOf(panel),
+                    panelSteps = listOf(
+                        PanelFocusStep(0, null, NormalizedRect(0f, 0f, 1f, 1f), true),
+                        PanelFocusStep(1, 0, panel.bounds, false),
+                        PanelFocusStep(2, null, NormalizedRect(0f, 0f, 1f, 1f), true)
+                    ),
+                    readingDirection = ReadingDirection.LEFT_TO_RIGHT,
+                    bubbles = orderedBubbles,
+                    bubbleSteps = bubbleSteps
+                )
+            )
+            PanelFlowTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ENGLISH) {
+                    ProvideAppLocale {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ReaderScreen(
+                                state = state,
+                                onBack = {},
+                                onStepNext = { stepIdx = (stepIdx + 1).coerceAtMost(bubbleSteps.lastIndex) },
+                                onStepPrev = { stepIdx = (stepIdx - 1).coerceAtLeast(0) },
+                                onSelectBubbleStep = { target, _ ->
+                                    stepIdx = target.coerceIn(0, bubbleSteps.lastIndex)
+                                },
+                                onJumpToPage = {},
+                                onReadingModeChange = {},
+                                onComicTypeChange = {},
+                                onToggleFullPagePeek = {},
+                                onTogglePanelGuides = {},
+                                onToggleDimOutside = {},
+                                onToggleAutoRotateWidePanels = {},
+                                onPanelSwipeActionChange = {},
+                                onDoubleTapZoomChange = {},
+                                onPageTurnAnimationChange = {},
+                                onPanelTransitionAnimatedChange = {},
+                                onGetCachedPageThumbnail = { null },
+                                onLoadPageThumbnail = { null },
+                                onToggleGuidedMode = {},
+                                onClearDirectionToast = {},
+                                onEnterPanelEditMode = {},
+                                onClosePanelEditMode = {},
+                                onSelectEditPanel = {},
+                                onUpdateEditPanel = { _, _ -> },
+                                onAddEditPanel = {},
+                                onNudgeEditPanel = { _, _ -> },
+                                onScaleEditPanel = {},
+                                onMoveEditPanelOrder = {},
+                                onDeleteEditPanel = {},
+                                onRedetectEditPanels = {},
+                                onSaveEditedPanels = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Hide HUD first with a single center tap so we can assert double-tap never pops HUD back open
+        composeRule.onNodeWithTag("enter_panel_edit_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+            click(Offset(width * 0.50f, height * 0.80f))
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("enter_panel_edit_button").assertCountEquals(0)
+
+        // 1. Double-tap directly over bubble 2 (center 0.69, 0.51) -> jumps straight to step 2 without showing HUD
+        composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+            doubleClick(
+                position = Offset(width * bubble2.centerX, height * bubble2.centerY),
+                delayMillis = 80L
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(2, stepIdx)
+        composeRule.onNodeWithTag("reader_bubble_zoom_overlay").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("enter_panel_edit_button").assertCountEquals(0)
+
+        // 2. Double-tap anywhere else on the screen (empty bottom-left) -> dismisses enlarged bubble back to overview (step 0) without showing HUD
+        composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+            doubleClick(
+                position = Offset(width * 0.15f, height * 0.85f),
+                delayMillis = 80L
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(0, stepIdx)
+        composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("enter_panel_edit_button").assertCountEquals(0)
+
+        // 3. Double-tap empty page area on overview -> stays on overview and does not toggle HUD
+        composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+            doubleClick(
+                position = Offset(width * 0.20f, height * 0.82f),
+                delayMillis = 80L
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        assertEquals(0, stepIdx)
+        composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("enter_panel_edit_button").assertCountEquals(0)
     }
 }

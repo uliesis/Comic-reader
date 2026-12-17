@@ -1603,6 +1603,37 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun selectGuidedStep(stepIndex: Int, isSpreadStep: Boolean = false) {
+        noteReadingActivity()
+        val state = _uiState.value
+        if (state.isLoading || state.isAnalyzing) return
+        if (!state.readingMode.isGuidedStepMode()) return
+
+        if (isSpreadStep && state.isTwoPageSpreadActive && state.spreadPanelSteps.isNotEmpty()) {
+            val clampedSpreadIdx = stepIndex.coerceIn(0, state.spreadPanelSteps.lastIndex)
+            val targetStep = state.spreadPanelSteps[clampedSpreadIdx]
+            _uiState.update {
+                it.copy(
+                    currentSpreadStepIndex = clampedSpreadIdx,
+                    currentStepIndex = targetStep.sourceStepIndex,
+                    isFullPagePeek = false
+                )
+            }
+            schedulePersistProgress(targetStep.sourcePageIndex, targetStep.sourceStepIndex, state.pageCount)
+            return
+        }
+
+        val total = state.totalStepsOnPage.coerceAtLeast(1)
+        val clampedStep = stepIndex.coerceIn(0, total - 1)
+        _uiState.update {
+            it.copy(
+                currentStepIndex = clampedStep,
+                isFullPagePeek = false
+            )
+        }
+        schedulePersistProgress(state.currentPage, clampedStep, state.pageCount)
+    }
+
     fun turnPageNext() {
         noteReadingActivity()
         val state = _uiState.value
