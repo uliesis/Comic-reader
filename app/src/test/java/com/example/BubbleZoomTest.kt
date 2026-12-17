@@ -36,6 +36,7 @@ import com.example.ui.i18n.ProvideAppLocale
 import com.example.ui.library.ReadingModeSelectorBlock
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderUiState
+import com.example.ui.reader.computeBubbleZoomScale
 import com.example.ui.reader.findBubbleStepIndexAtNormalizedPoint
 import com.example.ui.theme.PanelFlowTheme
 import org.junit.After
@@ -667,5 +668,18 @@ class BubbleZoomTest {
         assertEquals(0, stepIdx)
         composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
         composeRule.onAllNodesWithTag("enter_panel_edit_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun `computeBubbleZoomScale applies configured doubleTapZoomScale and clamps to viewport limits`() {
+        // Small bubble (100x80) inside 368x464 max pop area -> fits all 4 settings exactly
+        assertEquals(1.5f, computeBubbleZoomScale(1.5f, 100f, 80f, 368f, 464f), 0.001f)
+        assertEquals(2.0f, computeBubbleZoomScale(2.0f, 100f, 80f, 368f, 464f), 0.001f)
+        assertEquals(2.5f, computeBubbleZoomScale(2.5f, 100f, 80f, 368f, 464f), 0.001f)
+        assertEquals(3.0f, computeBubbleZoomScale(3.0f, 100f, 80f, 368f, 464f), 0.001f)
+
+        // Large bubble (220x150) inside 368x464 -> 1.5x fits, 3.0x clamps to 368/220 = 1.6727f
+        assertEquals(1.5f, computeBubbleZoomScale(1.5f, 220f, 150f, 368f, 464f), 0.001f)
+        assertEquals(368f / 220f, computeBubbleZoomScale(3.0f, 220f, 150f, 368f, 464f), 0.001f)
     }
 }

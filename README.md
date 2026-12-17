@@ -99,7 +99,7 @@ Default Reader Preferences is in Settings. It sets how a comic reads by default,
 
 - Reading Mode: Full Page, Panel by Panel, Bubble Zoom or Vertical Scroll.
 - Book Type and Panel Order: Comic (Left to Right), Manga (Right to Left) or Webtoon.
-- Double-Tap Zoom Level: 1.5x, 2x, 2.5x or 3x. It applies only when you double-tap to zoom in.
+- Double-Tap Zoom Level: 1.5x, 2x, 2.5x or 3x. Applies when you double-tap to zoom in and when enlarging bubbles in Bubble Zoom.
 - Page Turn Animation: Book Page (default), Curved Page or None.
 - Panel-by-Panel Transition: Animated or Instant. Animated is a smooth camera glide, Instant jumps immediately to the panel.
 - 2-page view in landscape / Always show in pairs.
@@ -276,7 +276,7 @@ Preferencias por defecto del lector está en Ajustes. Pone cómo se lee un cómi
 
 - Modo de lectura: Página completa, Panel por panel, Bubble Zoom o Scroll vertical.
 - Tipo de libro y orden de paneles: Cómic (izquierda a derecha), Manga (derecha a izquierda) o Webtoon.
-- Nivel de zoom con doble toque: 1.5x, 2x, 2.5x o 3x. Solo se aplica al hacer doble toque para acercar.
+- Nivel de zoom con doble toque: 1.5x, 2x, 2.5x o 3x. Se aplica al hacer doble toque para acercar y al ampliar burbujas en Bubble Zoom.
 - Animación de cambio de página: Hoja de libro (por defecto), Página curva o Ninguna.
 - Transición panel a panel: Animated o Instant. Animated es un deslizamiento suave de cámara, Instant salta de inmediato al panel.
 - Vista de 2 páginas en horizontal / Mostrar siempre en pares.
@@ -331,7 +331,7 @@ Statistics está en el menú de abajo.
 Sincroniza tu progreso y tus ajustes a otro dispositivo sin cuenta de Google y sin internet, usando Bluetooth y WiFi Direct.
 
 - En Ajustes > Respaldo, toca Enviar a otro dispositivo o Recibir de otro dispositivo. Los dos teléfonos deben estar cerca, con la app abierta, con Bluetooth y WiFi prendidos. Elige el otro dispositivo y confirma el código de 4 dígitos en los dos.
-- Enviar a otro dispositivo envía solo tu información, sin archivos de cómics: progreso de lectura, ajustes, paneles editados, series, guides, links y estadísticas de lectura. No envía archivos CBZ, CBR ni PDF, ni portadas, ni tu API key de Comic Vine.
+- Enviar a otro dispositivo envía solo tu información, sin archivos de cómics: progreso de lectura, ajustes, paneles editados, series, guías, links y estadísticas de lectura. No envía archivos CBZ, CBR ni PDF, ni portadas, ni tu API key de Comic Vine.
 - En Library o Reading, selecciona un cómic y toca Enviar a otro dispositivo para enviar un solo cómic, con su sinopsis, la información de la serie, el progreso de lectura y la información de Comic Vine. El archivo del cómic solo se envía si no está ya en el otro dispositivo. Si ya está ahí, solo se envían las actualizaciones: sinopsis, estado y porcentajes de lectura.
 - Al recibir un respaldo, se fusiona quedándose con el progreso más reciente de cada cómic. Antes de importar, la app hace una copia local por si el archivo viene corrupto. Después, vuelve a enlazar las carpetas en ese teléfono, y el respaldo se empareja con los archivos por nombre y tamaño, no por la ruta, porque la ruta cambia de teléfono a teléfono.
 - Si se pierde la conexión a la mitad, la app avisa y permite intentarlo de nuevo, sin importar nada a medias.
@@ -348,4 +348,4 @@ Sincroniza tu progreso y tus ajustes a otro dispositivo sin cuenta de Google y s
 
 ## Apoyo
 
-Is te gusta PanelFlow, [invítame un café](https://buymeacoffee.com/uliesis).
+Si te gusta PanelFlow, [invítame un café](https://buymeacoffee.com/uliesis).

@@ -2018,11 +2018,13 @@ fun ReaderViewport(
             val bubbleBottomSafePx = with(density) { 24.dp.toPx() }
             val maxPopW = (boxW - bubbleMarginPx * 2f).coerceAtLeast(100f)
             val maxPopH = (boxH - bubbleTopSafePx - bubbleBottomSafePx).coerceAtMost(boxH * 0.58f).coerceAtLeast(100f)
-            val fitCapScale = min(maxPopW / origScreenW, maxPopH / origScreenH).coerceAtLeast(1.0f)
-            val maxScaleCap = min(fitCapScale, 3.60f).coerceAtLeast(1.0f)
-            val minScaleFloor = min(1.20f, maxScaleCap)
-            val desiredBubbleScale = max(2.25f, (boxW * 0.56f) / origScreenW)
-                .coerceIn(minScaleFloor, maxScaleCap)
+            val desiredBubbleScale = computeBubbleZoomScale(
+                configuredZoomScale = doubleTapZoomScale,
+                origScreenW = origScreenW,
+                origScreenH = origScreenH,
+                maxPopW = maxPopW,
+                maxPopH = maxPopH
+            )
             val minPopW = min(origScreenW, maxPopW)
             val minPopH = min(origScreenH, maxPopH)
             val targetPopW = (origScreenW * desiredBubbleScale).coerceIn(minPopW, maxPopW)
@@ -2447,4 +2449,18 @@ internal fun findBubbleStepIndexAtNormalizedPoint(
     }
 
     return null
+}
+
+internal fun computeBubbleZoomScale(
+    configuredZoomScale: Float,
+    origScreenW: Float,
+    origScreenH: Float,
+    maxPopW: Float,
+    maxPopH: Float
+): Float {
+    val safeW = origScreenW.coerceAtLeast(1f)
+    val safeH = origScreenH.coerceAtLeast(1f)
+    val fitCapScale = min(maxPopW / safeW, maxPopH / safeH).coerceAtLeast(1.0f)
+    val requestedScale = configuredZoomScale.coerceIn(1.5f, 3.0f)
+    return requestedScale.coerceAtMost(fitCapScale)
 }

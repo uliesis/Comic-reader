@@ -187,7 +187,7 @@
     <string name="prefs_panel_transition_animated">Animated</string>
     <string name="prefs_panel_transition_instant">Instant</string>
     <string name="prefs_double_tap_zoom_title">Double-Tap Zoom Level</string>
-    <string name="prefs_double_tap_zoom_subtitle">Applies only when double-tapping to zoom in</string>
+    <string name="prefs_double_tap_zoom_subtitle">Applies when double-tapping to zoom in and in Bubble Zoom</string>
     <string name="prefs_always_show_in_pairs_title">Always show in pairs</string>
     <string name="prefs_always_show_in_pairs_subtitle">Fill the empty side before a double page in horizontal 2-page mode</string>
     <string name="reader_filler_story_continues">The story continues on the next page!</string>
