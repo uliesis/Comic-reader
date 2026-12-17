@@ -51,7 +51,9 @@ data class SpreadPanelStep(
     val panelIndex: Int?,
     /** Normalized bounds inside the combined spread canvas [0..1] x [0..1]. */
     val spreadBounds: NormalizedRect,
-    val isFullPageOverview: Boolean
+    val isFullPageOverview: Boolean,
+    /** Normalized bounds inside the original [sourcePageIndex] image [0..1] x [0..1]. */
+    val pageBounds: NormalizedRect = spreadBounds
 )
 
 object SpreadLayoutCalculator {
@@ -187,14 +189,16 @@ object SpreadLayoutCalculator {
         spread: SpreadSlot,
         primaryAnalysis: PageAnalysisResult?,
         secondaryAnalysis: PageAnalysisResult?,
-        leftSlotFraction: Float = 0.5f
+        leftSlotFraction: Float = 0.5f,
+        stepsSelector: (PageAnalysisResult) -> List<PanelFocusStep> = { it.panelSteps },
+        includeTrailingOverview: Boolean = false
     ): List<SpreadPanelStep> {
         val steps = ArrayList<SpreadPanelStep>()
         val fullSpreadRect = NormalizedRect(0f, 0f, 1f, 1f)
 
-        // Wide single page in Panel-by-Panel mode: NEVER split into two pages!
+        // Wide single page in guided mode: NEVER split into two pages!
         if (spread.isWideSinglePage) {
-            val pageSteps = primaryAnalysis?.panelSteps.orEmpty()
+            val pageSteps = primaryAnalysis?.let(stepsSelector).orEmpty()
             if (pageSteps.isEmpty()) {
                 return listOf(
                     SpreadPanelStep(
@@ -203,7 +207,8 @@ object SpreadLayoutCalculator {
                         sourceStepIndex = 0,
                         panelIndex = null,
                         spreadBounds = fullSpreadRect,
-                        isFullPageOverview = true
+                        isFullPageOverview = true,
+                        pageBounds = fullSpreadRect
                     )
                 )
             }
@@ -215,7 +220,8 @@ object SpreadLayoutCalculator {
                         sourceStepIndex = idx,
                         panelIndex = step.panelIndex,
                         spreadBounds = step.bounds,
-                        isFullPageOverview = step.isFullPageOverview
+                        isFullPageOverview = step.isFullPageOverview,
+                        pageBounds = step.bounds
                     )
                 )
             }
@@ -230,28 +236,31 @@ object SpreadLayoutCalculator {
                 sourceStepIndex = 0,
                 panelIndex = null,
                 spreadBounds = fullSpreadRect,
-                isFullPageOverview = true
+                isFullPageOverview = true,
+                pageBounds = fullSpreadRect
             )
         )
 
         fun appendPageSteps(pageIndex: Int, analysis: PageAnalysisResult?) {
-            val pageSteps: List<PanelFocusStep> = analysis?.panelSteps.orEmpty()
+            val pageSteps: List<PanelFocusStep> = analysis?.let(stepsSelector).orEmpty()
             val isLeft = spread.leftPageIndex == pageIndex
-            // Skip duplicate overview steps (index 0 when isFullPageOverview == true) because spread overview is already step 0
-            val panelOnly = pageSteps.filterIndexed { idx, step -> !(idx == 0 && step.isFullPageOverview) }
+            // Skip overview steps so spread overview appears only at start (and optional trailing overview)
+            val panelOnly = pageSteps.filter { !it.isFullPageOverview }
             if (panelOnly.isEmpty()) {
-                // Single whole-page step for this half if no individual panels were detected
-                val halfRect = mapPageRectToSpread(fullSpreadRect, isLeft, leftSlotFraction)
-                steps.add(
-                    SpreadPanelStep(
-                        spreadStepIndex = steps.size,
-                        sourcePageIndex = pageIndex,
-                        sourceStepIndex = 0,
-                        panelIndex = null,
-                        spreadBounds = halfRect,
-                        isFullPageOverview = false
+                if (!includeTrailingOverview) {
+                    val halfRect = mapPageRectToSpread(fullSpreadRect, isLeft, leftSlotFraction)
+                    steps.add(
+                        SpreadPanelStep(
+                            spreadStepIndex = steps.size,
+                            sourcePageIndex = pageIndex,
+                            sourceStepIndex = 0,
+                            panelIndex = null,
+                            spreadBounds = halfRect,
+                            isFullPageOverview = false,
+                            pageBounds = fullSpreadRect
+                        )
                     )
-                )
+                }
                 return
             }
             for (step in panelOnly) {
@@ -263,7 +272,8 @@ object SpreadLayoutCalculator {
                         sourceStepIndex = step.stepIndex,
                         panelIndex = step.panelIndex,
                         spreadBounds = mapped,
-                        isFullPageOverview = step.isFullPageOverview
+                        isFullPageOverview = step.isFullPageOverview,
+                        pageBounds = step.bounds
                     )
                 )
             }
@@ -273,6 +283,19 @@ object SpreadLayoutCalculator {
         appendPageSteps(spread.primaryPageIndex, primaryAnalysis)
         spread.secondaryPageIndex?.let { secPage ->
             appendPageSteps(secPage, secondaryAnalysis)
+        }
+        if (includeTrailingOverview && steps.size > 1) {
+            steps.add(
+                SpreadPanelStep(
+                    spreadStepIndex = steps.size,
+                    sourcePageIndex = spread.secondaryPageIndex ?: spread.primaryPageIndex,
+                    sourceStepIndex = (secondaryAnalysis ?: primaryAnalysis)?.let(stepsSelector)?.lastIndex ?: 0,
+                    panelIndex = null,
+                    spreadBounds = fullSpreadRect,
+                    isFullPageOverview = true,
+                    pageBounds = fullSpreadRect
+                )
+            )
         }
         return steps
     }

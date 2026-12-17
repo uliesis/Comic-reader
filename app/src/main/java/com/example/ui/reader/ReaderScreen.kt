@@ -398,7 +398,8 @@ fun ReaderScreen(
                 }
             }
 
-            bmp != null && !bmp.isRecycled && state.isEditingPanels && state.readingMode == ReadingMode.PANEL_BY_PANEL -> {
+            bmp != null && !bmp.isRecycled && state.isEditingPanels &&
+                (state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) -> {
                 PanelEditorView(
                     bitmap = bmp,
                     currentPage = state.currentPage,
@@ -601,8 +602,10 @@ fun ReaderScreen(
                             )
                         }
 
-                        // Edit Panels icon (exclusive to Panel-by-Panel mode; portrait orientation only)
-                        if (state.readingMode == ReadingMode.PANEL_BY_PANEL && bmp != null && !bmp.isRecycled) {
+                        // Edit Panels icon (available in Panel-by-Panel & Bubble Zoom modes; portrait orientation only)
+                        if ((state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) &&
+                            bmp != null && !bmp.isRecycled
+                        ) {
                             IconButton(
                                 onClick = {
                                     if (isLandscape) {
@@ -1061,7 +1064,7 @@ fun ReaderScreen(
                     )
                 }
 
-                if (state.readingMode == ReadingMode.PANEL_BY_PANEL) {
+                if (state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1526,6 +1529,15 @@ private fun buildCompactReaderStatus(state: ReaderUiState): String {
                 stringResource(R.string.reader_status_full, pagePart)
             } else {
                 stringResource(R.string.reader_status_panel, pagePart, (pStep.panelIndex ?: 0) + 1, panelCount)
+            }
+        }
+        ReadingMode.BUBBLE_ZOOM -> {
+            val bStep = state.analysis?.bubbleSteps?.getOrNull(state.currentStepIndex)
+            val bubbleCount = state.analysis?.bubbles?.size ?: 0
+            if (bStep == null || bStep.isFullPageOverview || bubbleCount == 0) {
+                stringResource(R.string.reader_status_full, pagePart)
+            } else {
+                stringResource(R.string.reader_status_bubble, pagePart, (bStep.panelIndex ?: 0) + 1, bubbleCount)
             }
         }
     }

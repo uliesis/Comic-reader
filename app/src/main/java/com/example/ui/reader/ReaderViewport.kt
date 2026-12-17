@@ -10,7 +10,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -20,6 +23,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +44,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -441,9 +449,9 @@ fun ReaderViewport(
             onViewportSizeChanged(boxW.roundToInt(), boxH.roundToInt())
         }
 
-        // High-res decode is only requested for Panel-by-Panel (Guided View) mode.
+        // High-res decode is requested for Panel-by-Panel and Bubble Zoom guided modes.
         // In Full Page mode, zoom reuses the already-cached page bitmap without reloading from disk.
-        val isGuidedModeActive = readingMode == ReadingMode.PANEL_BY_PANEL && !isFullPagePeek
+        val isGuidedModeActive = (readingMode == ReadingMode.PANEL_BY_PANEL || readingMode == ReadingMode.BUBBLE_ZOOM) && !isFullPagePeek
         LaunchedEffect(currentPage, isGuidedModeActive) {
             if (isGuidedModeActive) {
                 onRequestHighRes()
@@ -551,21 +559,22 @@ fun ReaderViewport(
             fitScrollTy = defaultManualTy
         }
 
+        val isStepGuidedMode = readingMode == ReadingMode.PANEL_BY_PANEL || readingMode == ReadingMode.BUBBLE_ZOOM
         val useSpreadPanelSteps = showTwoPageSlots &&
-            readingMode == ReadingMode.PANEL_BY_PANEL &&
+            isStepGuidedMode &&
             spreadPanelSteps.isNotEmpty()
         val activeSpreadStep = if (useSpreadPanelSteps) {
             spreadPanelSteps.getOrNull(currentSpreadStepIndex)
         } else {
             null
         }
-        val activePanelStep = if (readingMode == ReadingMode.PANEL_BY_PANEL) {
-            analysis?.panelSteps?.getOrNull(currentStepIndex)
-        } else {
-            null
+        val activePanelStep = when (readingMode) {
+            ReadingMode.PANEL_BY_PANEL -> analysis?.panelSteps?.getOrNull(currentStepIndex)
+            ReadingMode.BUBBLE_ZOOM -> analysis?.bubbleSteps?.getOrNull(currentStepIndex)
+            else -> null
         }
         val activeStepIsOverview = when (readingMode) {
-            ReadingMode.PANEL_BY_PANEL -> if (useSpreadPanelSteps) {
+            ReadingMode.PANEL_BY_PANEL, ReadingMode.BUBBLE_ZOOM -> if (useSpreadPanelSteps) {
                 activeSpreadStep?.isFullPageOverview == true
             } else {
                 activePanelStep?.isFullPageOverview == true
@@ -577,7 +586,7 @@ fun ReaderViewport(
             isNormalFullPageMode -> NormalizedRect(0f, 0f, 1f, 1f)
             useSpreadPanelSteps -> activeSpreadStep?.spreadBounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             analysis == null -> NormalizedRect(0f, 0f, 1f, 1f)
-            readingMode == ReadingMode.PANEL_BY_PANEL -> {
+            isStepGuidedMode -> {
                 activePanelStep?.bounds ?: NormalizedRect(0f, 0f, 1f, 1f)
             }
             else -> NormalizedRect(0f, 0f, 1f, 1f)
@@ -609,7 +618,7 @@ fun ReaderViewport(
             return if (rotated) Offset(pan.y, -pan.x) else pan
         }
 
-        // Base Guided View (Panel-by-Panel / Bubble Zoom) framing
+        // Base Guided View framing (Panel-by-Panel pans/zooms camera; Bubble Zoom keeps base page completely stationary)
         val basePose = remember(
             readingMode,
             isNormalFullPageMode,
@@ -623,13 +632,12 @@ fun ReaderViewport(
             baseLeft,
             baseTop
         ) {
-            if (!isNormalFullPageMode && readingMode != ReadingMode.FULL_PAGE && !activeStepIsOverview) {
+            if (!isNormalFullPageMode && readingMode == ReadingMode.PANEL_BY_PANEL && !activeStepIsOverview) {
                 val targetW = (activeFocusRect.width * fittedW).coerceAtLeast(32f)
                 val targetH = (activeFocusRect.height * fittedH).coerceAtLeast(32f)
                 val uprightZoom = min((boxW * 0.92f) / targetW, (boxH * 0.86f) / targetH).coerceIn(1f, 4.5f)
                 val rotatedZoom = min((boxH * 0.92f) / targetW, (boxW * 0.88f) / targetH).coerceIn(1f, 4.5f)
-                val shouldRotate = readingMode == ReadingMode.PANEL_BY_PANEL &&
-                    autoRotateWidePanels &&
+                val shouldRotate = autoRotateWidePanels &&
                     boxH > boxW * 1.05f &&
                     targetW > targetH * 1.15f &&
                     rotatedZoom > uprightZoom * 1.16f
@@ -648,7 +656,7 @@ fun ReaderViewport(
         }
         val isPanelRotated = basePose.rotation > 45f
 
-        // Final target camera transform (used by Panel-by-Panel mode; Full Page uses graphicsLayer + Animatable)
+        // Final target camera transform (used by Panel-by-Panel mode; Bubble Zoom keeps base page stationary; Full Page uses graphicsLayer + Animatable)
         val targetPose = remember(
             readingMode,
             isNormalFullPageMode,
@@ -660,7 +668,7 @@ fun ReaderViewport(
         ) {
             when {
                 isNormalFullPageMode -> CameraPose(1f, 0f, 0f, 0f)
-                readingMode != ReadingMode.FULL_PAGE -> {
+                readingMode == ReadingMode.PANEL_BY_PANEL -> {
                     if (panelExtraScale > 1.03f || panelHasManualPan) {
                         CameraPose(
                             scale = (basePose.scale * panelExtraScale).coerceIn(1f, 9.0f),
@@ -1520,7 +1528,8 @@ fun ReaderViewport(
                         }
 
                         if (pastSlop) {
-                            if (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || panelExtraScale > 1.03f || curDragToPan) {
+                            val allowPanelZoom = latestReadingMode == ReadingMode.PANEL_BY_PANEL
+                            if (allowPanelZoom && (pointerCount > 1 || abs(zoomChange - 1f) > 0.01f || panelExtraScale > 1.03f || curDragToPan)) {
                                 val prevTotal = curBasePose.scale * panelExtraScale
                                 val prevTx = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTx else curBasePose.tx
                                 val prevTy = if (panelExtraScale > 1.03f || panelHasManualPan) panelExtraTy else curBasePose.ty
@@ -1845,16 +1854,16 @@ fun ReaderViewport(
                         }
                         clipPath(cutoutPath, clipOp = ClipOp.Difference) {
                             drawRect(
-                                color = Color.Black.copy(alpha = 0.72f),
+                                color = Color.Black.copy(alpha = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.56f else 0.72f),
                                 topLeft = Offset(dstLeft, dstTop),
                                 size = Size(dstW, dstH)
                             )
                         }
                     }
 
-                    // Optional numbered sequence overlay (in Panel-by-Panel mode, only visible on full-page overview / full-page peek)
+                    // Optional numbered sequence overlay (visible on full-page overview / full-page peek)
                     val shouldDrawGuides = showPanelGuides &&
-                        readingMode == ReadingMode.PANEL_BY_PANEL &&
+                        isStepGuidedMode &&
                         (analysis != null || useSpreadPanelSteps) &&
                         (activeStepIsOverview || isFullPagePeek)
                     if (shouldDrawGuides) {
@@ -1862,6 +1871,8 @@ fun ReaderViewport(
                             spreadPanelSteps
                                 .filter { !it.isFullPageOverview }
                                 .mapIndexed { idx, step -> idx to step.spreadBounds }
+                        } else if (readingMode == ReadingMode.BUBBLE_ZOOM) {
+                            analysis?.bubbles?.map { it.index to it.bounds }.orEmpty()
                         } else {
                             analysis?.panels?.map { it.index to it.bounds }.orEmpty()
                         }
@@ -1914,6 +1925,187 @@ fun ReaderViewport(
                                 textLayoutResult = badgeLayout,
                                 topLeft = Offset(badgeX + pad, badgeY + pad * 0.45f)
                             )
+                        }
+                    }
+                }
+            }
+
+            // Floating enlarged Bubble Zoom pop-out card over stationary comic page
+            val isBubbleZoomStepActive = readingMode == ReadingMode.BUBBLE_ZOOM &&
+                !isNormalFullPageMode &&
+                !activeStepIsOverview &&
+                !curlActive &&
+                activeFocusRect.width > 0.01f &&
+                activeFocusRect.height > 0.01f
+
+            val rawCropSourceBitmap = if (useSpreadPanelSteps && activeSpreadStep != null && isDualBitmapSpread) {
+                when {
+                    activeSpread?.leftPageIndex == activeSpreadStep.sourcePageIndex -> leftSpreadImage
+                    activeSpread?.rightPageIndex == activeSpreadStep.sourcePageIndex -> rightSpreadImage
+                    else -> null
+                } ?: imageBitmap
+            } else {
+                imageBitmap
+            }
+            val rawCropSourcePageIndex = if (useSpreadPanelSteps && activeSpreadStep != null) {
+                activeSpreadStep.sourcePageIndex
+            } else {
+                currentPage
+            }
+            val rawCropPageBounds = if (useSpreadPanelSteps && activeSpreadStep != null) {
+                activeSpreadStep.pageBounds
+            } else {
+                activeFocusRect
+            }
+
+            var lastBubbleFocusRect by remember(currentPage) { mutableStateOf(NormalizedRect(0.25f, 0.25f, 0.75f, 0.75f)) }
+            var lastBubbleCropBounds by remember(currentPage) { mutableStateOf(NormalizedRect(0.25f, 0.25f, 0.75f, 0.75f)) }
+            var lastBubbleCropPageIdx by remember(currentPage) { mutableIntStateOf(currentPage) }
+            if (isBubbleZoomStepActive) {
+                lastBubbleFocusRect = activeFocusRect
+                lastBubbleCropBounds = rawCropPageBounds
+                lastBubbleCropPageIdx = rawCropSourcePageIndex
+            }
+            val effectiveBubbleFocusRect = if (isBubbleZoomStepActive) activeFocusRect else lastBubbleFocusRect
+            val cropPageBounds = if (isBubbleZoomStepActive) rawCropPageBounds else lastBubbleCropBounds
+            val cropSourcePageIndex = if (isBubbleZoomStepActive) rawCropSourcePageIndex else lastBubbleCropPageIdx
+            val cropSourceBitmap = if (isBubbleZoomStepActive) rawCropSourceBitmap else imageBitmap
+
+            val origScreenLeft = baseLeft + effectiveBubbleFocusRect.left * fittedW
+            val origScreenTop = baseTop + effectiveBubbleFocusRect.top * fittedH
+            val origScreenW = (effectiveBubbleFocusRect.width * fittedW).coerceAtLeast(24f)
+            val origScreenH = (effectiveBubbleFocusRect.height * fittedH).coerceAtLeast(24f)
+            val origCenterX = origScreenLeft + origScreenW * 0.5f
+            val origCenterY = origScreenTop + origScreenH * 0.5f
+
+            val bubbleMarginPx = with(density) { 16.dp.toPx() }
+            val bubbleTopSafePx = with(density) { 20.dp.toPx() }
+            val bubbleBottomSafePx = with(density) { 24.dp.toPx() }
+            val maxPopW = (boxW - bubbleMarginPx * 2f).coerceAtLeast(100f)
+            val maxPopH = (boxH - bubbleTopSafePx - bubbleBottomSafePx).coerceAtMost(boxH * 0.58f).coerceAtLeast(100f)
+            val fitCapScale = min(maxPopW / origScreenW, maxPopH / origScreenH).coerceAtLeast(1.0f)
+            val maxScaleCap = min(fitCapScale, 3.60f).coerceAtLeast(1.0f)
+            val minScaleFloor = min(1.20f, maxScaleCap)
+            val desiredBubbleScale = max(2.25f, (boxW * 0.56f) / origScreenW)
+                .coerceIn(minScaleFloor, maxScaleCap)
+            val minPopW = min(origScreenW, maxPopW)
+            val minPopH = min(origScreenH, maxPopH)
+            val targetPopW = (origScreenW * desiredBubbleScale).coerceIn(minPopW, maxPopW)
+            val targetPopH = (origScreenH * desiredBubbleScale).coerceIn(minPopH, maxPopH)
+            val targetPopLeft = (origCenterX - targetPopW * 0.5f)
+                .coerceIn(bubbleMarginPx, (boxW - bubbleMarginPx - targetPopW).coerceAtLeast(bubbleMarginPx))
+            val targetPopTop = (origCenterY - targetPopH * 0.5f)
+                .coerceIn(bubbleTopSafePx, (boxH - bubbleBottomSafePx - targetPopH).coerceAtLeast(bubbleTopSafePx))
+
+            val useInstantBubbleSnap = eInkMode || !panelTransitionAnimated
+            val bubbleAnimSpec = if (useInstantBubbleSnap) {
+                snap<Float>()
+            } else {
+                spring<Float>(dampingRatio = 0.84f, stiffness = 620f)
+            }
+            val targetBubbleAlpha = if (isBubbleZoomStepActive) 1f else 0f
+            val targetBubbleLeft = if (isBubbleZoomStepActive) targetPopLeft else origScreenLeft
+            val targetBubbleTop = if (isBubbleZoomStepActive) targetPopTop else origScreenTop
+            val targetBubbleW = if (isBubbleZoomStepActive) targetPopW else origScreenW
+            val targetBubbleH = if (isBubbleZoomStepActive) targetPopH else origScreenH
+
+            val animBubbleAlphaState by animateFloatAsState(
+                targetValue = targetBubbleAlpha,
+                animationSpec = bubbleAnimSpec,
+                label = "bubbleAlpha"
+            )
+            val animBubbleLeftState by animateFloatAsState(
+                targetValue = targetBubbleLeft,
+                animationSpec = bubbleAnimSpec,
+                label = "bubbleLeft"
+            )
+            val animBubbleTopState by animateFloatAsState(
+                targetValue = targetBubbleTop,
+                animationSpec = bubbleAnimSpec,
+                label = "bubbleTop"
+            )
+            val animBubbleWState by animateFloatAsState(
+                targetValue = targetBubbleW,
+                animationSpec = bubbleAnimSpec,
+                label = "bubbleW"
+            )
+            val animBubbleHState by animateFloatAsState(
+                targetValue = targetBubbleH,
+                animationSpec = bubbleAnimSpec,
+                label = "bubbleH"
+            )
+
+            val animBubbleAlpha = if (useInstantBubbleSnap) targetBubbleAlpha else animBubbleAlphaState
+            val animBubbleLeft = if (useInstantBubbleSnap) targetBubbleLeft else animBubbleLeftState
+            val animBubbleTop = if (useInstantBubbleSnap) targetBubbleTop else animBubbleTopState
+            val animBubbleW = if (useInstantBubbleSnap) targetBubbleW else animBubbleWState
+            val animBubbleH = if (useInstantBubbleSnap) targetBubbleH else animBubbleHState
+
+            if (isBubbleZoomStepActive || animBubbleAlpha > 0.02f) {
+                val bubbleShape = RoundedCornerShape(16.dp)
+                val borderColor = if (eInkMode) {
+                    Color.Black
+                } else {
+                    Color.White.copy(alpha = 0.78f * animBubbleAlpha.coerceIn(0f, 1f))
+                }
+                val bubbleWidthDp = with(density) { animBubbleW.coerceAtLeast(1f).toDp() }
+                val bubbleHeightDp = with(density) { animBubbleH.coerceAtLeast(1f).toDp() }
+                val srcX = (cropPageBounds.left * cropSourceBitmap.width).roundToInt()
+                    .coerceIn(0, (cropSourceBitmap.width - 1).coerceAtLeast(0))
+                val srcY = (cropPageBounds.top * cropSourceBitmap.height).roundToInt()
+                    .coerceIn(0, (cropSourceBitmap.height - 1).coerceAtLeast(0))
+                val srcW = (cropPageBounds.width * cropSourceBitmap.width).roundToInt()
+                    .coerceIn(1, (cropSourceBitmap.width - srcX).coerceAtLeast(1))
+                val srcH = (cropPageBounds.height * cropSourceBitmap.height).roundToInt()
+                    .coerceIn(1, (cropSourceBitmap.height - srcY).coerceAtLeast(1))
+                val popOverlay = visiblePageTranslations[cropSourcePageIndex]
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(animBubbleLeft.roundToInt(), animBubbleTop.roundToInt()) }
+                        .size(bubbleWidthDp, bubbleHeightDp)
+                        .graphicsLayer { alpha = animBubbleAlpha.coerceIn(0f, 1f) }
+                        .shadow(
+                            elevation = if (eInkMode) 0.dp else 18.dp,
+                            shape = bubbleShape,
+                            clip = false,
+                            ambientColor = Color.Black.copy(alpha = 0.45f),
+                            spotColor = Color.Black.copy(alpha = 0.55f)
+                        )
+                        .clip(bubbleShape)
+                        .background(resolveFillerPaperColor(eInkMode))
+                        .border(BorderStroke(1.25.dp, borderColor), bubbleShape)
+                        .testTag("reader_bubble_zoom_overlay")
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawImage(
+                            image = cropSourceBitmap,
+                            srcOffset = IntOffset(srcX, srcY),
+                            srcSize = IntSize(srcW, srcH),
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.High,
+                            colorFilter = activeColorFilter
+                        )
+                        if (popOverlay != null && cropPageBounds.width > 0.005f && cropPageBounds.height > 0.005f) {
+                            val virtualPageW = size.width / cropPageBounds.width
+                            val virtualPageH = size.height / cropPageBounds.height
+                            val virtualPageLeft = -cropPageBounds.left * virtualPageW
+                            val virtualPageTop = -cropPageBounds.top * virtualPageH
+                            drawIntoCanvas { canvas ->
+                                translatedOverlayPainter.drawOverlay(
+                                    canvas = canvas.nativeCanvas,
+                                    overlay = popOverlay,
+                                    pageLeft = virtualPageLeft,
+                                    pageTop = virtualPageTop,
+                                    pageWidth = virtualPageW,
+                                    pageHeight = virtualPageH,
+                                    eInkMode = eInkMode
+                                )
+                            }
                         }
                     }
                 }

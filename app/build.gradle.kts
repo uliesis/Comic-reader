@@ -142,7 +142,7 @@ android {
     buildConfig = true
   }
   androidResources {
-    noCompress += "tflite"
+    noCompress += listOf("tflite", "onnx")
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -203,6 +203,7 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.junrar)
   implementation(libs.litert)
+  implementation(libs.onnxruntime.android)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.japanese)
   implementation(libs.mlkit.text.recognition.korean)

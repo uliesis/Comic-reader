@@ -33,6 +33,7 @@ enum class ReadingMode(
 ) {
     FULL_PAGE("Full Page", "Normal", R.string.mode_full_page, R.string.mode_full_page_short),
     PANEL_BY_PANEL("Panel by Panel", "Guided View", R.string.mode_panel_by_panel, R.string.mode_guided_view),
+    BUBBLE_ZOOM("Bubble Zoom", "Bubbles", R.string.mode_bubble_zoom, R.string.mode_bubble_zoom_short),
     VERTICAL_SCROLL("Vertical Scroll", "Vertical", R.string.mode_vertical_scroll, R.string.mode_vertical_scroll_short)
 }
 
@@ -161,6 +162,13 @@ data class DetectedPanel(
 )
 
 @Immutable
+data class DetectedBubble(
+    val index: Int,
+    val bounds: NormalizedRect,
+    val panelIndex: Int? = null
+)
+
+@Immutable
 data class PanelFocusStep(
     val stepIndex: Int,
     val panelIndex: Int?,
@@ -175,7 +183,9 @@ data class PageAnalysisResult(
     val imageHeight: Int,
     val panels: List<DetectedPanel>,
     val panelSteps: List<PanelFocusStep>,
-    val readingDirection: ReadingDirection
+    val readingDirection: ReadingDirection,
+    val bubbles: List<DetectedBubble> = emptyList(),
+    val bubbleSteps: List<PanelFocusStep> = emptyList()
 )
 
 @Immutable

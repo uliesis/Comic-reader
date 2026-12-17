@@ -63,6 +63,9 @@
     <string name="mode_panel_by_panel">Viñeta a viñeta</string>
     <string name="mode_panel_short">Viñeta</string>
     <string name="mode_guided_view">Vista guiada</string>
+    <string name="mode_bubble_zoom">Zoom de globos</string>
+    <string name="mode_bubble_zoom_short">Globos</string>
+    <string name="mode_bubble_zoom_subtitle">Globos flotantes ampliados</string>
     <string name="mode_vertical_scroll">Desplazamiento vertical</string>
     <string name="mode_vertical_scroll_short">Vertical</string>
     <string name="mode_vertical_scroll_subtitle">Continuo</string>
@@ -396,6 +399,7 @@
     <string name="reader_error_title">No se pudo abrir el cómic</string>
     <string name="reader_status_full">%1$s • completa</string>
     <string name="reader_status_panel">%1$s • viñeta %2$d/%3$d</string>
+    <string name="reader_status_bubble">%1$s • globo %2$d/%3$d</string>
     <string name="reader_status_vertical">%1$s • vertical</string>
     <string name="reader_quick_settings_title">Ajustes del lector</string>
     <string name="reader_quick_mode">Modo</string>

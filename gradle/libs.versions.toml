@@ -47,6 +47,7 @@ litert = "1.0.1"
 mlkitTextRecognition = "16.0.1"
 mlkitLanguageId = "17.0.6"
 mlkitTranslate = "17.0.3"
+onnxruntimeAndroid = "1.20.0"
 
 
 [libraries]
@@ -111,6 +112,7 @@ mlkit-text-recognition-korean = { group = "com.google.mlkit", name = "text-recog
 mlkit-text-recognition-chinese = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitTextRecognition" }
 mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.ref = "mlkitLanguageId" }
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 
 
 [plugins]

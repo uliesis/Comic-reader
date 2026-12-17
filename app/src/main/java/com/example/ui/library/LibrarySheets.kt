@@ -26,6 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -436,6 +438,7 @@ fun ReadingModeSelectorBlock(
     val selectedIcon = when (selectedMode) {
         ReadingMode.FULL_PAGE -> Icons.Outlined.FitScreen
         ReadingMode.PANEL_BY_PANEL -> Icons.Outlined.ViewCarousel
+        ReadingMode.BUBBLE_ZOOM -> Icons.Outlined.ChatBubbleOutline
         ReadingMode.VERTICAL_SCROLL -> Icons.Outlined.ViewAgenda
     }
 
@@ -443,6 +446,7 @@ fun ReadingModeSelectorBlock(
         listOf(
             Triple(ReadingMode.FULL_PAGE, Icons.Outlined.FitScreen, R.string.mode_full_page_subtitle),
             Triple(ReadingMode.PANEL_BY_PANEL, Icons.Outlined.ViewCarousel, R.string.mode_guided_view),
+            Triple(ReadingMode.BUBBLE_ZOOM, Icons.Outlined.ChatBubbleOutline, R.string.mode_bubble_zoom_subtitle),
             Triple(ReadingMode.VERTICAL_SCROLL, Icons.Outlined.ViewAgenda, R.string.mode_vertical_scroll_subtitle)
         )
     }
@@ -514,6 +518,7 @@ fun ReadingModeSelectorBlock(
                         val optionTag = when (mode) {
                             ReadingMode.FULL_PAGE -> "mode_full_page_option"
                             ReadingMode.PANEL_BY_PANEL -> "mode_panel_by_panel_option"
+                            ReadingMode.BUBBLE_ZOOM -> "mode_bubble_zoom_option"
                             ReadingMode.VERTICAL_SCROLL -> "mode_vertical_scroll_option"
                         }
                         DropdownMenuItem(

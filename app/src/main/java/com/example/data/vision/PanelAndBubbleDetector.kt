@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import com.example.model.ComicType
+import com.example.model.DetectedBubble
 import com.example.model.DetectedPanel
 import com.example.model.NormalizedRect
 import com.example.model.PageAnalysisResult
@@ -35,6 +36,7 @@ class PanelAndBubbleDetector(context: Context? = null) {
     private val panelInterpreterMutex = Mutex()
     private var panelInterpreter: Interpreter? = null
     private var panelInterpreterInitAttempted = false
+    private val bubbleOnnxDetector = ComicBubbleOnnxDetector(appContext)
 
     private data class DetectionBox(
         val rect: NormalizedRect,
@@ -64,7 +66,9 @@ class PanelAndBubbleDetector(context: Context? = null) {
         pageIndex: Int,
         comicType: ComicType,
         customPanels: List<NormalizedRect>? = null,
-        forceAutoDetect: Boolean = false
+        forceAutoDetect: Boolean = false,
+        detectBubbles: Boolean = true,
+        predetectedBubbles: List<NormalizedRect>? = null
     ): PageAnalysisResult = withContext(Dispatchers.Default) {
         val direction = comicType.readingDirection
         val origW = bitmap.width.coerceAtLeast(1)
@@ -125,13 +129,45 @@ class PanelAndBubbleDetector(context: Context? = null) {
         // Panel-by-Panel sequence: Full Page Overview -> Panel 1..N -> Full Page Overview
         val panelSteps = buildPanelSteps(detectedPanels, hasCustomPanels = usingCustomPanels)
 
+        val rawBubbles = when {
+            predetectedBubbles != null -> predetectedBubbles
+            detectBubbles -> bubbleOnnxDetector.detectBubbles(bitmap).orEmpty()
+            else -> emptyList()
+        }
+        val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
+            panels = detectedPanels,
+            rawBubbles = rawBubbles,
+            direction = direction
+        )
+
         PageAnalysisResult(
             pageIndex = pageIndex,
             imageWidth = origW,
             imageHeight = origH,
             panels = detectedPanels,
             panelSteps = panelSteps,
-            readingDirection = direction
+            readingDirection = direction,
+            bubbles = orderedBubbles,
+            bubbleSteps = bubbleSteps
+        )
+    }
+
+    suspend fun detectBubbles(bitmap: Bitmap): List<NormalizedRect> = withContext(Dispatchers.Default) {
+        bubbleOnnxDetector.detectBubbles(bitmap).orEmpty()
+    }
+
+    fun applyBubblesToAnalysis(
+        analysis: PageAnalysisResult,
+        rawBubbles: List<NormalizedRect>
+    ): PageAnalysisResult {
+        val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
+            panels = analysis.panels,
+            rawBubbles = rawBubbles,
+            direction = analysis.readingDirection
+        )
+        return analysis.copy(
+            bubbles = orderedBubbles,
+            bubbleSteps = bubbleSteps
         )
     }
 
@@ -141,7 +177,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         imageHeight: Int,
         rawRects: List<NormalizedRect>,
         comicType: ComicType,
-        isCustom: Boolean
+        isCustom: Boolean,
+        predetectedBubbles: List<NormalizedRect> = emptyList()
     ): PageAnalysisResult {
         val direction = comicType.readingDirection
         val orderedRects = if (isCustom) {
@@ -161,13 +198,20 @@ class PanelAndBubbleDetector(context: Context? = null) {
             DetectedPanel(index = panelIdx, bounds = panelBounds)
         }
         val panelSteps = buildPanelSteps(detectedPanels, hasCustomPanels = isCustom)
+        val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
+            panels = detectedPanels,
+            rawBubbles = predetectedBubbles,
+            direction = direction
+        )
         return PageAnalysisResult(
             pageIndex = pageIndex,
             imageWidth = imageWidth.coerceAtLeast(1),
             imageHeight = imageHeight.coerceAtLeast(1),
             panels = detectedPanels,
             panelSteps = panelSteps,
-            readingDirection = direction
+            readingDirection = direction,
+            bubbles = orderedBubbles,
+            bubbleSteps = bubbleSteps
         )
     }
 
@@ -1085,6 +1129,118 @@ class PanelAndBubbleDetector(context: Context? = null) {
                         ReadingDirection.LEFT_TO_RIGHT -> row.sortedBy { it.centerX }
                     }
                 }
+        }
+
+        /**
+         * Orders detected speech bubbles respecting the explicit [panels] reading sequence
+         * (so editing/reordering panels via Panel Editor immediately updates bubble order),
+         * then sorts bubbles inside each panel using [direction], producing:
+         * `Full Page Overview -> Bubble 1..N -> Full Page Overview`.
+         */
+        fun buildBubbleStepsForPanels(
+            panels: List<DetectedPanel>,
+            rawBubbles: List<NormalizedRect>,
+            direction: ReadingDirection
+        ): Pair<List<DetectedBubble>, List<PanelFocusStep>> {
+            val fullPage = NormalizedRect(0f, 0f, 1f, 1f)
+            val cleaned = rawBubbles
+                .map { it.clamped() }
+                .filter { it.width >= 0.02f && it.height >= 0.015f }
+
+            if (cleaned.isEmpty()) {
+                return emptyList<DetectedBubble>() to listOf(
+                    PanelFocusStep(
+                        stepIndex = 0,
+                        panelIndex = null,
+                        bounds = fullPage,
+                        isFullPageOverview = true
+                    )
+                )
+            }
+
+            val orderedBubbles = ArrayList<DetectedBubble>(cleaned.size)
+            if (panels.isEmpty()) {
+                val sortedAll = sortNormalizedRects(cleaned, direction)
+                sortedAll.forEachIndexed { idx, rect ->
+                    orderedBubbles.add(DetectedBubble(index = idx, bounds = rect, panelIndex = null))
+                }
+            } else {
+                val perPanel = Array(panels.size) { mutableListOf<NormalizedRect>() }
+                val unassigned = mutableListOf<NormalizedRect>()
+
+                for (bubble in cleaned) {
+                    var bestPanelPos = -1
+                    var bestScore = 0f
+                    panels.forEachIndexed { pos, panel ->
+                        val inter = intersectionArea(bubble, panel.bounds)
+                        val frac = inter / bubble.area.coerceAtLeast(1e-5f)
+                        val centerInside = panel.bounds.contains(bubble.centerX, bubble.centerY)
+                        val score = frac + if (centerInside) 0.35f else 0f
+                        if (score > bestScore && (frac >= 0.18f || centerInside)) {
+                            bestScore = score
+                            bestPanelPos = pos
+                        }
+                    }
+                    if (bestPanelPos >= 0) {
+                        perPanel[bestPanelPos].add(bubble)
+                    } else {
+                        unassigned.add(bubble)
+                    }
+                }
+
+                panels.forEachIndexed { pos, panel ->
+                    val insideSorted = sortNormalizedRects(perPanel[pos], direction)
+                    insideSorted.forEach { rect ->
+                        orderedBubbles.add(
+                            DetectedBubble(
+                                index = orderedBubbles.size,
+                                bounds = rect,
+                                panelIndex = panel.index
+                            )
+                        )
+                    }
+                }
+                if (unassigned.isNotEmpty()) {
+                    sortNormalizedRects(unassigned, direction).forEach { rect ->
+                        orderedBubbles.add(
+                            DetectedBubble(
+                                index = orderedBubbles.size,
+                                bounds = rect,
+                                panelIndex = null
+                            )
+                        )
+                    }
+                }
+            }
+
+            val steps = ArrayList<PanelFocusStep>(orderedBubbles.size + 2)
+            steps.add(
+                PanelFocusStep(
+                    stepIndex = 0,
+                    panelIndex = null,
+                    bounds = fullPage,
+                    isFullPageOverview = true
+                )
+            )
+            orderedBubbles.forEachIndexed { idx, bubble ->
+                steps.add(
+                    PanelFocusStep(
+                        stepIndex = idx + 1,
+                        panelIndex = bubble.index,
+                        bounds = bubble.bounds,
+                        isFullPageOverview = false
+                    )
+                )
+            }
+            steps.add(
+                PanelFocusStep(
+                    stepIndex = orderedBubbles.size + 1,
+                    panelIndex = null,
+                    bounds = fullPage,
+                    isFullPageOverview = true
+                )
+            )
+            return orderedBubbles to steps
         }
     }
 }
