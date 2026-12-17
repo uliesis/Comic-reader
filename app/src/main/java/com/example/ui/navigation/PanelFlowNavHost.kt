@@ -683,6 +683,7 @@ fun PanelFlowNavHost(
                 onEnsurePageBitmapReady = readerViewModel::ensurePageBitmapReady,
                 onVerticalVisiblePageChanged = readerViewModel::onVerticalScrollPageChanged,
                 onToggleGuidedMode = readerViewModel::toggleConfiguredGuidedMode,
+                onTogglePreferredGuidedMode = readerViewModel::togglePreferredGuidedMode,
                 onClearDirectionToast = readerViewModel::clearDirectionToast,
                 onEnterPanelEditMode = readerViewModel::enterPanelEditMode,
                 onClosePanelEditMode = readerViewModel::closePanelEditMode,
@@ -722,6 +723,7 @@ fun PanelFlowNavHost(
                 onUpdateUserIdiom = readerViewModel::updateUserIdiom,
                 onDeleteUserIdiom = readerViewModel::deleteUserIdiom,
                 onConfirmTranslatePage = readerViewModel::confirmTranslatePage,
+                onStopTranslating = readerViewModel::stopTranslating,
                 onTogglePageTranslationVisibility = readerViewModel::togglePageTranslationVisibility
             )
         }

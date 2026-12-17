@@ -1326,8 +1326,13 @@
     <string name="reader_translate_target_label">Idioma de destino</string>
     <string name="reader_translate_confirm_button">Traducir página</string>
     <string name="reader_translate_retranslate_button">Aplicar y re-traducir</string>
+    <string name="reader_translate_stop_button">Dejar de traducir</string>
     <string name="reader_translate_show_original_button">Mostrar original</string>
     <string name="reader_translate_show_translated_button">Mostrar traducción</string>
+    <string name="cd_bubble_zoom_toggle_on">Alternancia con Bubble Zoom activada</string>
+    <string name="cd_bubble_zoom_toggle_off">Alternancia con Bubble Zoom desactivada (Panel a panel)</string>
+    <string name="reader_toast_guided_toggle_bubble">Bubble Zoom activado para alternar</string>
+    <string name="reader_toast_guided_toggle_panel">Panel a panel activado para alternar</string>
     <string name="reader_translate_status_translating">Traduciendo página…</string>
     <string name="reader_translate_status_downloading">Descargando paquete %1$s / %2$s (~30 MB, única vez)…</string>
     <string name="reader_translate_no_text_found">No se detectó texto legible en esta página</string>

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +72,7 @@ fun ReaderTranslationSheet(
     translationState: PageTranslationUiState,
     hasOverlayOnCurrentPage: Boolean,
     isOverlayVisibleOnCurrentPage: Boolean,
+    hasAnyTranslatedPages: Boolean = hasOverlayOnCurrentPage,
     userIdioms: List<UserIdiomEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSelectManualSource: (TranslationLanguage?) -> Unit,
@@ -80,6 +82,7 @@ fun ReaderTranslationSheet(
     onUpdateUserIdiom: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeleteUserIdiom: (Long) -> Unit = {},
     onConfirmTranslate: () -> Unit,
+    onStopTranslating: () -> Unit = {},
     onToggleOverlayVisibility: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -426,6 +429,31 @@ fun ReaderTranslationSheet(
                                 stringResource(R.string.reader_translate_confirm_button)
                             }
                         )
+                    }
+
+                    val canStopTranslating = hasOverlayOnCurrentPage ||
+                        hasAnyTranslatedPages ||
+                        translationState.autoTranslateEnabled ||
+                        translationState.isTranslating ||
+                        translationState.isDownloadingModel
+                    if (canStopTranslating) {
+                        OutlinedButton(
+                            onClick = onStopTranslating,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.error),
+                            border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("translate_stop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = stringResource(R.string.reader_translate_stop_button))
+                        }
                     }
 
                     OutlinedButton(

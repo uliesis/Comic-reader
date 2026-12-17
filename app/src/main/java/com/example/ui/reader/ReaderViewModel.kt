@@ -88,6 +88,7 @@ data class ReaderUiState(
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
     val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
+    val preferBubbleZoomGuidedMode: Boolean = false,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
     val isFullPagePeek: Boolean = false,
@@ -204,6 +205,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repository.preferences.collect { prefs: ReaderPreferences ->
                 val wasLandscapeTwoPage = _uiState.value.twoPageLandscapeEnabled
+                configuredGuidedMode = if (prefs.preferBubbleZoomGuidedMode) {
+                    ReadingMode.BUBBLE_ZOOM
+                } else {
+                    ReadingMode.PANEL_BY_PANEL
+                }
                 _uiState.update {
                     it.copy(
                         showPanelGuides = prefs.showPanelGuides,
@@ -213,6 +219,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
+                        preferBubbleZoomGuidedMode = prefs.preferBubbleZoomGuidedMode,
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
                         fullPageFitMode = prefs.fullPageFitMode,
@@ -738,7 +745,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 activeSession = session
 
                 val initialMode = book?.readingModeEnum() ?: prefs.defaultReadingMode
-                configuredGuidedMode = if (initialMode.isGuidedStepMode()) initialMode else ReadingMode.PANEL_BY_PANEL
+                val initialPreferBubbleZoom = when (initialMode) {
+                    ReadingMode.BUBBLE_ZOOM -> true
+                    ReadingMode.PANEL_BY_PANEL -> false
+                    else -> prefs.preferBubbleZoomGuidedMode
+                }
+                configuredGuidedMode = if (initialPreferBubbleZoom) {
+                    ReadingMode.BUBBLE_ZOOM
+                } else {
+                    ReadingMode.PANEL_BY_PANEL
+                }
                 lastGuidedPage = -1
                 lastGuidedStepIndex = 0
                 val initialType = book?.comicTypeEnum() ?: prefs.defaultComicType
@@ -776,6 +792,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         doubleTapZoomScale = prefs.doubleTapZoomScale,
                         pageTurnAnimation = prefs.pageTurnAnimation,
                         panelTransitionAnimated = prefs.panelTransitionAnimated,
+                        preferBubbleZoomGuidedMode = initialPreferBubbleZoom,
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
                         hasCustomCover = book?.hasCustomCover ?: false,
@@ -1658,7 +1675,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (previousMode == targetMode) return
 
         if (targetMode.isGuidedStepMode()) {
+            val nextPreferBubble = (targetMode == ReadingMode.BUBBLE_ZOOM)
             configuredGuidedMode = targetMode
+            viewModelScope.launch {
+                repository.setPreferBubbleZoomGuidedMode(nextPreferBubble)
+            }
         }
 
         if (previousMode.isGuidedStepMode() && !targetMode.isGuidedStepMode()) {
@@ -1698,6 +1719,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 readingMode = targetMode,
+                preferBubbleZoomGuidedMode = if (targetMode.isGuidedStepMode()) {
+                    targetMode == ReadingMode.BUBBLE_ZOOM
+                } else {
+                    it.preferBubbleZoomGuidedMode
+                },
                 currentStepIndex = mappedStep,
                 totalStepsOnPage = totalSteps,
                 isFullPagePeek = false,
@@ -1784,10 +1810,52 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun togglePreferredGuidedMode() {
+        val state = _uiState.value
+        val nextPreferBubble = !state.preferBubbleZoomGuidedMode
+        val nextGuidedMode = if (nextPreferBubble) ReadingMode.BUBBLE_ZOOM else ReadingMode.PANEL_BY_PANEL
+        configuredGuidedMode = nextGuidedMode
+        viewModelScope.launch {
+            repository.setPreferBubbleZoomGuidedMode(nextPreferBubble)
+        }
+        if (state.readingMode.isGuidedStepMode()) {
+            setReadingMode(nextGuidedMode)
+            val banner = if (nextPreferBubble) {
+                str(R.string.mode_bubble_zoom)
+            } else {
+                str(R.string.mode_panel_by_panel)
+            }
+            _uiState.update {
+                it.copy(
+                    preferBubbleZoomGuidedMode = nextPreferBubble,
+                    directionToastMessage = banner
+                )
+            }
+        } else {
+            val banner = if (nextPreferBubble) {
+                str(R.string.reader_toast_guided_toggle_bubble)
+            } else {
+                str(R.string.reader_toast_guided_toggle_panel)
+            }
+            _uiState.update {
+                it.copy(
+                    preferBubbleZoomGuidedMode = nextPreferBubble,
+                    directionToastMessage = banner
+                )
+            }
+        }
+    }
+
     fun toggleConfiguredGuidedMode() {
         val state = _uiState.value
+        val guidedTarget = if (state.preferBubbleZoomGuidedMode) {
+            ReadingMode.BUBBLE_ZOOM
+        } else {
+            ReadingMode.PANEL_BY_PANEL
+        }
+        configuredGuidedMode = guidedTarget
         val targetMode = if (state.readingMode == ReadingMode.FULL_PAGE) {
-            configuredGuidedMode
+            guidedTarget
         } else {
             ReadingMode.FULL_PAGE
         }
@@ -3239,6 +3307,31 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: Throwable) {
                 // Silent background preload: never disturb active page UI
             }
+        }
+    }
+
+    fun stopTranslating() {
+        translationDetectJob?.cancel()
+        translationRunJob?.cancel()
+        translationPreloadJob?.cancel()
+        _uiState.update { cur ->
+            cur.copy(
+                pageTranslations = emptyMap(),
+                hiddenTranslationPages = emptySet(),
+                translation = cur.translation.copy(
+                    isDialogVisible = false,
+                    isDetectingLanguage = false,
+                    isTranslating = false,
+                    isDownloadingModel = false,
+                    autoTranslateEnabled = false,
+                    activeOverlay = null,
+                    isOverlayVisible = false,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            repository.setAutoTranslateEnabled(false)
         }
     }
 

@@ -982,6 +982,7 @@ class LibraryRepository(context: Context) {
     suspend fun setSkippedUpdateTag(tag: String) = prefsStore.setSkippedUpdateTag(tag)
     suspend fun setAppLanguage(language: AppLanguage) = prefsStore.setAppLanguage(language)
     suspend fun setAutoTranslateEnabled(enabled: Boolean) = prefsStore.setAutoTranslateEnabled(enabled)
+    suspend fun setPreferBubbleZoomGuidedMode(enabled: Boolean) = prefsStore.setPreferBubbleZoomGuidedMode(enabled)
 
     suspend fun moveBookToSeries(documentUri: String, targetSeriesName: String) {
         val trimmed = targetSeriesName.trim()

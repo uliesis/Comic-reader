@@ -192,10 +192,11 @@ class VerticalScrollAndReadingStatusTest {
         composeRule.onNodeWithTag("reader_type_comic_button").assertDoesNotExist()
         composeRule.onNodeWithTag("reader_type_manga_button").assertDoesNotExist()
 
-        // Top bar keeps title + 3 right icons (thumbnails, guides, settings)
+        // Top bar keeps title + right icons (thumbnails, translate, bubble-zoom guided toggle, settings)
         composeRule.onNodeWithTag("reader_back_button").assertIsDisplayed()
         composeRule.onNodeWithTag("reader_thumbnail_selector_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("toggle_guides_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_guides_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("toggle_bubble_zoom_guided_button").assertIsDisplayed()
         composeRule.onNodeWithTag("reader_settings_button").assertIsDisplayed()
 
         // Open Volume Reading Options -> switch to Vertical Scroll via dropdown

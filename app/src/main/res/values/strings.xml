@@ -1326,8 +1326,13 @@
     <string name="reader_translate_target_label">Target language</string>
     <string name="reader_translate_confirm_button">Translate page</string>
     <string name="reader_translate_retranslate_button">Apply &amp; re-translate</string>
+    <string name="reader_translate_stop_button">Stop translating</string>
     <string name="reader_translate_show_original_button">Show original</string>
     <string name="reader_translate_show_translated_button">Show translation</string>
+    <string name="cd_bubble_zoom_toggle_on">Bubble Zoom quick toggle enabled</string>
+    <string name="cd_bubble_zoom_toggle_off">Bubble Zoom quick toggle disabled (Panel by Panel)</string>
+    <string name="reader_toast_guided_toggle_bubble">Bubble Zoom set for quick toggle</string>
+    <string name="reader_toast_guided_toggle_panel">Panel by Panel set for quick toggle</string>
     <string name="reader_translate_status_translating">Translating page…</string>
     <string name="reader_translate_status_downloading">Downloading %1$s / %2$s language pack (~30 MB, once)…</string>
     <string name="reader_translate_no_text_found">No readable text detected on this page</string>

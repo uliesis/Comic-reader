@@ -60,7 +60,8 @@ data class ReaderPreferences(
     val skippedUpdateTag: String = "",
     val statsResetV2Completed: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.ENGLISH,
-    val autoTranslateEnabled: Boolean = false
+    val autoTranslateEnabled: Boolean = false,
+    val preferBubbleZoomGuidedMode: Boolean = false
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -96,6 +97,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val STATS_RESET_V2_COMPLETED = booleanPreferencesKey("stats_reset_v2_completed")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val AUTO_TRANSLATE_ENABLED = booleanPreferencesKey("auto_translate_enabled")
+        val PREFER_BUBBLE_ZOOM_GUIDED_MODE = booleanPreferencesKey("prefer_bubble_zoom_guided_mode")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -155,7 +157,8 @@ class ReaderPreferencesStore(private val context: Context) {
             appLanguage = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.ENGLISH,
-            autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false
+            autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false,
+            preferBubbleZoomGuidedMode = prefs[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] ?: false
         )
     }
 
@@ -265,5 +268,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setAutoTranslateEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_TRANSLATE_ENABLED] = enabled }
+    }
+
+    suspend fun setPreferBubbleZoomGuidedMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] = enabled }
     }
 }

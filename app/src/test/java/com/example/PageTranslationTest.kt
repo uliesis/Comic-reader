@@ -909,4 +909,118 @@ class PageTranslationTest {
 
         bmp.recycle()
     }
+
+    @Test
+    fun `translation sheet shows stop translating button below retranslate and disables translation`() {
+        val bmp = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+        val volumeController = VolumeKeyController()
+        var stopCalls = 0
+        val overlay = TranslatedPageOverlay(
+            documentUri = "file:///test.cbz",
+            pageIndex = 0,
+            sourceLanguage = TranslationLanguage.ENGLISH,
+            targetLanguage = TranslationLanguage.SPANISH,
+            detectedSourceLanguage = TranslationLanguage.ENGLISH,
+            blocks = listOf(
+                TranslatedTextBlock(
+                    normBounds = NormalizedRect(0.1f, 0.1f, 0.5f, 0.25f),
+                    originalText = "Hello",
+                    translatedText = "Hola",
+                    backgroundColorArgb = AndroidColor.WHITE,
+                    textColorArgb = AndroidColor.BLACK
+                )
+            )
+        )
+
+        composeRule.setContent {
+            var uiState by remember {
+                mutableStateOf(
+                    ReaderUiState(
+                        documentUri = "file:///test.cbz",
+                        title = "Batman",
+                        readingMode = ReadingMode.FULL_PAGE,
+                        comicType = ComicType.COMIC,
+                        pageCount = 5,
+                        currentPage = 0,
+                        bitmap = bmp,
+                        isLoading = false,
+                        pageTranslations = mapOf(0 to overlay),
+                        translation = PageTranslationUiState(
+                            isDialogVisible = true,
+                            detectedSourceLanguage = TranslationLanguage.ENGLISH,
+                            targetLanguage = TranslationLanguage.SPANISH,
+                            autoTranslateEnabled = true,
+                            activeOverlay = overlay,
+                            isOverlayVisible = true
+                        )
+                    )
+                )
+            }
+
+            PanelFlowTheme {
+                ProvideAppLocale(AppLanguage.SPANISH) {
+                    CompositionLocalProvider(LocalVolumeKeyController provides volumeController) {
+                        ReaderScreen(
+                            state = uiState,
+                            onBack = {},
+                            onStepNext = {},
+                            onStepPrev = {},
+                            onJumpToPage = {},
+                            onReadingModeChange = {},
+                            onComicTypeChange = {},
+                            onToggleFullPagePeek = {},
+                            onTogglePanelGuides = {},
+                            onToggleDimOutside = {},
+                            onToggleAutoRotateWidePanels = {},
+                            onPanelSwipeActionChange = {},
+                            onDoubleTapZoomChange = {},
+                            onPageTurnAnimationChange = {},
+                            onPanelTransitionAnimatedChange = {},
+                            onGetCachedPageThumbnail = { null },
+                            onLoadPageThumbnail = { null },
+                            onToggleGuidedMode = {},
+                            onClearDirectionToast = {},
+                            onEnterPanelEditMode = {},
+                            onClosePanelEditMode = {},
+                            onSelectEditPanel = {},
+                            onUpdateEditPanel = { _, _ -> },
+                            onAddEditPanel = {},
+                            onNudgeEditPanel = { _, _ -> },
+                            onScaleEditPanel = {},
+                            onMoveEditPanelOrder = {},
+                            onDeleteEditPanel = {},
+                            onRedetectEditPanels = {},
+                            onSaveEditedPanels = {},
+                            onStopTranslating = {
+                                stopCalls++
+                                uiState = uiState.copy(
+                                    pageTranslations = emptyMap(),
+                                    hiddenTranslationPages = emptySet(),
+                                    translation = uiState.translation.copy(
+                                        isDialogVisible = false,
+                                        autoTranslateEnabled = false,
+                                        activeOverlay = null,
+                                        isOverlayVisible = false
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("translate_confirm_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Aplicar y re-traducir").assertIsDisplayed()
+        composeRule.onNodeWithTag("translate_stop_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Dejar de traducir").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("translate_stop_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, stopCalls)
+        composeRule.onNodeWithTag("translate_stop_button").assertDoesNotExist()
+
+        bmp.recycle()
+    }
 }

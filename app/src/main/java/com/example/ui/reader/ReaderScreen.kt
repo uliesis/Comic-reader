@@ -49,10 +49,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
@@ -171,6 +172,7 @@ fun ReaderScreen(
     onEnsurePageBitmapReady: (suspend (Int) -> Bitmap?)? = null,
     onVerticalVisiblePageChanged: (Int) -> Unit = {},
     onToggleGuidedMode: () -> Unit,
+    onTogglePreferredGuidedMode: () -> Unit = {},
     onClearDirectionToast: () -> Unit,
     onEnterPanelEditMode: () -> Unit,
     onClosePanelEditMode: () -> Unit,
@@ -199,6 +201,7 @@ fun ReaderScreen(
     onUpdateUserIdiom: (Long, String, String) -> Unit = { _, _, _ -> },
     onDeleteUserIdiom: (Long) -> Unit = {},
     onConfirmTranslatePage: () -> Unit = {},
+    onStopTranslating: () -> Unit = {},
     onTogglePageTranslationVisibility: () -> Unit = {}
 ) {
     BackHandler {
@@ -657,13 +660,23 @@ fun ReaderScreen(
                         }
 
                         IconButton(
-                            onClick = onTogglePanelGuides,
-                            modifier = Modifier.testTag("toggle_guides_button")
+                            onClick = onTogglePreferredGuidedMode,
+                            modifier = Modifier.testTag("toggle_bubble_zoom_guided_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.GridOn,
-                                contentDescription = stringResource(R.string.cd_toggle_overlay),
-                                tint = if (state.showPanelGuides) colorScheme.primary else colorScheme.onSurface
+                                imageVector = if (state.preferBubbleZoomGuidedMode) {
+                                    Icons.Filled.ChatBubble
+                                } else {
+                                    Icons.Outlined.ChatBubbleOutline
+                                },
+                                contentDescription = stringResource(
+                                    if (state.preferBubbleZoomGuidedMode) {
+                                        R.string.cd_bubble_zoom_toggle_on
+                                    } else {
+                                        R.string.cd_bubble_zoom_toggle_off
+                                    }
+                                ),
+                                tint = if (state.preferBubbleZoomGuidedMode) colorScheme.primary else colorScheme.onSurface
                             )
                         }
 
@@ -1419,6 +1432,7 @@ fun ReaderScreen(
             translationState = state.translation,
             hasOverlayOnCurrentPage = state.activePageOverlay != null,
             isOverlayVisibleOnCurrentPage = state.isTranslationVisibleOnCurrentPage,
+            hasAnyTranslatedPages = state.pageTranslations.isNotEmpty(),
             userIdioms = state.userIdiomsForCurrentPair,
             onDismiss = onDismissTranslateSheet,
             onSelectManualSource = onSelectManualSourceLanguage,
@@ -1428,6 +1442,7 @@ fun ReaderScreen(
             onUpdateUserIdiom = onUpdateUserIdiom,
             onDeleteUserIdiom = onDeleteUserIdiom,
             onConfirmTranslate = onConfirmTranslatePage,
+            onStopTranslating = onStopTranslating,
             onToggleOverlayVisibility = onTogglePageTranslationVisibility
         )
     }

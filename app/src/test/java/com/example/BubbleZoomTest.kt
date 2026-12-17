@@ -416,4 +416,91 @@ class BubbleZoomTest {
         assertEquals(0, pageNextCalls)
         composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
     }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-port")
+    fun `top bar replaces guides button with bubble zoom toggle controlling full page guided alternate`() {
+        AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
+        val bmp = Bitmap.createBitmap(600, 900, Bitmap.Config.ARGB_8888)
+        var readingMode by mutableStateOf(ReadingMode.FULL_PAGE)
+        var preferBubble by mutableStateOf(false)
+        var togglePreferredClicks = 0
+
+        composeRule.setContent {
+            val state = ReaderUiState(
+                documentUri = "content://test/guided_toggle.cbz",
+                title = "Batman - White Knight",
+                readingMode = readingMode,
+                preferBubbleZoomGuidedMode = preferBubble,
+                comicType = ComicType.COMIC,
+                pageCount = 5,
+                currentPage = 0,
+                bitmap = bmp,
+                isLoading = false
+            )
+            PanelFlowTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ENGLISH) {
+                    ProvideAppLocale {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ReaderScreen(
+                                state = state,
+                                onBack = {},
+                                onStepNext = {},
+                                onStepPrev = {},
+                                onJumpToPage = {},
+                                onReadingModeChange = { readingMode = it },
+                                onComicTypeChange = {},
+                                onToggleFullPagePeek = {},
+                                onTogglePanelGuides = {},
+                                onToggleDimOutside = {},
+                                onToggleAutoRotateWidePanels = {},
+                                onPanelSwipeActionChange = {},
+                                onDoubleTapZoomChange = {},
+                                onPageTurnAnimationChange = {},
+                                onPanelTransitionAnimatedChange = {},
+                                onGetCachedPageThumbnail = { null },
+                                onLoadPageThumbnail = { null },
+                                onToggleGuidedMode = {
+                                    readingMode = if (readingMode == ReadingMode.FULL_PAGE) {
+                                        if (preferBubble) ReadingMode.BUBBLE_ZOOM else ReadingMode.PANEL_BY_PANEL
+                                    } else {
+                                        ReadingMode.FULL_PAGE
+                                    }
+                                },
+                                onTogglePreferredGuidedMode = {
+                                    togglePreferredClicks++
+                                    preferBubble = !preferBubble
+                                },
+                                onClearDirectionToast = {},
+                                onEnterPanelEditMode = {},
+                                onClosePanelEditMode = {},
+                                onSelectEditPanel = {},
+                                onUpdateEditPanel = { _, _ -> },
+                                onAddEditPanel = {},
+                                onNudgeEditPanel = { _, _ -> },
+                                onScaleEditPanel = {},
+                                onMoveEditPanelOrder = {},
+                                onDeleteEditPanel = {},
+                                onRedetectEditPanels = {},
+                                onSaveEditedPanels = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("toggle_guides_button").assertCountEquals(0)
+        composeRule.onNodeWithTag("toggle_bubble_zoom_guided_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, togglePreferredClicks)
+        assertTrue(preferBubble)
+        assertEquals(ReadingMode.FULL_PAGE, readingMode)
+
+        composeRule.onNodeWithTag("toggle_bubble_zoom_guided_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, togglePreferredClicks)
+        assertFalse(preferBubble)
+    }
 }
