@@ -10,10 +10,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -172,7 +170,7 @@ fun ReaderViewport(
     autoRotateWidePanels: Boolean,
     panelSwipeAction: PanelSwipeAction,
     doubleTapZoomScale: Float = 2.5f,
-    pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.CURVED_PAGE,
+    pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     panelTransitionAnimated: Boolean = true,
     eInkMode: Boolean = false,
     scanPreset: ScanPreset = ScanPreset.ORIGINAL,
@@ -1834,8 +1832,9 @@ fun ReaderViewport(
                         }
                     }
 
-                    // Theater Scrim outside active panel/bubble using ClipOp.Difference (never erases image pixels!)
+                    // Theater Scrim outside active panel using ClipOp.Difference (never erases image pixels; off in Bubble Zoom)
                     val shouldDim = dimOutsidePanel &&
+                        readingMode != ReadingMode.BUBBLE_ZOOM &&
                         !isNormalFullPageMode &&
                         (analysis != null || useSpreadPanelSteps) &&
                         !activeStepIsOverview
@@ -1857,7 +1856,7 @@ fun ReaderViewport(
                         }
                         clipPath(cutoutPath, clipOp = ClipOp.Difference) {
                             drawRect(
-                                color = Color.Black.copy(alpha = if (readingMode == ReadingMode.BUBBLE_ZOOM) 0.56f else 0.72f),
+                                color = Color.Black.copy(alpha = 0.72f),
                                 topLeft = Offset(dstLeft, dstTop),
                                 size = Size(dstW, dstH)
                             )
@@ -2046,11 +2045,6 @@ fun ReaderViewport(
 
             if (isBubbleZoomStepActive || animBubbleAlpha > 0.02f) {
                 val bubbleShape = RoundedCornerShape(16.dp)
-                val borderColor = if (eInkMode) {
-                    Color.Black
-                } else {
-                    Color.White.copy(alpha = 0.78f * animBubbleAlpha.coerceIn(0f, 1f))
-                }
                 val bubbleWidthDp = with(density) { animBubbleW.coerceAtLeast(1f).toDp() }
                 val bubbleHeightDp = with(density) { animBubbleH.coerceAtLeast(1f).toDp() }
                 val srcX = (cropPageBounds.left * cropSourceBitmap.width).roundToInt()
@@ -2077,7 +2071,6 @@ fun ReaderViewport(
                         )
                         .clip(bubbleShape)
                         .background(resolveFillerPaperColor(eInkMode))
-                        .border(BorderStroke(1.25.dp, borderColor), bubbleShape)
                         .testTag("reader_bubble_zoom_overlay")
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {

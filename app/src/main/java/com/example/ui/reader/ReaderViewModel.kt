@@ -86,7 +86,7 @@ data class ReaderUiState(
     val autoRotateWidePanels: Boolean = false,
     val panelSwipeAction: PanelSwipeAction = PanelSwipeAction.CHANGE_PANEL,
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
-    val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.CURVED_PAGE,
+    val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,

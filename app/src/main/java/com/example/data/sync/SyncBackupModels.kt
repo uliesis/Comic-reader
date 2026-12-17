@@ -346,7 +346,7 @@ object SyncBackupJsonCodec {
         volumeKeysNavigate = obj.optBoolean("volumeKeysNavigate", true),
         doubleTapZoomScale = obj.optDouble("doubleTapZoomScale", 2.5).toFloat(),
         pageTurnAnimation = runCatching { PageTurnAnimation.valueOf(obj.optString("pageTurnAnimation", "")) }
-            .getOrDefault(PageTurnAnimation.CURVED_PAGE),
+            .getOrDefault(PageTurnAnimation.BOOK_FLIP),
         panelTransitionAnimated = obj.optBoolean("panelTransitionAnimated", true),
         eInkMode = obj.optBoolean("eInkMode", false),
         keepScreenOn = obj.optBoolean("keepScreenOn", true),

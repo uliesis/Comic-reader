@@ -182,7 +182,7 @@ class ExampleRobolectricTest {
     fun `page turn animation and panel transition defaults are enabled and filterAndSortLibraryBooks works`() {
         val defaults = com.example.data.local.ReaderPreferences()
         assertEquals(com.example.model.ReadingMode.FULL_PAGE, defaults.defaultReadingMode)
-        assertEquals(com.example.model.PageTurnAnimation.CURVED_PAGE, defaults.pageTurnAnimation)
+        assertEquals(com.example.model.PageTurnAnimation.BOOK_FLIP, defaults.pageTurnAnimation)
         assertTrue(defaults.panelTransitionAnimated)
         assertTrue(defaults.showPanelGuides)
         assertEquals(false, defaults.eInkMode)
