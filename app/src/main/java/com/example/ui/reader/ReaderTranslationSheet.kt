@@ -17,13 +17,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -37,8 +41,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.UserIdiomEntity
 import com.example.data.translation.PageTranslationUiState
 import com.example.data.translation.TranslationLanguage
 import com.example.ui.i18n.ProvideAppLocale
@@ -63,13 +71,20 @@ fun ReaderTranslationSheet(
     translationState: PageTranslationUiState,
     hasOverlayOnCurrentPage: Boolean,
     isOverlayVisibleOnCurrentPage: Boolean,
+    userIdioms: List<UserIdiomEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSelectManualSource: (TranslationLanguage?) -> Unit,
     onSelectTargetLanguage: (TranslationLanguage) -> Unit,
+    onSetAutoTranslateEnabled: (Boolean) -> Unit = {},
+    onAddUserIdiom: (String, String) -> Unit = { _, _ -> },
+    onUpdateUserIdiom: (Long, String, String) -> Unit = { _, _, _ -> },
+    onDeleteUserIdiom: (Long) -> Unit = {},
     onConfirmTranslate: () -> Unit,
     onToggleOverlayVisibility: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showIdiomDialog by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -333,6 +348,43 @@ fun ReaderTranslationSheet(
                     }
                 }
 
+                // Auto-translate switch below target language selector
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reader_translate_auto_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.reader_translate_auto_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = translationState.autoTranslateEnabled,
+                            onCheckedChange = onSetAutoTranslateEnabled,
+                            modifier = Modifier.testTag("translate_auto_switch")
+                        )
+                    }
+                }
+
                 if (!translationState.errorMessage.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -376,6 +428,22 @@ fun ReaderTranslationSheet(
                         )
                     }
 
+                    OutlinedButton(
+                        onClick = { showIdiomDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("translate_add_idiom_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = stringResource(R.string.reader_translate_add_idiom_button))
+                    }
+
                     if (hasOverlayOnCurrentPage) {
                         OutlinedButton(
                             onClick = onToggleOverlayVisibility,
@@ -407,4 +475,236 @@ fun ReaderTranslationSheet(
             }
         }
     }
+
+    if (showIdiomDialog) {
+        UserIdiomGlossaryDialog(
+            sourceLanguage = translationState.effectiveSourceLanguage,
+            targetLanguage = translationState.targetLanguage,
+            userIdioms = userIdioms,
+            onDismiss = { showIdiomDialog = false },
+            onSaveNew = onAddUserIdiom,
+            onUpdateExisting = onUpdateUserIdiom,
+            onDelete = onDeleteUserIdiom
+        )
+    }
+}
+
+@Composable
+private fun UserIdiomGlossaryDialog(
+    sourceLanguage: TranslationLanguage,
+    targetLanguage: TranslationLanguage,
+    userIdioms: List<UserIdiomEntity>,
+    onDismiss: () -> Unit,
+    onSaveNew: (String, String) -> Unit,
+    onUpdateExisting: (Long, String, String) -> Unit,
+    onDelete: (Long) -> Unit
+) {
+    var sourceInput by remember { mutableStateOf("") }
+    var targetInput by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            ProvideAppLocale {
+                Text(
+                    text = if (editingId == null) {
+                        stringResource(R.string.reader_translate_idiom_dialog_title)
+                    } else {
+                        stringResource(R.string.reader_translate_idiom_dialog_edit_title)
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            ProvideAppLocale {
+                val colorScheme = MaterialTheme.colorScheme
+                val pairDisplay = "${stringResource(sourceLanguage.labelRes)} → ${stringResource(targetLanguage.labelRes)}"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("idiom_glossary_dialog"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Active language pair (pre-selected)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colorScheme.secondaryContainer,
+                        contentColor = colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("idiom_language_pair_display")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reader_translate_idiom_pair_label),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                text = pairDisplay,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = sourceInput,
+                        onValueChange = { sourceInput = it },
+                        label = { Text(stringResource(R.string.reader_translate_idiom_source_label)) },
+                        placeholder = { Text(stringResource(R.string.reader_translate_idiom_source_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("idiom_source_input")
+                    )
+
+                    OutlinedTextField(
+                        value = targetInput,
+                        onValueChange = { targetInput = it },
+                        label = { Text(stringResource(R.string.reader_translate_idiom_target_label)) },
+                        placeholder = { Text(stringResource(R.string.reader_translate_idiom_target_hint)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("idiom_target_input")
+                    )
+
+                    HorizontalDivider(color = colorScheme.outlineVariant)
+
+                    Text(
+                        text = stringResource(R.string.reader_translate_idiom_user_list_title, userIdioms.size),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    if (userIdioms.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.reader_translate_idiom_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            userIdioms.forEach { idiom ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("user_idiom_row_${idiom.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = idiom.source,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "→ ${idiom.target}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                editingId = idiom.id
+                                                sourceInput = idiom.source
+                                                targetInput = idiom.target
+                                            },
+                                            modifier = Modifier.testTag("idiom_edit_${idiom.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = stringResource(R.string.cd_edit_idiom),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (editingId == idiom.id) {
+                                                    editingId = null
+                                                    sourceInput = ""
+                                                    targetInput = ""
+                                                }
+                                                onDelete(idiom.id)
+                                            },
+                                            modifier = Modifier.testTag("idiom_delete_${idiom.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = stringResource(R.string.cd_delete_idiom),
+                                                tint = colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            ProvideAppLocale {
+                val canSave = sourceInput.trim().isNotEmpty() && targetInput.trim().isNotEmpty()
+                Button(
+                    onClick = {
+                        val currentEditId = editingId
+                        if (currentEditId == null) {
+                            onSaveNew(sourceInput, targetInput)
+                        } else {
+                            onUpdateExisting(currentEditId, sourceInput, targetInput)
+                        }
+                        editingId = null
+                        sourceInput = ""
+                        targetInput = ""
+                    },
+                    enabled = canSave,
+                    modifier = Modifier.testTag("idiom_save_button")
+                ) {
+                    Text(
+                        text = if (editingId == null) {
+                            stringResource(R.string.reader_translate_idiom_save)
+                        } else {
+                            stringResource(R.string.reader_translate_idiom_update)
+                        }
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            ProvideAppLocale {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("idiom_cancel_button")
+                ) {
+                    Text(stringResource(R.string.reader_translate_idiom_cancel))
+                }
+            }
+        }
+    )
 }

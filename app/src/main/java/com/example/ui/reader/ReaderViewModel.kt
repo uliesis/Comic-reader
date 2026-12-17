@@ -15,6 +15,7 @@ import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
+import com.example.data.local.UserIdiomEntity
 import com.example.data.repository.LibraryRepository
 import com.example.data.translation.DetectedPageOcrResult
 import com.example.data.translation.MlKitPageTranslationBackend
@@ -22,9 +23,11 @@ import com.example.data.translation.OfflineModelMissingException
 import com.example.data.translation.PageTranslationBackend
 import com.example.data.translation.PageTranslationUiState
 import com.example.data.translation.TranslatedPageOverlay
+import com.example.data.translation.TranslationGlossaryManager
 import com.example.data.translation.TranslationLanguage
 import com.example.data.translation.TranslationProgressEvent
 import com.example.data.vision.PanelAndBubbleDetector
+import java.util.Locale
 import com.example.model.ArchiveFormat
 import com.example.model.ComicType
 import com.example.model.FullPageFitMode
@@ -116,7 +119,8 @@ data class ReaderUiState(
     val endOfComicCard: EndOfComicCardState = EndOfComicCardState(),
     val translation: PageTranslationUiState = PageTranslationUiState(),
     val pageTranslations: Map<Int, TranslatedPageOverlay> = emptyMap(),
-    val hiddenTranslationPages: Set<Int> = emptySet()
+    val hiddenTranslationPages: Set<Int> = emptySet(),
+    val userIdiomsForCurrentPair: List<UserIdiomEntity> = emptyList()
 ) {
     val activePageOverlay: TranslatedPageOverlay?
         get() = pageTranslations[currentPage]
@@ -129,7 +133,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     private val repository = LibraryRepository(application)
     private val detector = PanelAndBubbleDetector(application)
-    private val collectionDao = com.example.data.local.AppDatabase.getInstance(application).collectionDao()
+    private val database = com.example.data.local.AppDatabase.getInstance(application)
+    private val collectionDao = database.collectionDao()
+    private val userIdiomDao = database.userIdiomDao()
+    private val glossaryManager = TranslationGlossaryManager(application, userIdiomDao)
 
     private fun str(@StringRes resId: Int, vararg args: Any): String =
         AppLocaleManager.getString(getApplication(), resId, *args)
@@ -178,14 +185,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var spreadSyncJob: Job? = null
     private var endOfComicJob: Job? = null
 
-    internal var translationBackend: PageTranslationBackend = MlKitPageTranslationBackend()
+    internal var translationBackend: PageTranslationBackend = MlKitPageTranslationBackend(glossaryManager)
     private val pageOcrCache = mutableMapOf<String, DetectedPageOcrResult>()
     private val translatedOverlayCache = mutableMapOf<String, TranslatedPageOverlay>()
     private var translationDetectJob: Job? = null
     private var translationRunJob: Job? = null
+    private var translationPreloadJob: Job? = null
+    private var userIdiomsObserveJob: Job? = null
+    private var observedIdiomsPairKey: String? = null
     private var hasUserPickedTargetLanguage: Boolean = false
 
     init {
+        refreshUserIdiomsObserver()
         viewModelScope.launch {
             repository.preferences.collect { prefs: ReaderPreferences ->
                 val wasLandscapeTwoPage = _uiState.value.twoPageLandscapeEnabled
@@ -202,7 +213,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         keepScreenOn = prefs.keepScreenOn,
                         fullPageFitMode = prefs.fullPageFitMode,
                         twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
-                        alwaysShowInPairs = prefs.alwaysShowInPairs
+                        alwaysShowInPairs = prefs.alwaysShowInPairs,
+                        translation = it.translation.copy(
+                            autoTranslateEnabled = prefs.autoTranslateEnabled
+                        )
                     )
                 }
                 if (wasLandscapeTwoPage != prefs.twoPageLandscapeEnabled && activeSession != null) {
@@ -224,6 +238,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         persistJob?.cancel()
         translationDetectJob?.cancel()
         translationRunJob?.cancel()
+        translationPreloadJob?.cancel()
+        userIdiomsObserveJob?.cancel()
         activeSession?.close()
         activeSession = null
         super.onCleared()
@@ -683,6 +699,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 translatedOverlayCache.clear()
                 translationDetectJob?.cancel()
                 translationRunJob?.cancel()
+                translationPreloadJob?.cancel()
                 _pageZoomStates.value = emptyMap()
                 lastZoomPageIndex = -1
                 onActivePageChangedForZoom(initialPage)
@@ -717,12 +734,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                                 it.translation.targetLanguage
                             } else {
                                 TranslationLanguage.defaultTargetFor()
-                            }
+                            },
+                            autoTranslateEnabled = prefs.autoTranslateEnabled
                         ),
                         pageTranslations = emptyMap(),
                         hiddenTranslationPages = emptySet()
                     )
                 }
+                refreshUserIdiomsObserver()
 
                 repository.ensureCleanStatsResetOnce()
                 awaitStatsWritesForTest()
@@ -887,6 +906,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                onPageActiveForTranslation(safePage)
                 preloadAdjacentPages(session, safePage)
                 persistProgress(safePage, 0, session.pageCount)
             } else if (currentSnapshot.readingMode == ReadingMode.FULL_PAGE) {
@@ -1041,6 +1061,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                onPageActiveForTranslation(safePage)
                 scheduleSharpenCurrentPage(safePage, bitmap)
                 preloadAdjacentPages(session, safePage)
                 persistProgress(safePage, 0, session.pageCount)
@@ -1071,6 +1092,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero)
+                onPageActiveForTranslation(safePage)
                 scheduleSharpenCurrentPage(safePage, bitmap)
                 preloadAdjacentPages(session, safePage)
                 runPanelAnalysisForPage(
@@ -1933,6 +1955,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         trackPageStatsIfNeeded(session, safePage, isExplicitJumpToZero = false)
+        onPageActiveForTranslation(safePage)
         preloadAdjacentPages(session, safePage)
         schedulePersistProgress(safePage, 0, session.pageCount)
     }
@@ -2452,13 +2475,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isDialogVisible = true,
                     isDetectingLanguage = targetBitmap != null,
                     manualSourceLanguage = null,
-                    detectedSourceLanguage = currentOverlay?.detectedSourceLanguage,
+                    detectedSourceLanguage = currentOverlay?.detectedSourceLanguage ?: cur.translation.detectedSourceLanguage,
                     activeOverlay = currentOverlay,
                     isOverlayVisible = currentOverlay != null && pageIndex !in cur.hiddenTranslationPages,
                     errorMessage = null
                 )
             )
         }
+        refreshUserIdiomsObserver()
 
         if (targetBitmap == null || targetBitmap.isRecycled) return
 
@@ -2496,6 +2520,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     )
                 }
+                refreshUserIdiomsObserver()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -2532,6 +2557,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshUserIdiomsObserver()
     }
 
     fun setTargetTranslationLanguage(language: TranslationLanguage) {
@@ -2544,12 +2570,119 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 )
             )
         }
+        refreshUserIdiomsObserver()
+    }
+
+    fun setAutoTranslateEnabled(enabled: Boolean) {
+        _uiState.update { cur ->
+            cur.copy(
+                translation = cur.translation.copy(
+                    autoTranslateEnabled = enabled
+                )
+            )
+        }
+        if (!enabled) {
+            translationPreloadJob?.cancel()
+        }
+        viewModelScope.launch {
+            repository.setAutoTranslateEnabled(enabled)
+        }
+    }
+
+    fun addUserIdiom(source: String, target: String) {
+        val normSource = source.trim().lowercase(Locale.ROOT)
+        val cleanTarget = target.trim()
+        if (normSource.isEmpty() || cleanTarget.isEmpty()) return
+        val translationState = _uiState.value.translation
+        val srcLang = translationState.effectiveSourceLanguage
+        val dstLang = translationState.targetLanguage
+
+        viewModelScope.launch(Dispatchers.IO) {
+            userIdiomDao.insert(
+                UserIdiomEntity(
+                    sourceLanguage = srcLang.mlKitCode,
+                    targetLanguage = dstLang.mlKitCode,
+                    source = normSource,
+                    target = cleanTarget,
+                    createdAt = System.currentTimeMillis(),
+                    isUserAdded = 1
+                )
+            )
+            invalidateOverlayCacheForPair(srcLang, dstLang)
+        }
+    }
+
+    fun updateUserIdiom(id: Long, source: String, target: String) {
+        val normSource = source.trim().lowercase(Locale.ROOT)
+        val cleanTarget = target.trim()
+        if (normSource.isEmpty() || cleanTarget.isEmpty()) return
+        val translationState = _uiState.value.translation
+        val srcLang = translationState.effectiveSourceLanguage
+        val dstLang = translationState.targetLanguage
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val conflicting = userIdiomDao.findBySource(srcLang.mlKitCode, dstLang.mlKitCode, normSource)
+            if (conflicting != null && conflicting.id != id) {
+                userIdiomDao.deleteById(conflicting.id)
+            }
+            userIdiomDao.update(
+                UserIdiomEntity(
+                    id = id,
+                    sourceLanguage = srcLang.mlKitCode,
+                    targetLanguage = dstLang.mlKitCode,
+                    source = normSource,
+                    target = cleanTarget,
+                    createdAt = System.currentTimeMillis(),
+                    isUserAdded = 1
+                )
+            )
+            invalidateOverlayCacheForPair(srcLang, dstLang)
+        }
+    }
+
+    fun deleteUserIdiom(id: Long) {
+        val translationState = _uiState.value.translation
+        val srcLang = translationState.effectiveSourceLanguage
+        val dstLang = translationState.targetLanguage
+
+        viewModelScope.launch(Dispatchers.IO) {
+            userIdiomDao.deleteById(id)
+            invalidateOverlayCacheForPair(srcLang, dstLang)
+        }
+    }
+
+    private fun invalidateOverlayCacheForPair(
+        sourceLang: TranslationLanguage,
+        targetLang: TranslationLanguage
+    ) {
+        val pairSuffix = "#${sourceLang.name}->${targetLang.name}"
+        synchronized(translatedOverlayCache) {
+            val keysToRemove = translatedOverlayCache.keys.filter { it.endsWith(pairSuffix) }
+            for (key in keysToRemove) {
+                translatedOverlayCache.remove(key)
+            }
+        }
+    }
+
+    private fun refreshUserIdiomsObserver() {
+        val translationState = _uiState.value.translation
+        val srcCode = translationState.effectiveSourceLanguage.mlKitCode
+        val dstCode = translationState.targetLanguage.mlKitCode
+        val pairKey = "${srcCode}_${dstCode}"
+        if (pairKey == observedIdiomsPairKey && userIdiomsObserveJob?.isActive == true) return
+
+        observedIdiomsPairKey = pairKey
+        userIdiomsObserveJob?.cancel()
+        userIdiomsObserveJob = viewModelScope.launch {
+            userIdiomDao.observeByLanguagePair(srcCode, dstCode).collect { list ->
+                _uiState.update { it.copy(userIdiomsForCurrentPair = list) }
+            }
+        }
     }
 
     fun confirmTranslatePage() {
         val state = _uiState.value
         val pageIndex = state.currentPage
-        val docUri = state.documentUri
         val sourceLang = state.translation.effectiveSourceLanguage
         val targetLang = state.translation.targetLanguage
 
@@ -2563,6 +2696,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         translationDetectJob?.cancel()
         translationRunJob?.cancel()
+        translationPreloadJob?.cancel()
 
         _uiState.update { cur ->
             cur.copy(
@@ -2577,68 +2711,191 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         translationRunJob = viewModelScope.launch {
+            var anyBlocksTranslated = false
+            var hadError = false
             try {
-                val updatedPages = state.pageTranslations.toMutableMap()
-                val updatedHidden = state.hiddenTranslationPages.toMutableSet()
-                var anyBlocksTranslated = false
-
                 for (pIdx in targetPages) {
-                    val bmp = resolveBestBitmapForPage(pIdx, if (pIdx == pageIndex) state.bitmap else null)
-                        ?: continue
-                    val cacheKey = "$docUri#$pIdx#${sourceLang.name}->${targetLang.name}"
-                    val overlay = translatedOverlayCache[cacheKey] ?: run {
-                        val ocrKey = "$docUri#$pIdx#${sourceLang.ocrScript.name}"
-                        val cachedOcr = pageOcrCache[ocrKey]
-                        val result = translationBackend.translatePage(
-                            bitmap = bmp,
-                            documentUri = docUri,
-                            pageIndex = pIdx,
-                            comicType = state.comicType,
-                            ocrResult = cachedOcr,
-                            sourceLanguage = sourceLang,
-                            targetLanguage = targetLang,
-                            onProgress = { event ->
-                                _uiState.update { cur ->
-                                    cur.copy(
-                                        translation = cur.translation.copy(
-                                            isDownloadingModel = event is TranslationProgressEvent.DownloadingModels
-                                        )
-                                    )
-                                }
-                            }
-                        )
-                        translatedOverlayCache[cacheKey] = result
-                        result
-                    }
-                    if (overlay.blocks.isNotEmpty()) {
+                    val result = translatePageInternal(
+                        pageIndex = pIdx,
+                        sourceLang = sourceLang,
+                        targetLang = targetLang,
+                        showProgressInUi = true,
+                        applyToUi = true,
+                        showNoTextToast = false
+                    )
+                    if (result == null) {
+                        if (!_uiState.value.translation.errorMessage.isNullOrBlank()) {
+                            hadError = true
+                            break
+                        }
+                    } else if (result.blocks.isNotEmpty()) {
                         anyBlocksTranslated = true
-                        updatedPages[pIdx] = overlay
-                        updatedHidden.remove(pIdx)
                     }
                 }
-
+                if (!hadError) {
+                    _uiState.update { cur ->
+                        val currentOverlay = cur.pageTranslations[cur.currentPage]
+                        cur.copy(
+                            translation = cur.translation.copy(
+                                isTranslating = false,
+                                isDownloadingModel = false,
+                                activeOverlay = currentOverlay,
+                                isOverlayVisible = currentOverlay != null && cur.currentPage !in cur.hiddenTranslationPages,
+                                errorMessage = null
+                            ),
+                            directionToastMessage = if (!anyBlocksTranslated) {
+                                str(R.string.reader_translate_no_text_found)
+                            } else {
+                                cur.directionToastMessage
+                            }
+                        )
+                    }
+                    if (_uiState.value.translation.autoTranslateEnabled) {
+                        schedulePreloadNextPageTranslation(pageIndex + 1)
+                    }
+                }
+            } catch (e: CancellationException) {
                 _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false
+                        )
+                    )
+                }
+                throw e
+            }
+        }
+    }
+
+    internal suspend fun translatePageInternal(
+        pageIndex: Int,
+        sourceLang: TranslationLanguage,
+        targetLang: TranslationLanguage,
+        showProgressInUi: Boolean = true,
+        applyToUi: Boolean = true,
+        showNoTextToast: Boolean = false
+    ): TranslatedPageOverlay? {
+        val state = _uiState.value
+        val docUri = state.documentUri
+        if (docUri.isBlank()) return null
+
+        val cacheKey = "$docUri#$pageIndex#${sourceLang.name}->${targetLang.name}"
+        val cachedOverlay = synchronized(translatedOverlayCache) {
+            translatedOverlayCache[cacheKey]
+        }
+        if (cachedOverlay != null) {
+            if (applyToUi && cachedOverlay.blocks.isNotEmpty()) {
+                _uiState.update { cur ->
+                    val updatedPages = cur.pageTranslations + (pageIndex to cachedOverlay)
+                    val updatedHidden = cur.hiddenTranslationPages - pageIndex
                     val currentOverlay = updatedPages[cur.currentPage]
                     cur.copy(
                         pageTranslations = updatedPages,
                         hiddenTranslationPages = updatedHidden,
                         translation = cur.translation.copy(
-                            isTranslating = false,
-                            isDownloadingModel = false,
+                            isTranslating = if (showProgressInUi) false else cur.translation.isTranslating,
+                            isDownloadingModel = if (showProgressInUi) false else cur.translation.isDownloadingModel,
                             activeOverlay = currentOverlay,
                             isOverlayVisible = currentOverlay != null && cur.currentPage !in updatedHidden,
-                            errorMessage = null
+                            errorMessage = if (showProgressInUi) null else cur.translation.errorMessage
+                        )
+                    )
+                }
+            }
+            return cachedOverlay
+        }
+
+        val bmp = resolveOrDecodeBitmapForTranslation(
+            pageIndex = pageIndex,
+            fallback = if (pageIndex == state.currentPage) state.bitmap else null
+        ) ?: return null
+
+        if (showProgressInUi) {
+            _uiState.update { cur ->
+                cur.copy(
+                    translation = cur.translation.copy(
+                        isTranslating = true,
+                        isDownloadingModel = false,
+                        errorMessage = null
+                    )
+                )
+            }
+        }
+
+        return try {
+            val ocrKey = "$docUri#$pageIndex#${sourceLang.ocrScript.name}"
+            val cachedOcr = synchronized(pageOcrCache) { pageOcrCache[ocrKey] }
+            val result = translationBackend.translatePage(
+                bitmap = bmp,
+                documentUri = docUri,
+                pageIndex = pageIndex,
+                comicType = state.comicType,
+                ocrResult = cachedOcr,
+                sourceLanguage = sourceLang,
+                targetLanguage = targetLang,
+                onProgress = { event ->
+                    if (showProgressInUi) {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                translation = cur.translation.copy(
+                                    isDownloadingModel = event is TranslationProgressEvent.DownloadingModels
+                                )
+                            )
+                        }
+                    }
+                }
+            )
+            synchronized(translatedOverlayCache) {
+                translatedOverlayCache[cacheKey] = result
+            }
+
+            if (applyToUi) {
+                _uiState.update { cur ->
+                    val updatedPages = if (result.blocks.isNotEmpty()) {
+                        cur.pageTranslations + (pageIndex to result)
+                    } else {
+                        cur.pageTranslations
+                    }
+                    val updatedHidden = if (result.blocks.isNotEmpty()) {
+                        cur.hiddenTranslationPages - pageIndex
+                    } else {
+                        cur.hiddenTranslationPages
+                    }
+                    val currentOverlay = updatedPages[cur.currentPage]
+                    cur.copy(
+                        pageTranslations = updatedPages,
+                        hiddenTranslationPages = updatedHidden,
+                        translation = cur.translation.copy(
+                            isTranslating = if (showProgressInUi) false else cur.translation.isTranslating,
+                            isDownloadingModel = if (showProgressInUi) false else cur.translation.isDownloadingModel,
+                            activeOverlay = currentOverlay,
+                            isOverlayVisible = currentOverlay != null && cur.currentPage !in updatedHidden,
+                            errorMessage = if (showProgressInUi) null else cur.translation.errorMessage
                         ),
-                        directionToastMessage = if (!anyBlocksTranslated) {
+                        directionToastMessage = if (showNoTextToast && result.blocks.isEmpty()) {
                             str(R.string.reader_translate_no_text_found)
                         } else {
                             cur.directionToastMessage
                         }
                     )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: OfflineModelMissingException) {
+            }
+            result
+        } catch (e: CancellationException) {
+            if (showProgressInUi) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false
+                        )
+                    )
+                }
+            }
+            throw e
+        } catch (e: OfflineModelMissingException) {
+            if (showProgressInUi) {
                 val msg = str(
                     R.string.reader_translate_model_offline_error,
                     str(e.sourceLanguage.labelRes),
@@ -2654,7 +2911,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         directionToastMessage = msg
                     )
                 }
-            } catch (_: Throwable) {
+            }
+            null
+        } catch (_: Throwable) {
+            if (showProgressInUi) {
                 val msg = str(R.string.reader_translate_failed)
                 _uiState.update { cur ->
                     cur.copy(
@@ -2666,6 +2926,176 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         directionToastMessage = msg
                     )
                 }
+            }
+            null
+        }
+    }
+
+    internal fun onPageActiveForTranslation(safePage: Int) {
+        translationDetectJob?.cancel()
+        translationRunJob?.cancel()
+        translationPreloadJob?.cancel()
+
+        val state = _uiState.value
+        val docUri = state.documentUri
+        val autoEnabled = state.translation.autoTranslateEnabled
+        val knownSource = state.translation.manualSourceLanguage ?: state.translation.detectedSourceLanguage
+        val targetLang = state.translation.targetLanguage
+
+        // Promote already-cached overlay for this page immediately if available
+        var promotedOverlay: TranslatedPageOverlay? = state.pageTranslations[safePage]
+        if (promotedOverlay == null && autoEnabled && knownSource != null && knownSource != targetLang && docUri.isNotBlank()) {
+            val cacheKey = "$docUri#$safePage#${knownSource.name}->${targetLang.name}"
+            val cached = synchronized(translatedOverlayCache) { translatedOverlayCache[cacheKey] }
+            if (cached != null && cached.blocks.isNotEmpty()) {
+                promotedOverlay = cached
+            }
+        }
+
+        _uiState.update { cur ->
+            val updatedPages = if (promotedOverlay != null && cur.pageTranslations[safePage] == null) {
+                cur.pageTranslations + (safePage to promotedOverlay)
+            } else {
+                cur.pageTranslations
+            }
+            val currentOverlay = updatedPages[safePage]
+            cur.copy(
+                pageTranslations = updatedPages,
+                translation = cur.translation.copy(
+                    isTranslating = false,
+                    isDownloadingModel = false,
+                    activeOverlay = currentOverlay,
+                    isOverlayVisible = currentOverlay != null && safePage !in cur.hiddenTranslationPages,
+                    errorMessage = null
+                )
+            )
+        }
+
+        if (!autoEnabled || docUri.isBlank()) return
+
+        val latestState = _uiState.value
+        val targetPages = buildList {
+            if (latestState.isTwoPageSpreadActive && latestState.activeSpread != null) {
+                addAll(latestState.activeSpread.readingOrderPages.distinct())
+            } else {
+                add(safePage)
+            }
+        }
+
+        val pagesNeedingTranslation = targetPages.filter { pIdx ->
+            latestState.pageTranslations[pIdx] == null
+        }
+
+        if (pagesNeedingTranslation.isEmpty()) {
+            schedulePreloadNextPageTranslation(safePage + 1)
+            return
+        }
+
+        translationRunJob = viewModelScope.launch {
+            try {
+                var resolvedSource = _uiState.value.translation.manualSourceLanguage
+                    ?: _uiState.value.translation.detectedSourceLanguage
+
+                if (resolvedSource == null) {
+                    val bmp = resolveOrDecodeBitmapForTranslation(
+                        pageIndex = safePage,
+                        fallback = _uiState.value.bitmap
+                    )
+                    if (bmp != null && !bmp.isRecycled) {
+                        val detected = synchronized(pageOcrCache) { pageOcrCache["$docUri#$safePage#AUTO"] }
+                            ?: translationBackend.detectLanguageAndBlocks(
+                                bitmap = bmp,
+                                comicType = _uiState.value.comicType,
+                                preferredSource = null
+                            ).also { res ->
+                                synchronized(pageOcrCache) {
+                                    pageOcrCache["$docUri#$safePage#AUTO"] = res
+                                    pageOcrCache["$docUri#$safePage#${res.ocrScript.name}"] = res
+                                }
+                            }
+                        resolvedSource = detected.detectedLanguage
+                        if (resolvedSource != null) {
+                            _uiState.update { cur ->
+                                cur.copy(
+                                    translation = cur.translation.copy(
+                                        detectedSourceLanguage = resolvedSource
+                                    )
+                                )
+                            }
+                            refreshUserIdiomsObserver()
+                        }
+                    }
+                }
+
+                val finalSource = resolvedSource ?: _uiState.value.translation.effectiveSourceLanguage
+                val finalTarget = _uiState.value.translation.targetLanguage
+                if (finalSource == finalTarget) {
+                    return@launch
+                }
+
+                for (pIdx in pagesNeedingTranslation) {
+                    ensureActive()
+                    translatePageInternal(
+                        pageIndex = pIdx,
+                        sourceLang = finalSource,
+                        targetLang = finalTarget,
+                        showProgressInUi = true,
+                        applyToUi = true,
+                        showNoTextToast = false
+                    )
+                }
+
+                if (_uiState.value.translation.autoTranslateEnabled && _uiState.value.currentPage == safePage) {
+                    schedulePreloadNextPageTranslation(safePage + 1)
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false
+                        )
+                    )
+                }
+                throw e
+            }
+        }
+    }
+
+    private fun schedulePreloadNextPageTranslation(nextPageIndex: Int) {
+        val state = _uiState.value
+        if (!state.translation.autoTranslateEnabled) return
+        val docUri = state.documentUri
+        if (docUri.isBlank() || nextPageIndex !in 0 until state.pageCount) return
+        if (state.pageTranslations.containsKey(nextPageIndex)) return
+
+        val sourceLang = state.translation.manualSourceLanguage
+            ?: state.translation.detectedSourceLanguage
+            ?: return
+        val targetLang = state.translation.targetLanguage
+        if (sourceLang == targetLang) return
+
+        val cacheKey = "$docUri#$nextPageIndex#${sourceLang.name}->${targetLang.name}"
+        val alreadyCached = synchronized(translatedOverlayCache) {
+            translatedOverlayCache.containsKey(cacheKey)
+        }
+        if (alreadyCached) return
+
+        translationPreloadJob?.cancel()
+        translationPreloadJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                translatePageInternal(
+                    pageIndex = nextPageIndex,
+                    sourceLang = sourceLang,
+                    targetLang = targetLang,
+                    showProgressInUi = false,
+                    applyToUi = false,
+                    showNoTextToast = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Silent background preload: never disturb active page UI
             }
         }
     }
@@ -2696,6 +3126,28 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     isOverlayVisible = currentOverlay != null && cur.currentPage !in nextHidden
                 )
             )
+        }
+    }
+
+    private suspend fun resolveOrDecodeBitmapForTranslation(
+        pageIndex: Int,
+        fallback: Bitmap?
+    ): Bitmap? {
+        resolveBestBitmapForPage(pageIndex, fallback)?.let { return it }
+        val session = activeSession ?: return null
+        if (pageIndex !in 0 until session.pageCount) return null
+        return try {
+            repository.decodePage(
+                session = session,
+                pageIndex = pageIndex,
+                targetWidth = viewportWidthPx,
+                targetHeight = viewportHeightPx,
+                highRes = false
+            ).takeIf { !it.isRecycled }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
     }
 

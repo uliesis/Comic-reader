@@ -1341,4 +1341,21 @@
     <string name="translate_lang_italian">Italian</string>
     <string name="translate_lang_german">German</string>
     <string name="translate_lang_russian">Russian</string>
+    <string name="reader_translate_auto_title">Auto-translate on page turn</string>
+    <string name="reader_translate_auto_subtitle">Translates each new page without opening this sheet</string>
+    <string name="reader_translate_add_idiom_button">Add idiom</string>
+    <string name="reader_translate_idiom_dialog_title">Add idiom</string>
+    <string name="reader_translate_idiom_dialog_edit_title">Edit idiom</string>
+    <string name="reader_translate_idiom_source_label">Original phrase</string>
+    <string name="reader_translate_idiom_source_hint">e.g. break a leg</string>
+    <string name="reader_translate_idiom_target_label">Translation</string>
+    <string name="reader_translate_idiom_target_hint">e.g. mucha suerte</string>
+    <string name="reader_translate_idiom_pair_label">Language pair</string>
+    <string name="reader_translate_idiom_save">Save</string>
+    <string name="reader_translate_idiom_update">Update</string>
+    <string name="reader_translate_idiom_cancel">Cancel</string>
+    <string name="reader_translate_idiom_user_list_title">Your idioms (%1$d)</string>
+    <string name="reader_translate_idiom_empty">No custom idioms saved for this language pair yet.</string>
+    <string name="cd_edit_idiom">Edit idiom</string>
+    <string name="cd_delete_idiom">Delete idiom</string>
 </resources>

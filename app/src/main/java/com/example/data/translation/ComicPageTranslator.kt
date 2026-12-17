@@ -129,7 +129,8 @@ data class PageTranslationUiState(
     val targetLanguage: TranslationLanguage = TranslationLanguage.defaultTargetFor(),
     val activeOverlay: TranslatedPageOverlay? = null,
     val isOverlayVisible: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val autoTranslateEnabled: Boolean = false
 ) {
     val effectiveSourceLanguage: TranslationLanguage
         get() = manualSourceLanguage ?: detectedSourceLanguage ?: TranslationLanguage.ENGLISH
@@ -379,7 +380,9 @@ object ComicTranslationTextUtils {
     }
 }
 
-class MlKitPageTranslationBackend : PageTranslationBackend {
+class MlKitPageTranslationBackend(
+    private val glossaryManager: TranslationGlossaryManager? = null
+) : PageTranslationBackend {
 
     override suspend fun detectLanguageAndBlocks(
         bitmap: Bitmap,
@@ -535,23 +538,19 @@ class MlKitPageTranslationBackend : PageTranslationBackend {
             }
 
             onProgress(TranslationProgressEvent.TranslatingBlocks)
-            val translatedBlocks = activeOcr.blocks.map { block ->
-                val translated = try {
-                    translator.translate(block.normalizedText).awaitTask().trim()
-                        .ifBlank { block.rawText }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    block.rawText
-                }
-                TranslatedTextBlock(
-                    normBounds = block.normBounds,
-                    originalText = block.rawText,
-                    translatedText = translated,
-                    backgroundColorArgb = block.backgroundColorArgb,
-                    textColorArgb = block.textColorArgb
-                )
-            }
+            val idioms = glossaryManager?.getMergedGlossary(
+                sourceLang = sourceLanguage.mlKitCode,
+                targetLang = targetLanguage.mlKitCode
+            ).orEmpty()
+            val exceptions = glossaryManager?.getExceptions().orEmpty()
+
+            val translatedBlocks = PageContextTranslationHelper.translateBlocksWithContext(
+                blocks = activeOcr.blocks,
+                comicType = comicType,
+                idioms = idioms,
+                exceptions = exceptions,
+                translateFn = { text -> translator.translate(text).awaitTask() }
+            )
 
             TranslatedPageOverlay(
                 documentUri = documentUri,

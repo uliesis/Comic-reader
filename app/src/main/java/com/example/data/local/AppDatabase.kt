@@ -20,15 +20,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CollectionComicEntity::class,
         ReadingGuideEntity::class,
         ReadingGuideStepEntity::class,
-        ComicLinkEntity::class
+        ComicLinkEntity::class,
+        UserIdiomEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun readingStatsDao(): ReadingStatsDao
     abstract fun collectionDao(): CollectionDao
+    abstract fun userIdiomDao(): UserIdiomDao
 
     companion object {
         @Volatile
@@ -288,6 +290,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_idioms` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sourceLanguage` TEXT NOT NULL,
+                        `targetLanguage` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `target` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isUserAdded` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_user_idioms_sourceLanguage_targetLanguage` ON `user_idioms` (`sourceLanguage`, `targetLanguage`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_user_idioms_sourceLanguage_targetLanguage_source` ON `user_idioms` (`sourceLanguage`, `targetLanguage`, `source`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -306,7 +332,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13
                     )
                     .build()
                     .also { instance = it }

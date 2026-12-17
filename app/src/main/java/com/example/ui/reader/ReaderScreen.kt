@@ -194,6 +194,10 @@ fun ReaderScreen(
     onDismissTranslateSheet: () -> Unit = {},
     onSelectManualSourceLanguage: (TranslationLanguage?) -> Unit = {},
     onSelectTargetTranslationLanguage: (TranslationLanguage) -> Unit = {},
+    onSetAutoTranslateEnabled: (Boolean) -> Unit = {},
+    onAddUserIdiom: (String, String) -> Unit = { _, _ -> },
+    onUpdateUserIdiom: (Long, String, String) -> Unit = { _, _, _ -> },
+    onDeleteUserIdiom: (Long) -> Unit = {},
     onConfirmTranslatePage: () -> Unit = {},
     onTogglePageTranslationVisibility: () -> Unit = {}
 ) {
@@ -1412,9 +1416,14 @@ fun ReaderScreen(
             translationState = state.translation,
             hasOverlayOnCurrentPage = state.activePageOverlay != null,
             isOverlayVisibleOnCurrentPage = state.isTranslationVisibleOnCurrentPage,
+            userIdioms = state.userIdiomsForCurrentPair,
             onDismiss = onDismissTranslateSheet,
             onSelectManualSource = onSelectManualSourceLanguage,
             onSelectTargetLanguage = onSelectTargetTranslationLanguage,
+            onSetAutoTranslateEnabled = onSetAutoTranslateEnabled,
+            onAddUserIdiom = onAddUserIdiom,
+            onUpdateUserIdiom = onUpdateUserIdiom,
+            onDeleteUserIdiom = onDeleteUserIdiom,
             onConfirmTranslate = onConfirmTranslatePage,
             onToggleOverlayVisibility = onTogglePageTranslationVisibility
         )

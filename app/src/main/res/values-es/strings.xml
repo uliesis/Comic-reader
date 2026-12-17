@@ -1341,4 +1341,21 @@
     <string name="translate_lang_italian">Italiano</string>
     <string name="translate_lang_german">Alemán</string>
     <string name="translate_lang_russian">Ruso</string>
+    <string name="reader_translate_auto_title">Traducir automáticamente al pasar de página</string>
+    <string name="reader_translate_auto_subtitle">Traduce cada página nueva sin abrir esta hoja</string>
+    <string name="reader_translate_add_idiom_button">Añadir modismo</string>
+    <string name="reader_translate_idiom_dialog_title">Añadir modismo</string>
+    <string name="reader_translate_idiom_dialog_edit_title">Editar modismo</string>
+    <string name="reader_translate_idiom_source_label">Frase original</string>
+    <string name="reader_translate_idiom_source_hint">ej. break a leg</string>
+    <string name="reader_translate_idiom_target_label">Traducción</string>
+    <string name="reader_translate_idiom_target_hint">ej. mucha suerte</string>
+    <string name="reader_translate_idiom_pair_label">Par de idiomas</string>
+    <string name="reader_translate_idiom_save">Guardar</string>
+    <string name="reader_translate_idiom_update">Actualizar</string>
+    <string name="reader_translate_idiom_cancel">Cancelar</string>
+    <string name="reader_translate_idiom_user_list_title">Tus modismos (%1$d)</string>
+    <string name="reader_translate_idiom_empty">Aún no has guardado modismos para este par de idiomas.</string>
+    <string name="cd_edit_idiom">Editar modismo</string>
+    <string name="cd_delete_idiom">Eliminar modismo</string>
 </resources>

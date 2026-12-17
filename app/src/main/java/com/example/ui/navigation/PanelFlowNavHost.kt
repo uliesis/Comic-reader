@@ -717,6 +717,10 @@ fun PanelFlowNavHost(
                 onDismissTranslateSheet = readerViewModel::dismissTranslateSheet,
                 onSelectManualSourceLanguage = readerViewModel::setManualSourceLanguage,
                 onSelectTargetTranslationLanguage = readerViewModel::setTargetTranslationLanguage,
+                onSetAutoTranslateEnabled = readerViewModel::setAutoTranslateEnabled,
+                onAddUserIdiom = readerViewModel::addUserIdiom,
+                onUpdateUserIdiom = readerViewModel::updateUserIdiom,
+                onDeleteUserIdiom = readerViewModel::deleteUserIdiom,
                 onConfirmTranslatePage = readerViewModel::confirmTranslatePage,
                 onTogglePageTranslationVisibility = readerViewModel::togglePageTranslationVisibility
             )

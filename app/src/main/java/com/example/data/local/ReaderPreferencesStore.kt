@@ -59,7 +59,8 @@ data class ReaderPreferences(
     val lastUpdateCheckAtMs: Long = 0L,
     val skippedUpdateTag: String = "",
     val statsResetV2Completed: Boolean = false,
-    val appLanguage: AppLanguage = AppLanguage.ENGLISH
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    val autoTranslateEnabled: Boolean = false
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -94,6 +95,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
         val STATS_RESET_V2_COMPLETED = booleanPreferencesKey("stats_reset_v2_completed")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val AUTO_TRANSLATE_ENABLED = booleanPreferencesKey("auto_translate_enabled")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -152,7 +154,8 @@ class ReaderPreferencesStore(private val context: Context) {
             statsResetV2Completed = prefs[Keys.STATS_RESET_V2_COMPLETED] ?: false,
             appLanguage = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
-                ?: AppLanguage.ENGLISH
+                ?: AppLanguage.ENGLISH,
+            autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false
         )
     }
 
@@ -258,5 +261,9 @@ class ReaderPreferencesStore(private val context: Context) {
     suspend fun setAppLanguage(language: AppLanguage) {
         com.example.ui.i18n.AppLocaleManager.persistLanguageSync(context, language)
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun setAutoTranslateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_TRANSLATE_ENABLED] = enabled }
     }
 }
