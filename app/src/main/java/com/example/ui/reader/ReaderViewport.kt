@@ -894,7 +894,7 @@ fun ReaderViewport(
                     if (direction > 0) latestOnStepNext() else latestOnStepPrev()
                     return@turnPage
                 }
-                if (latestReadingMode == ReadingMode.PANEL_BY_PANEL) {
+                if (latestReadingMode == ReadingMode.PANEL_BY_PANEL || latestReadingMode == ReadingMode.BUBBLE_ZOOM) {
                     if (latestIsTwoPageSpreadActive && latestSpreadPanelSteps.isNotEmpty()) {
                         if (direction > 0 && latestCurrentSpreadStepIndex + 1 < latestSpreadPanelSteps.size) {
                             latestOnStepNext()
@@ -905,7 +905,10 @@ fun ReaderViewport(
                             return@turnPage
                         }
                     } else {
-                        val totalSteps = latestAnalysis?.panelSteps?.size?.coerceAtLeast(1) ?: 1
+                        val totalSteps = when (latestReadingMode) {
+                            ReadingMode.BUBBLE_ZOOM -> latestAnalysis?.bubbleSteps?.size?.coerceAtLeast(1) ?: 1
+                            else -> latestAnalysis?.panelSteps?.size?.coerceAtLeast(1) ?: 1
+                        }
                         if (direction > 0 && latestCurrentStepIndex + 1 < totalSteps) {
                             latestOnStepNext()
                             return@turnPage
@@ -1151,16 +1154,16 @@ fun ReaderViewport(
                     doubleTapMaxDistancePx = doubleTapMaxDistancePx,
                     shouldDetectLongPress = { true },
                     shouldAwaitDoubleTap = { _ ->
-                        val isZoomed = latestReadingMode != ReadingMode.FULL_PAGE &&
+                        val isZoomed = latestReadingMode == ReadingMode.PANEL_BY_PANEL &&
                             !latestIsFullPagePeek &&
                             (panelExtraScale > 1.03f || panelHasManualPan)
-                        isZoomed || (latestReadingMode != ReadingMode.FULL_PAGE && !latestIsFullPagePeek)
+                        isZoomed || (latestReadingMode == ReadingMode.PANEL_BY_PANEL && !latestIsFullPagePeek)
                     },
                     onDoubleTap = { tapOffset ->
                         val curMode = latestReadingMode
                         val curBasePose = latestBasePose
                         val curRotated = latestIsPanelRotated
-                        if (curMode != ReadingMode.FULL_PAGE) {
+                        if (curMode == ReadingMode.PANEL_BY_PANEL) {
                             if (panelExtraScale > 1.03f || panelHasManualPan) {
                                 panelExtraScale = 1f
                                 panelExtraTx = 0f

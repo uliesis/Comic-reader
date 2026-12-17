@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import com.example.model.NormalizedRect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,7 +22,7 @@ import kotlin.math.min
  *
  * Input contract:
  *  - `images`: float32 [1, 3, 640, 640] RGB in [0f, 1f], NCHW (no ImageNet mean/std normalization)
- *  - `orig_target_sizes`: int64 [1, 2] as [origHeight, origWidth]
+ *  - `orig_target_sizes`: int64 [1, 2] as [origWidth, origHeight]
  *
  * Output contract (RT-DETR-v2):
  *  - `labels`: int64 [1, 300] (0=bubble, 1=text_bubble, 2=text_free)
@@ -55,14 +56,17 @@ class ComicBubbleOnnxDetector(context: Context?) {
         } else {
             Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
         }
+        val softwareBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            resized.config == Bitmap.Config.HARDWARE
+        ) {
+            resized.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            resized
+        } ?: return null
 
         return try {
-            val floatBuf = prepareNchwRgbBuffer(resized)
-            val sizeBuf = LongBuffer.allocate(2).apply {
-                put(origH.toLong())
-                put(origW.toLong())
-                rewind()
-            }
+            val floatBuf = prepareNchwRgbBuffer(softwareBitmap)
+            val sizeBuf = LongBuffer.wrap(buildOrigTargetSizes(origW, origH))
 
             OnnxTensor.createTensor(ortEnv, floatBuf, longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())).use { imageTensor ->
                 OnnxTensor.createTensor(ortEnv, sizeBuf, longArrayOf(1, 2)).use { sizeTensor ->
@@ -87,6 +91,9 @@ class ComicBubbleOnnxDetector(context: Context?) {
         } catch (_: Throwable) {
             null
         } finally {
+            if (softwareBitmap !== resized && !softwareBitmap.isRecycled) {
+                softwareBitmap.recycle()
+            }
             if (resized !== bitmap && !resized.isRecycled) {
                 resized.recycle()
             }
@@ -177,13 +184,22 @@ class ComicBubbleOnnxDetector(context: Context?) {
         const val CLASS_TEXT_BUBBLE = 1
         const val CLASS_TEXT_FREE = 2
 
+        /**
+         * RT-DETR-v2 scales normalized `[x1, y1, x2, y2]` output boxes by `[orig_target_sizes[0],
+         * orig_target_sizes[1], orig_target_sizes[0], orig_target_sizes[1]]`, so this tensor MUST be
+         * passed in `[origWidth, origHeight]` order.
+         */
+        internal fun buildOrigTargetSizes(origWidth: Int, origHeight: Int): LongArray {
+            return longArrayOf(origWidth.coerceAtLeast(1).toLong(), origHeight.coerceAtLeast(1).toLong())
+        }
+
         fun postProcessDetections(
             labels: LongArray,
             boxes: Array<FloatArray>,
             scores: FloatArray,
             imageWidth: Int,
             imageHeight: Int,
-            minScore: Float = 0.42f,
+            minScore: Float = 0.36f,
             nmsIoUThreshold: Float = 0.48f
         ): List<NormalizedRect> {
             val w = imageWidth.toFloat().coerceAtLeast(1f)
@@ -210,7 +226,7 @@ class ComicBubbleOnnxDetector(context: Context?) {
                     bottom = (b[3] / h).coerceIn(0f, 1f)
                 ).clamped()
 
-                if (norm.width < 0.025f || norm.height < 0.02f) continue
+                if (norm.width < 0.018f || norm.height < 0.014f) continue
                 if (norm.area > 0.65f) continue
 
                 candidates.add(RawBubbleDetection(norm, score, classId))

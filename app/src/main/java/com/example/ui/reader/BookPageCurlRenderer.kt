@@ -1292,9 +1292,10 @@ fun DrawScope.drawPlayBooksSpreadFlip(
 /**
  * Curved flexible single-page slide & peel effect:
  * - Stationary destination/resting page stays completely flat underneath.
- * - Top sliding page arches smoothly along its leading edge via [Canvas.drawBitmapMesh]
- *   with a soft curved paper highlight and parallel cast shadow over the underneath page,
- *   gliding cleanly off toward the spine side without mirrored backside ink.
+ * - Top sliding page glides toward the spine side while its outer leading zone curls gently
+ *   upward toward the viewer via arc-length-preserving integration (`dx = ds * cos(alpha)`,
+ *   `dz = ds * sin(alpha)`) and soft 3D pinhole perspective, casting a soft directional drop
+ *   shadow solely onto the stationary page underneath (never a concave gutter crease).
  */
 fun DrawScope.drawCurvedBookSinglePageFlip(
     buffers: BookFlipScratchBuffers,
@@ -1356,18 +1357,18 @@ fun DrawScope.drawCurvedBookSinglePageFlip(
 
     // Spine side is LEFT for Comic LTR, RIGHT for Manga RTL
     val spineOnLeft = turningOnLeftSide
-    val slideDistance = (sheetMetrics.width + sheetMetrics.left * 0.25f)
+    val slideDistance = sheetMetrics.width + max(sheetMetrics.left, boxW - sheetMetrics.right) * 0.15f + 8.dp.toPx()
     val slideDx = if (spineOnLeft) -slideFraction * slideDistance else slideFraction * slideDistance
-    val sheetLeft = sheetMetrics.left + slideDx
-
-    val archIntensity = sqrt(sin(PI * slideFraction.toDouble()).toFloat().coerceIn(0f, 1f))
-    val hasTopMargin = sheetMetrics.top >= 10.dp.toPx()
-    val maxArchPx = if (hasTopMargin) {
-        min(sheetMetrics.height * 0.028f, 20.dp.toPx())
+    val spineAnchorX = if (spineOnLeft) {
+        sheetMetrics.left + slideDx
     } else {
-        -min(sheetMetrics.height * 0.022f, 15.dp.toPx())
-    } * archIntensity
-    val curlPullMaxPx = min(sheetMetrics.width * 0.036f, 20.dp.toPx()) * archIntensity
+        sheetMetrics.right + slideDx
+    }
+
+    // Smooth arch intensity: 0 at rest, rising smoothly through the mid-turn
+    val archIntensity = sin(PI * slideFraction.toDouble()).toFloat().coerceIn(0f, 1f).pow(0.68f)
+    val maxLiftAngleRad = 0.52f * archIntensity // ~30 deg clean upward peel at leading edge
+    val cameraDepth = max(sheetMetrics.width * 5.8f, sheetMetrics.height * 2.0f).coerceAtLeast(950f)
 
     val cols = CURVED_PAGE_MESH_COLS
     val rows = CURVED_PAGE_MESH_ROWS
@@ -1375,26 +1376,48 @@ fun DrawScope.drawCurvedBookSinglePageFlip(
     val verts = buffers.curvedMeshVerts
     val colors = buffers.curvedMeshColors
 
-    for (row in 0..rows) {
-        val v = row / rows.toFloat()
-        val vCentered = v - 0.5f
-        val baseY = sheetMetrics.top + v * sheetMetrics.height
-        for (col in 0..cols) {
-            val colFrac = col / cols.toFloat()
-            val u = if (spineOnLeft) colFrac else (1f - colFrac)
-            val zone = ((u - 0.38f) / 0.62f).coerceIn(0f, 1f)
-            val pull = curlPullMaxPx * zone * zone
-            val x = (sheetLeft + colFrac * sheetMetrics.width) + if (spineOnLeft) -pull else pull
-            val bell = sin(PI * 0.86 * zone.toDouble()).toFloat()
-            val y = baseY + (vCentered * 2f) * (maxArchPx * bell)
+    val ds = sheetMetrics.width / cols.toFloat()
+    val dirSign = if (spineOnLeft) 1f else -1f
+
+    // Integrate arc-length-preserving (x3d, z3d) from spine side (u=0) toward leading edge (u=1)
+    var accX = spineAnchorX
+    var accZ = 0f
+    for (step in 0..cols) {
+        val u = step / cols.toFloat()
+        val col = if (spineOnLeft) step else (cols - step)
+
+        // Outer 42% of the sheet curves smoothly upward toward the viewer (monotonically increasing Z)
+        val zone = ((u - 0.58f) / 0.42f).coerceIn(0f, 1f)
+        val alpha = maxLiftAngleRad * zone * zone
+
+        if (step > 0) {
+            accX += dirSign * ds * cos(alpha.toDouble()).toFloat()
+            accZ += ds * sin(alpha.toDouble()).toFloat()
+        }
+
+        // True pinhole 3D perspective: lifted leading edge ALWAYS lifts slightly closer (pScale >= 1.0)
+        val pScale = (cameraDepth / (cameraDepth - accZ).coerceAtLeast(cameraDepth * 0.55f))
+            .coerceIn(1f, 1.025f)
+        val projectedX = spineAnchorX + (accX - spineAnchorX) * pScale
+
+        // Subtle vertical curl softness along the lifted edge (page feels supple, never a rigid knife)
+        val edgeFlexPx = 2.5.dp.toPx() * archIntensity * zone * zone
+
+        // Keep top sheet bright and crisp (no dark concave rim on the moving page!)
+        val shade = (255f - 8f * sin(alpha.toDouble()).toFloat()).roundToInt().coerceIn(244, 255)
+        val vertexColor = AndroidColor.argb(255, shade, shade, shade)
+
+        for (row in 0..rows) {
+            val v = row / rows.toFloat()
+            val vFromCenter = (v - 0.5f) * 2f // -1 at top, +1 at bottom
+            val rowFlex = (1f - vFromCenter * vFromCenter) * edgeFlexPx
+            val x = projectedX + dirSign * rowFlex
+            val y = sheetMetrics.centerY + (sheetMetrics.top + v * sheetMetrics.height - sheetMetrics.centerY) * pScale
 
             val vIdx = row * stride + col
             verts[vIdx * 2] = x
             verts[vIdx * 2 + 1] = y
-
-            val rimFactor = if (zone > 0.70f) ((zone - 0.70f) / 0.30f) else 0f
-            val shade = (255f - 42f * rimFactor * rimFactor * archIntensity).roundToInt().coerceIn(205, 255)
-            colors[vIdx] = AndroidColor.argb(255, shade, shade, shade)
+            colors[vIdx] = vertexColor
         }
     }
 
@@ -1429,11 +1452,11 @@ fun DrawScope.drawCurvedBookSinglePageFlip(
             paint = buffers.pageBitmapPaint
         )
 
-        // 3. Soft parallel cast shadow beside the curved leading edge onto the stationary page
-        val shadowStrength = (0.35f + 0.65f * archIntensity).coerceIn(0f, 1f)
-        val shadowW = (34.dp.toPx() * (0.45f + 0.55f * archIntensity)).coerceAtLeast(12f)
-        val shadowStartX = leadingEdgeMidX
-        val shadowEndX = if (spineOnLeft) shadowStartX + shadowW else shadowStartX - shadowW
+        // 3. Soft directional drop shadow cast ONLY onto the stationary page underneath
+        val shadowStrength = (0.30f + 0.70f * archIntensity).coerceIn(0f, 1f)
+        val shadowW = (32.dp.toPx() * (0.45f + 0.55f * archIntensity)).coerceAtLeast(12f)
+        val shadowStartX = leadingEdgeMidX - dirSign * 2.dp.toPx()
+        val shadowEndX = shadowStartX + dirSign * shadowW
         val sMinX = min(shadowStartX, shadowEndX)
         val sMaxX = max(shadowStartX, shadowEndX)
         if (sMaxX > underMetrics.left && sMinX < underMetrics.right && shadowStrength > 0.02f) {
@@ -1453,7 +1476,7 @@ fun DrawScope.drawCurvedBookSinglePageFlip(
             native.restore()
         }
 
-        // 4. Flexible curved sliding sheet
+        // 4. Flexible curved sliding sheet floating cleanly above the stationary page
         native.save()
         buffers.clipRect.set(0f, 0f, boxW, boxH)
         native.clipRect(buffers.clipRect)
@@ -1469,25 +1492,101 @@ fun DrawScope.drawCurvedBookSinglePageFlip(
             buffers.pageBitmapPaint
         )
 
-        // 5. Crisp curved paper rim & subtle highlight along leading edge
-        val edgeStrokeAlpha = (0.55f + 0.45f * archIntensity).coerceIn(0f, 1f)
-        buffers.curvedEdgeGlowPaint.strokeWidth = 2.dp.toPx()
-        buffers.curvedEdgeGlowPaint.alpha = (90f * edgeStrokeAlpha).roundToInt().coerceIn(0, 255)
+        // 5. Crisp thin paper lip highlight & delicate edge rim along the lifted leading edge
+        val edgeStrokeAlpha = (0.50f + 0.50f * archIntensity).coerceIn(0f, 1f)
+        buffers.curvedEdgeGlowPaint.strokeWidth = 1.6.dp.toPx()
+        buffers.curvedEdgeGlowPaint.alpha = (115f * edgeStrokeAlpha).roundToInt().coerceIn(0, 255)
         native.drawPath(buffers.curvedEdgePath, buffers.curvedEdgeGlowPaint)
 
-        buffers.curvedEdgeRimPaint.strokeWidth = 1.dp.toPx()
-        buffers.curvedEdgeRimPaint.alpha = (96f * edgeStrokeAlpha).roundToInt().coerceIn(0, 255)
+        buffers.curvedEdgeRimPaint.strokeWidth = 0.9.dp.toPx()
+        buffers.curvedEdgeRimPaint.alpha = (72f * edgeStrokeAlpha).roundToInt().coerceIn(0, 255)
         native.drawPath(buffers.curvedEdgePath, buffers.curvedEdgeRimPaint)
         native.restore()
     }
 }
 
 /**
+ * Computes physically accurate, arc-length-preserving curved leaf geometry for one half of a
+ * 2-page spread turning around the center spine (`spineX`):
+ * - The **outer edge (`u = 1`) leads the lift** and curls first toward the viewer while the
+ *   binding near the spine (`u = 0`) follows smoothly (never backwards).
+ * - True 3D pinhole perspective (`pScale >= 1.0`) lifts the curved leaf toward the camera at
+ *   every screen aspect ratio (never flips negative or shrinks inward in landscape).
+ */
+internal fun buildCurvedSpreadHalfMesh(
+    spineX: Float,
+    pageTop: Float,
+    pageHeight: Float,
+    halfW: Float,
+    baseT: Float,
+    leafOnRight: Boolean,
+    verts: FloatArray,
+    colors: IntArray
+) {
+    val cols = CURVED_PAGE_MESH_COLS
+    val rows = CURVED_PAGE_MESH_ROWS
+    val stride = cols + 1
+    val dirSign = if (leafOnRight) 1f else -1f
+    val centerY = pageTop + pageHeight * 0.5f
+    val cameraDepth = max(halfW * 10.5f, pageHeight * 2.8f).coerceAtLeast(1100f)
+    val ds = halfW / cols.toFloat()
+
+    val clampedT = baseT.coerceIn(0f, 1f)
+    val bendWave = sin(PI * clampedT.toDouble()).toFloat().coerceIn(0f, 1f)
+    val maxBendRad = 0.48f * bendWave // ~27 deg flexible paper curve (outer edge leads spine)
+
+    var accX = spineX
+    var accZ = 0f
+
+    for (step in 0..cols) {
+        val u = step / cols.toFloat() // 0 = center spine, 1 = outer edge
+        val col = if (leafOnRight) step else (cols - step)
+
+        // Outer edge (u = 1) lifts ahead of spine (u = 0) during lift, and trails behind during landing:
+        // alpha(u) increases monotonically with u so the outer edge curves smoothly toward the viewer.
+        val baseAngle = clampedT * (PI * 0.5).toFloat()
+        val bendOffset = maxBendRad * (u * u - 0.32f)
+        val alpha = (baseAngle + bendOffset).coerceIn(0f, (PI * 0.498).toFloat())
+
+        if (step > 0) {
+            accX += dirSign * ds * cos(alpha.toDouble()).toFloat()
+            accZ += ds * sin(alpha.toDouble()).toFloat()
+        }
+
+        // True 3D perspective: positive Z toward camera ALWAYS lifts outward (pScale >= 1.0)
+        val pScale = (cameraDepth / (cameraDepth - accZ).coerceAtLeast(cameraDepth * 0.55f))
+            .coerceIn(1f, 1.055f)
+        val projectedX = spineX + (accX - spineX) * pScale
+
+        // Natural surface normal lighting: gently shades as the leaf turns perpendicular to viewer,
+        // plus subtle binding gutter shade right next to the spine
+        val sinA = sin(alpha.toDouble()).toFloat().coerceIn(0f, 1f)
+        val tiltShade = 42f * sinA
+        val spineCrease = if (u < 0.16f) ((1f - u / 0.16f).pow(1.6f) * 20f * sinA) else 0f
+        val shade = (255f - tiltShade - spineCrease).roundToInt().coerceIn(198, 255)
+        val vertexColor = AndroidColor.argb(255, shade, shade, shade)
+
+        for (row in 0..rows) {
+            val v = row / rows.toFloat()
+            val baseY = pageTop + v * pageHeight
+            val projectedY = centerY + (baseY - centerY) * pScale
+
+            val vIdx = row * stride + col
+            verts[vIdx * 2] = projectedX
+            verts[vIdx * 2 + 1] = projectedY
+            colors[vIdx] = vertexColor
+        }
+    }
+}
+
+/**
  * Curved flexible 2-page spread flip:
- * - Turning half lifts and bends with smooth cylindrical paper curvature around the center spine
- *   using [Canvas.drawBitmapMesh], casting a curved shadow on the stationary spread underneath.
- * - Past midpoint (p > 0.5), the curved sheet smoothly unfolds onto the opposite half showing the
- *   crisp, non-mirrored destination half (`afterSpread`) before settling flat at p = 1.
+ * - Turning half lifts from its outer edge first and bends smoothly around the center spine
+ *   using arc-length-preserving [Canvas.drawBitmapMesh], casting a soft moving shadow onto the
+ *   stationary spread underneath.
+ * - Past midpoint (p > 0.5), the curved sheet smoothly unfolds onto the opposite half (spine
+ *   settling first, outer edge landing last) showing the crisp, non-mirrored destination half
+ *   (`afterSpread`) before settling completely flat at p = 1.
  */
 fun DrawScope.drawCurvedBookSpreadFlip(
     buffers: BookFlipScratchBuffers,
@@ -1662,50 +1761,16 @@ fun DrawScope.drawCurvedBookSpreadFlip(
             val verts = buffers.curvedMeshVerts
             val colors = buffers.curvedMeshColors
 
-            val dirSign = if (leafOnRight) 1f else -1f
-            val cameraDepth = max(halfW * 9.0f, metrics.height * 2.2f).coerceAtLeast(800f)
-            val hasTopMargin = metrics.top >= 10.dp.toPx()
-
-            for (row in 0..rows) {
-                val v = row / rows.toFloat()
-                val vCentered = v - 0.5f
-                val baseY = metrics.top + v * metrics.height
-                for (col in 0..cols) {
-                    val colFrac = col / cols.toFloat()
-                    // u = 0 at center spine, u = 1 at outer edge
-                    val u = if (leafOnRight) colFrac else (1f - colFrac)
-                    val localT = baseT.toDouble().pow(1.0 + 0.58 * u).toFloat().coerceIn(0f, 1f)
-                    val theta = localT * (PI * 0.5)
-                    val cosT = cos(theta).toFloat()
-                    val sinT = sin(theta).toFloat()
-
-                    val zLift = sinT * u * halfW * 0.72f
-                    val pScale = (1f / (1f - zLift / cameraDepth)).coerceIn(1f, 1.09f)
-                    val x = spineX + dirSign * (u * halfW * cosT) * pScale
-
-                    val curveBell = sin(PI * u.toDouble()).toFloat() * sinT
-                    val archAmp = if (hasTopMargin) {
-                        min(metrics.height * 0.030f, 20.dp.toPx()) * curveBell
-                    } else {
-                        -min(metrics.height * 0.022f, 15.dp.toPx()) * curveBell
-                    }
-                    val flareY = if (hasTopMargin) {
-                        metrics.height * 0.020f * sinT * u
-                    } else {
-                        -metrics.height * 0.008f * sinT * u
-                    }
-                    val y = baseY + (vCentered * 2f) * (archAmp + flareY)
-
-                    val vIdx = row * stride + col
-                    verts[vIdx * 2] = x
-                    verts[vIdx * 2 + 1] = y
-
-                    val spineFoldShade = (1f - u).pow(1.6f) * 30f * sinT
-                    val outerCurlShade = (if (u > 0.65f) ((u - 0.65f) / 0.35f) else 0f) * 26f * sinT
-                    val shade = (255f - spineFoldShade - outerCurlShade).roundToInt().coerceIn(195, 255)
-                    colors[vIdx] = AndroidColor.argb(255, shade, shade, shade)
-                }
-            }
+            buildCurvedSpreadHalfMesh(
+                spineX = spineX,
+                pageTop = metrics.top,
+                pageHeight = metrics.height,
+                halfW = halfW,
+                baseT = baseT,
+                leafOnRight = leafOnRight,
+                verts = verts,
+                colors = colors
+            )
 
             val outerCol = if (leafOnRight) cols else 0
             val projectedOuterMidX = verts[(rows / 2 * stride + outerCol) * 2]
@@ -1714,7 +1779,7 @@ fun DrawScope.drawCurvedBookSpreadFlip(
 
             // 3. Soft cast shadow over the stationary spread half beneath the curved turning leaf
             if (liftFactor > 0.01f) {
-                val shadowTail = (halfW * (0.24f + 0.16f * liftFactor)).coerceAtLeast(22.dp.toPx())
+                val shadowTail = (halfW * (0.20f + 0.16f * liftFactor)).coerceAtLeast(22.dp.toPx())
                 val shadowEndX = if (leafOnRight) {
                     (projectedOuterMidX + shadowTail).coerceAtMost(metrics.right + 12f)
                 } else {
@@ -1731,7 +1796,7 @@ fun DrawScope.drawCurvedBookSpreadFlip(
                     endX = shadowEndX,
                     endY = metrics.top
                 )
-                buffers.curvedCastShadowPaint.alpha = (255f * (0.75f * liftFactor)).roundToInt().coerceIn(0, 255)
+                buffers.curvedCastShadowPaint.alpha = (255f * (0.68f * liftFactor)).roundToInt().coerceIn(0, 255)
                 native.drawRect(leafHalfLeft, metrics.top, leafHalfRight, metrics.bottom, buffers.curvedCastShadowPaint)
                 native.restore()
             }
@@ -1757,10 +1822,11 @@ fun DrawScope.drawCurvedBookSpreadFlip(
                     buffers.curvedEdgePath.lineTo(verts[idx], verts[idx + 1])
                 }
                 buffers.curvedEdgeRimPaint.strokeWidth = 1.dp.toPx()
-                buffers.curvedEdgeRimPaint.alpha = (72f * liftFactor).roundToInt().coerceIn(0, 255)
+                buffers.curvedEdgeRimPaint.alpha = (68f * liftFactor).roundToInt().coerceIn(0, 255)
                 native.drawPath(buffers.curvedEdgePath, buffers.curvedEdgeRimPaint)
             }
         }
     }
 }
+
 

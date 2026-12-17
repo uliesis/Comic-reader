@@ -9,13 +9,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.example.data.vision.ComicBubbleOnnxDetector
 import com.example.data.vision.PanelAndBubbleDetector
 import com.example.model.AppLanguage
@@ -82,6 +85,17 @@ class BubbleZoomTest {
         assertEquals(2, result.size)
         assertTrue(result[0].centerX < 0.35f)
         assertTrue(result[1].centerX > 0.60f)
+    }
+
+    @Test
+    fun `onnx buildOrigTargetSizes orders width before height`() {
+        val targetSizes = ComicBubbleOnnxDetector.buildOrigTargetSizes(
+            origWidth = 800,
+            origHeight = 1232
+        )
+        assertEquals(2, targetSizes.size)
+        assertEquals(800L, targetSizes[0])
+        assertEquals(1232L, targetSizes[1])
     }
 
     @Test
@@ -263,5 +277,143 @@ class BubbleZoomTest {
         composeRule.waitForIdle()
         assertEquals(1, enterEditClicks)
         composeRule.onNodeWithTag("panel_editor_save_button").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-port")
+    fun `bubble zoom edge tap advances bubble steps before turning page`() {
+        AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
+        val bmp = Bitmap.createBitmap(600, 900, Bitmap.Config.ARGB_8888)
+        val panel = DetectedPanel(0, NormalizedRect(0.05f, 0.05f, 0.95f, 0.95f))
+        val bubble1 = NormalizedRect(0.15f, 0.14f, 0.48f, 0.28f)
+        val bubble2 = NormalizedRect(0.50f, 0.42f, 0.86f, 0.58f)
+        val (orderedBubbles, bubbleSteps) = PanelAndBubbleDetector.buildBubbleStepsForPanels(
+            panels = listOf(panel),
+            rawBubbles = listOf(bubble1, bubble2),
+            direction = ReadingDirection.LEFT_TO_RIGHT
+        )
+
+        var currentPage by mutableIntStateOf(0)
+        var stepIdx by mutableIntStateOf(0)
+        var pageNextCalls = 0
+        var pagePrevCalls = 0
+
+        composeRule.setContent {
+            val state = ReaderUiState(
+                documentUri = "content://test/bubble_nav.cbz",
+                title = "Bubble Issue #2",
+                readingMode = ReadingMode.BUBBLE_ZOOM,
+                comicType = ComicType.COMIC,
+                pageCount = 5,
+                currentPage = currentPage,
+                currentStepIndex = stepIdx,
+                totalStepsOnPage = bubbleSteps.size,
+                bitmap = bmp,
+                adjacentNextBitmap = bmp,
+                isLoading = false,
+                panelTransitionAnimated = false,
+                analysis = PageAnalysisResult(
+                    pageIndex = 0,
+                    imageWidth = 600,
+                    imageHeight = 900,
+                    panels = listOf(panel),
+                    panelSteps = listOf(
+                        PanelFocusStep(0, null, NormalizedRect(0f, 0f, 1f, 1f), true),
+                        PanelFocusStep(1, 0, panel.bounds, false),
+                        PanelFocusStep(2, null, NormalizedRect(0f, 0f, 1f, 1f), true)
+                    ),
+                    readingDirection = ReadingDirection.LEFT_TO_RIGHT,
+                    bubbles = orderedBubbles,
+                    bubbleSteps = bubbleSteps
+                )
+            )
+            PanelFlowTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ENGLISH) {
+                    ProvideAppLocale {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ReaderScreen(
+                                state = state,
+                                onBack = {},
+                                onStepNext = {
+                                    if (stepIdx + 1 < bubbleSteps.size) {
+                                        stepIdx++
+                                    } else {
+                                        pageNextCalls++
+                                        currentPage++
+                                        stepIdx = 0
+                                    }
+                                },
+                                onStepPrev = {
+                                    if (stepIdx > 0) {
+                                        stepIdx--
+                                    } else {
+                                        pagePrevCalls++
+                                    }
+                                },
+                                onPageNext = { pageNextCalls++ },
+                                onPagePrev = { pagePrevCalls++ },
+                                onJumpToPage = {},
+                                onReadingModeChange = {},
+                                onComicTypeChange = {},
+                                onToggleFullPagePeek = {},
+                                onTogglePanelGuides = {},
+                                onToggleDimOutside = {},
+                                onToggleAutoRotateWidePanels = {},
+                                onPanelSwipeActionChange = {},
+                                onDoubleTapZoomChange = {},
+                                onPageTurnAnimationChange = {},
+                                onPanelTransitionAnimatedChange = {},
+                                onGetCachedPageThumbnail = { null },
+                                onLoadPageThumbnail = { null },
+                                onToggleGuidedMode = {},
+                                onClearDirectionToast = {},
+                                onEnterPanelEditMode = {},
+                                onClosePanelEditMode = {},
+                                onSelectEditPanel = {},
+                                onUpdateEditPanel = { _, _ -> },
+                                onAddEditPanel = {},
+                                onNudgeEditPanel = { _, _ -> },
+                                onScaleEditPanel = {},
+                                onMoveEditPanelOrder = {},
+                                onDeleteEditPanel = {},
+                                onRedetectEditPanels = {},
+                                onSaveEditedPanels = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(4, bubbleSteps.size) // Overview -> Bubble 1 -> Bubble 2 -> Overview
+
+        fun tapRightEdge() {
+            composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+                click(Offset(width * 0.88f, height * 0.50f))
+            }
+            composeRule.waitForIdle()
+        }
+
+        // Overview (0) -> Bubble 1 (1), still on page 0
+        tapRightEdge()
+        assertEquals(0, currentPage)
+        assertEquals(1, stepIdx)
+        assertEquals(0, pageNextCalls)
+        composeRule.onNodeWithTag("reader_bubble_zoom_overlay").assertIsDisplayed()
+
+        // Bubble 1 (1) -> Bubble 2 (2), still on page 0
+        tapRightEdge()
+        assertEquals(0, currentPage)
+        assertEquals(2, stepIdx)
+        assertEquals(0, pageNextCalls)
+        composeRule.onNodeWithTag("reader_bubble_zoom_overlay").assertIsDisplayed()
+
+        // Bubble 2 (2) -> Trailing Overview (3), still on page 0
+        tapRightEdge()
+        assertEquals(0, currentPage)
+        assertEquals(3, stepIdx)
+        assertEquals(0, pageNextCalls)
+        composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
     }
 }

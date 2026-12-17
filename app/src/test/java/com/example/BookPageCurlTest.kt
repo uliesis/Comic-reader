@@ -16,8 +16,11 @@ import com.example.ui.reader.PLAY_BOOKS_CAMERA_DEPTH_MULTIPLIER
 import com.example.ui.reader.PLAY_BOOKS_CAST_SHADOW_INTENSITY
 import com.example.ui.reader.PLAY_BOOKS_HINGE_LIFT_DP
 import com.example.ui.reader.PLAY_BOOKS_HINGE_SCALE_BOOST
+import com.example.ui.reader.CURVED_PAGE_MESH_COLS
+import com.example.ui.reader.CURVED_PAGE_MESH_ROWS
 import com.example.ui.reader.SpreadFlipVisual
 import com.example.ui.reader.SpreadLayoutCalculator
+import com.example.ui.reader.buildCurvedSpreadHalfMesh
 import com.example.ui.reader.buildHinge3DMatrix
 import com.example.ui.reader.computeHingeLiftFactor
 import com.example.ui.reader.drawComicFillerPage
@@ -1080,5 +1083,64 @@ class BookPageCurlTest {
         p3.recycle()
         p4.recycle()
         out.recycle()
+    }
+
+    @Test
+    fun buildCurvedSpreadHalfMesh_outerEdgeLeadsSpineAndNeverPinchesInwardInFullHeightLandscape() {
+        val buffers = BookFlipScratchBuffers()
+        val cols = CURVED_PAGE_MESH_COLS
+        val rows = CURVED_PAGE_MESH_ROWS
+        val stride = cols + 1
+        val spineX = 960f
+        val pageTop = 0f // Full-height landscape (no top margin)
+        val pageHeight = 1080f
+        val halfW = 720f
+
+        for (leafOnRight in listOf(true, false)) {
+            buildCurvedSpreadHalfMesh(
+                spineX = spineX,
+                pageTop = pageTop,
+                pageHeight = pageHeight,
+                halfW = halfW,
+                baseT = 0.50f,
+                leafOnRight = leafOnRight,
+                verts = buffers.curvedMeshVerts,
+                colors = buffers.curvedMeshColors
+            )
+
+            val spineCol = if (leafOnRight) 0 else cols
+            val nextSpineCol = if (leafOnRight) 1 else (cols - 1)
+            val prevOuterCol = if (leafOnRight) (cols - 1) else 1
+            val outerCol = if (leafOnRight) cols else 0
+
+            val midRow = rows / 2
+            val spineX0 = buffers.curvedMeshVerts[(midRow * stride + spineCol) * 2]
+            val spineX1 = buffers.curvedMeshVerts[(midRow * stride + nextSpineCol) * 2]
+            val outerXPrev = buffers.curvedMeshVerts[(midRow * stride + prevOuterCol) * 2]
+            val outerXEnd = buffers.curvedMeshVerts[(midRow * stride + outerCol) * 2]
+
+            assertEquals("Spine edge must stay anchored at spineX", spineX, spineX0, 0.5f)
+            val spineStepW = kotlin.math.abs(spineX1 - spineX0)
+            val outerStepW = kotlin.math.abs(outerXEnd - outerXPrev)
+            assertTrue(
+                "Outer edge must foreshorten more than spine (outer leads lift): spineStep=$spineStepW, outerStep=$outerStepW",
+                outerStepW < spineStepW * 0.85f
+            )
+
+            val spineTopY = buffers.curvedMeshVerts[spineCol * 2 + 1]
+            val outerTopY = buffers.curvedMeshVerts[outerCol * 2 + 1]
+            val spineBotY = buffers.curvedMeshVerts[(rows * stride + spineCol) * 2 + 1]
+            val outerBotY = buffers.curvedMeshVerts[(rows * stride + outerCol) * 2 + 1]
+            assertEquals(pageTop, spineTopY, 0.5f)
+            assertEquals(pageTop + pageHeight, spineBotY, 0.5f)
+            assertTrue(
+                "Outer edge must lift toward viewer (topY <= spineTopY), never shrink inward: outerTopY=$outerTopY",
+                outerTopY < spineTopY - 2f
+            )
+            assertTrue(
+                "Outer edge must lift toward viewer (botY >= spineBotY), never shrink inward: outerBotY=$outerBotY",
+                outerBotY > spineBotY + 2f
+            )
+        }
     }
 }
