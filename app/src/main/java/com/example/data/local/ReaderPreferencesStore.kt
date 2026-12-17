@@ -44,7 +44,7 @@ data class ReaderPreferences(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val volumeKeysNavigate: Boolean = true,
     val doubleTapZoomScale: Float = DEFAULT_DOUBLE_TAP_ZOOM_SCALE,
-    val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
+    val pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.CURVED_PAGE,
     val panelTransitionAnimated: Boolean = true,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
@@ -113,7 +113,7 @@ class ReaderPreferencesStore(private val context: Context) {
             ?: DEFAULT_DOUBLE_TAP_ZOOM_SCALE
         val pageTurnAnim = prefs[Keys.PAGE_TURN_ANIMATION]
             ?.let { runCatching { PageTurnAnimation.valueOf(it) }.getOrNull() }
-            ?: PageTurnAnimation.BOOK_FLIP
+            ?: PageTurnAnimation.CURVED_PAGE
         val swipeAction = prefs[Keys.PANEL_SWIPE_ACTION]
             ?.let { runCatching { PanelSwipeAction.valueOf(it) }.getOrNull() }
             ?: if (prefs[Keys.PANEL_DRAG_TO_PAN] == true) {

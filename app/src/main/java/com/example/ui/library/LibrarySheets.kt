@@ -1880,42 +1880,146 @@ fun DoubleTapZoomSelectorBlock(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PageTurnAnimationSelectorBlock(
     selectedAnimation: PageTurnAnimation,
     onSelectAnimation: (PageTurnAnimation) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
+
+    val iconForAnimation: (PageTurnAnimation) -> androidx.compose.ui.graphics.vector.ImageVector = { anim ->
+        when (anim) {
+            PageTurnAnimation.CURVED_PAGE -> Icons.Outlined.MenuBook
+            PageTurnAnimation.BOOK_FLIP -> Icons.Outlined.AutoStories
+            PageTurnAnimation.NONE -> Icons.Outlined.FlashOn
+        }
+    }
+    val selectedIcon = iconForAnimation(selectedAnimation)
+
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = stringResource(R.string.prefs_page_turn_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            modifier = Modifier.fillMaxWidth()
         ) {
-            CompactSegmentedChoice(
-                selected = selectedAnimation == PageTurnAnimation.BOOK_FLIP,
-                title = stringResource(R.string.page_turn_book_flip),
-                subtitle = stringResource(R.string.page_turn_book_flip_short),
-                icon = Icons.Outlined.AutoStories,
-                onClick = { onSelectAnimation(PageTurnAnimation.BOOK_FLIP) },
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("page_turn_book_flip_option")
-            )
-            CompactSegmentedChoice(
-                selected = selectedAnimation == PageTurnAnimation.NONE,
-                title = stringResource(R.string.page_turn_none),
-                subtitle = stringResource(R.string.page_turn_none_short),
-                icon = Icons.Outlined.FlashOn,
-                onClick = { onSelectAnimation(PageTurnAnimation.NONE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("page_turn_none_option")
-            )
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .testTag("page_turn_animation_dropdown")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = selectedIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(selectedAnimation.labelRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (expanded) {
+                            Icons.Outlined.KeyboardArrowUp
+                        } else {
+                            Icons.Outlined.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                ProvideAppLocale {
+                    PageTurnAnimation.entries.forEach { option ->
+                        val isSelected = option == selectedAnimation
+                        val optionTag = when (option) {
+                            PageTurnAnimation.CURVED_PAGE -> "page_turn_curved_option"
+                            PageTurnAnimation.BOOK_FLIP -> "page_turn_book_flip_option"
+                            PageTurnAnimation.NONE -> "page_turn_none_option"
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = iconForAnimation(option),
+                                    contentDescription = null,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(option.labelRes),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = stringResource(option.descriptionRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .testTag("${optionTag}_check")
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                onSelectAnimation(option)
+                                expanded = false
+                            },
+                            modifier = Modifier.testTag(optionTag)
+                        )
+                    }
+                }
+            }
         }
     }
 }

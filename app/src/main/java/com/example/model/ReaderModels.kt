@@ -70,6 +70,7 @@ enum class PageTurnAnimation(
     @StringRes val labelRes: Int,
     @StringRes val descriptionRes: Int
 ) {
+    CURVED_PAGE("Curved Page", "Flexible arched slide and curved book flip", R.string.page_turn_curved, R.string.page_turn_curved_desc),
     BOOK_FLIP("Book Page", "Page turns like a physical book", R.string.page_turn_book_flip, R.string.page_turn_book_flip_desc),
     NONE("None", "Instant page change", R.string.page_turn_none, R.string.page_turn_none_desc)
 }

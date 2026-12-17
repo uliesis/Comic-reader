@@ -89,6 +89,8 @@
     <string name="view_series">Series</string>
     <string name="view_all">All</string>
 
+    <string name="page_turn_curved">Curved Page</string>
+    <string name="page_turn_curved_desc">Flexible arched slide and curved book flip</string>
     <string name="page_turn_book_flip">Book Page</string>
     <string name="page_turn_book_flip_desc">Page turns like a physical book</string>
     <string name="page_turn_none">None</string>

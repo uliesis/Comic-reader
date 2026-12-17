@@ -89,6 +89,8 @@
     <string name="view_series">Series</string>
     <string name="view_all">Todos</string>
 
+    <string name="page_turn_curved">Página curva</string>
+    <string name="page_turn_curved_desc">Deslizamiento curvo y giro flexible de libro</string>
     <string name="page_turn_book_flip">Hoja de libro</string>
     <string name="page_turn_book_flip_desc">La página gira como un libro físico</string>
     <string name="page_turn_none">Ninguna</string>

@@ -10,15 +10,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.example.model.ComicType
 import com.example.model.PageTurnAnimation
 import com.example.model.PanelSwipeAction
 import com.example.model.ReadingMode
+import com.example.ui.library.PageTurnAnimationSelectorBlock
 import com.example.ui.reader.LocalVolumeKeyController
 import com.example.ui.reader.PageTurnHandle
 import com.example.ui.reader.ReaderScreen
@@ -390,5 +395,32 @@ class UnifiedPageTurnTest {
         page0.recycle()
         page1.recycle()
         page2.recycle()
+    }
+
+    @Test
+    fun `page turn animation dropdown displays all three options and updates selection`() {
+        var selected by androidx.compose.runtime.mutableStateOf(PageTurnAnimation.CURVED_PAGE)
+
+        composeRule.setContent {
+            PageTurnAnimationSelectorBlock(
+                selectedAnimation = selected,
+                onSelectAnimation = { selected = it }
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("page_turn_animation_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithText("Curved Page").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("page_turn_animation_dropdown").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("page_turn_curved_option").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_turn_book_flip_option").assertIsDisplayed()
+        composeRule.onNodeWithTag("page_turn_none_option").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("page_turn_book_flip_option").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PageTurnAnimation.BOOK_FLIP, selected)
     }
 }

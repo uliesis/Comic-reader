@@ -21,6 +21,8 @@ import com.example.ui.reader.SpreadLayoutCalculator
 import com.example.ui.reader.buildHinge3DMatrix
 import com.example.ui.reader.computeHingeLiftFactor
 import com.example.ui.reader.drawComicFillerPage
+import com.example.ui.reader.drawCurvedBookSinglePageFlip
+import com.example.ui.reader.drawCurvedBookSpreadFlip
 import com.example.ui.reader.drawPlayBooksSinglePageFlip
 import com.example.ui.reader.drawPlayBooksSpreadFlip
 import com.example.ui.reader.resolveFillerPaperColorArgb
@@ -905,6 +907,178 @@ class BookPageCurlTest {
         fillerOut.recycle()
         p1.recycle()
         wide.recycle()
+        out.recycle()
+    }
+
+    @Test
+    fun drawCurvedBookSinglePageFlip_slidesArchedSheetInComicAndMangaWithoutMirrorBackside() {
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(220, 40, 40))
+        }
+        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(40, 80, 220))
+        }
+        val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
+        val drawScope = CanvasDrawScope()
+
+        // Sweep all directions and progress states cleanly
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1080f, 1920f)
+        ) {
+            for (rtl in listOf(true, false)) {
+                for (leftHinge in listOf(true, false)) {
+                    for (p in listOf(0f, 0.25f, 0.50f, 0.75f, 0.99f)) {
+                        drawCurvedBookSinglePageFlip(
+                            buffers = buffers,
+                            boxW = 1080f,
+                            boxH = 1920f,
+                            progress = p,
+                            movingRightToLeft = rtl,
+                            turningOnLeftSide = leftHinge,
+                            backgroundColor = Color.White,
+                            turningBitmap = p1,
+                            underneathBitmap = p2,
+                            liveBitmap = p1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Comic LTR forward at p = 0.50: sliding P1 (RED) covers left half; stationary P2 (BLUE) uncovered on right
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1080f, 1920f)
+        ) {
+            drawCurvedBookSinglePageFlip(
+                buffers = buffers,
+                boxW = 1080f,
+                boxH = 1920f,
+                progress = 0.50f,
+                movingRightToLeft = true,
+                turningOnLeftSide = true,
+                backgroundColor = Color.White,
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
+            )
+        }
+        val comicLeft = out.getPixel(220, 960)
+        val comicRight = out.getPixel(900, 960)
+        assertTrue("Expected sliding P1 (RED) on left half", AndroidColor.red(comicLeft) > AndroidColor.blue(comicLeft) + 60)
+        assertTrue("Expected stationary P2 (BLUE) uncovered on right", AndroidColor.blue(comicRight) > AndroidColor.red(comicRight) + 60)
+
+        // Manga RTL forward at p = 0.50: sliding P1 (RED) covers right half; stationary P2 (BLUE) uncovered on left
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1080f, 1920f)
+        ) {
+            drawCurvedBookSinglePageFlip(
+                buffers = buffers,
+                boxW = 1080f,
+                boxH = 1920f,
+                progress = 0.50f,
+                movingRightToLeft = false,
+                turningOnLeftSide = false,
+                backgroundColor = Color.White,
+                turningBitmap = p1,
+                underneathBitmap = p2,
+                liveBitmap = p1
+            )
+        }
+        val mangaLeft = out.getPixel(180, 960)
+        val mangaRight = out.getPixel(860, 960)
+        assertTrue("Expected stationary P2 (BLUE) uncovered on left in Manga", AndroidColor.blue(mangaLeft) > AndroidColor.red(mangaLeft) + 60)
+        assertTrue("Expected sliding P1 (RED) on right half in Manga", AndroidColor.red(mangaRight) > AndroidColor.blue(mangaRight) + 60)
+
+        p1.recycle()
+        p2.recycle()
+        out.recycle()
+    }
+
+    @Test
+    fun drawCurvedBookSpreadFlip_curvesAcrossSpineAndRevealsDestinationPage() {
+        val buffers = BookFlipScratchBuffers()
+        val p1 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(200, 40, 40)) }
+        val p2 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(220, 140, 30)) }
+        val p3 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(30, 180, 80)) }
+        val p4 = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(AndroidColor.rgb(40, 80, 220)) }
+        val beforeSpread = SpreadFlipVisual(leftBitmap = p1, rightBitmap = p2)
+        val afterSpread = SpreadFlipVisual(leftBitmap = p3, rightBitmap = p4)
+        val out = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        val composeCanvas = androidx.compose.ui.graphics.Canvas(Canvas(out))
+        val drawScope = CanvasDrawScope()
+
+        // Sweep forward and backward spread flips across Comic & Manga
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            for (rtl in listOf(true, false)) {
+                for (leftHinge in listOf(true, false)) {
+                    for (p in listOf(0.05f, 0.25f, 0.50f, 0.75f, 0.96f)) {
+                        drawCurvedBookSpreadFlip(
+                            buffers = buffers,
+                            boxW = 1920f,
+                            boxH = 1080f,
+                            progress = p,
+                            movingRightToLeft = rtl,
+                            turningOnLeftSide = leftHinge,
+                            backgroundColor = Color.Black,
+                            turningVisual = beforeSpread,
+                            underneathVisual = afterSpread,
+                            liveVisual = beforeSpread,
+                            fillerMessage = "Continues",
+                            eInkMode = false
+                        )
+                    }
+                }
+            }
+        }
+
+        // At p = 0.75 in Comic LTR forward: curved sheet unfolds onto left half revealing P3 (GREEN), while P4 (BLUE) rests on right
+        out.eraseColor(AndroidColor.BLACK)
+        drawScope.draw(
+            density = Density(2f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = composeCanvas,
+            size = Size(1920f, 1080f)
+        ) {
+            drawCurvedBookSpreadFlip(
+                buffers = buffers,
+                boxW = 1920f,
+                boxH = 1080f,
+                progress = 0.75f,
+                movingRightToLeft = true,
+                turningOnLeftSide = true,
+                backgroundColor = Color.Black,
+                turningVisual = beforeSpread,
+                underneathVisual = afterSpread,
+                liveVisual = beforeSpread
+            )
+        }
+        val landingGreen = out.getPixel(780, 540)
+        val stationaryBlue = out.getPixel(1320, 540)
+        assertTrue("Expected green destination left page unfolding near spine", AndroidColor.green(landingGreen) > AndroidColor.red(landingGreen) + 40)
+        assertTrue("Expected blue destination right page stationary on right", AndroidColor.blue(stationaryBlue) > AndroidColor.red(stationaryBlue) + 60)
+
+        p1.recycle()
+        p2.recycle()
+        p3.recycle()
+        p4.recycle()
         out.recycle()
     }
 }

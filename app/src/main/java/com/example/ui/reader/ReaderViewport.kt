@@ -172,7 +172,7 @@ fun ReaderViewport(
     autoRotateWidePanels: Boolean,
     panelSwipeAction: PanelSwipeAction,
     doubleTapZoomScale: Float = 2.5f,
-    pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.BOOK_FLIP,
+    pageTurnAnimation: PageTurnAnimation = PageTurnAnimation.CURVED_PAGE,
     panelTransitionAnimated: Boolean = true,
     eInkMode: Boolean = false,
     scanPreset: ScanPreset = ScanPreset.ORIGINAL,
@@ -1366,7 +1366,7 @@ fun ReaderViewport(
                                             if (abs(panChange.x) > 0.5f) {
                                                 lastPanX = panChange.x
                                             }
-                                            if (!latestEInkMode && latestPageTurnAnimation == PageTurnAnimation.BOOK_FLIP && workingScale <= 1.01f) {
+                                            if (!latestEInkMode && latestPageTurnAnimation != PageTurnAnimation.NONE && workingScale <= 1.01f) {
                                                 val movingRtoL = swipeX < 0f
                                                 val requestedDelta = if (movingRtoL) {
                                                     if (latestComicType.readingDirection == ReadingDirection.RIGHT_TO_LEFT) -1 else 1
@@ -2112,9 +2112,9 @@ fun ReaderViewport(
             }
             }
 
-            // Play Books-style 3D flat hinged page flip overlay (single-page & 2-page spread; instant in E-Ink mode)
+            // Animated page turn overlay (Curved Page or 3D flat Book Flip; instant in E-Ink mode)
             val flipP = interactiveDragProgress ?: pageTurnProgress.value
-            if (!eInkMode && curlActive) {
+            if (!eInkMode && curlActive && pageTurnAnimation != PageTurnAnimation.NONE) {
                 val flipBuffers = remember { BookFlipScratchBuffers() }
                 val readerBackgroundColor = MaterialTheme.colorScheme.background
                 val liveSpreadVisual = buildActiveSpreadCurlVisual(
@@ -2128,33 +2128,65 @@ fun ReaderViewport(
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (curlIsSpreadMode) {
-                        drawPlayBooksSpreadFlip(
-                            buffers = flipBuffers,
-                            boxW = boxW,
-                            boxH = boxH,
-                            progress = flipP,
-                            movingRightToLeft = curlMovingRightToLeft,
-                            turningOnLeftSide = curlTurningOnLeftSide,
-                            backgroundColor = readerBackgroundColor,
-                            turningVisual = curlTurningSpreadVisual,
-                            underneathVisual = curlUnderneathSpreadVisual,
-                            liveVisual = liveSpreadVisual,
-                            fillerMessage = fillerStoryContinuesText,
-                            eInkMode = eInkMode
-                        )
+                        if (pageTurnAnimation == PageTurnAnimation.CURVED_PAGE) {
+                            drawCurvedBookSpreadFlip(
+                                buffers = flipBuffers,
+                                boxW = boxW,
+                                boxH = boxH,
+                                progress = flipP,
+                                movingRightToLeft = curlMovingRightToLeft,
+                                turningOnLeftSide = curlTurningOnLeftSide,
+                                backgroundColor = readerBackgroundColor,
+                                turningVisual = curlTurningSpreadVisual,
+                                underneathVisual = curlUnderneathSpreadVisual,
+                                liveVisual = liveSpreadVisual,
+                                fillerMessage = fillerStoryContinuesText,
+                                eInkMode = eInkMode
+                            )
+                        } else {
+                            drawPlayBooksSpreadFlip(
+                                buffers = flipBuffers,
+                                boxW = boxW,
+                                boxH = boxH,
+                                progress = flipP,
+                                movingRightToLeft = curlMovingRightToLeft,
+                                turningOnLeftSide = curlTurningOnLeftSide,
+                                backgroundColor = readerBackgroundColor,
+                                turningVisual = curlTurningSpreadVisual,
+                                underneathVisual = curlUnderneathSpreadVisual,
+                                liveVisual = liveSpreadVisual,
+                                fillerMessage = fillerStoryContinuesText,
+                                eInkMode = eInkMode
+                            )
+                        }
                     } else {
-                        drawPlayBooksSinglePageFlip(
-                            buffers = flipBuffers,
-                            boxW = boxW,
-                            boxH = boxH,
-                            progress = flipP,
-                            movingRightToLeft = curlMovingRightToLeft,
-                            turningOnLeftSide = curlTurningOnLeftSide,
-                            backgroundColor = readerBackgroundColor,
-                            turningBitmap = curlTurningBitmap,
-                            underneathBitmap = curlUnderneathBitmap,
-                            liveBitmap = bitmap
-                        )
+                        if (pageTurnAnimation == PageTurnAnimation.CURVED_PAGE) {
+                            drawCurvedBookSinglePageFlip(
+                                buffers = flipBuffers,
+                                boxW = boxW,
+                                boxH = boxH,
+                                progress = flipP,
+                                movingRightToLeft = curlMovingRightToLeft,
+                                turningOnLeftSide = curlTurningOnLeftSide,
+                                backgroundColor = readerBackgroundColor,
+                                turningBitmap = curlTurningBitmap,
+                                underneathBitmap = curlUnderneathBitmap,
+                                liveBitmap = bitmap
+                            )
+                        } else {
+                            drawPlayBooksSinglePageFlip(
+                                buffers = flipBuffers,
+                                boxW = boxW,
+                                boxH = boxH,
+                                progress = flipP,
+                                movingRightToLeft = curlMovingRightToLeft,
+                                turningOnLeftSide = curlTurningOnLeftSide,
+                                backgroundColor = readerBackgroundColor,
+                                turningBitmap = curlTurningBitmap,
+                                underneathBitmap = curlUnderneathBitmap,
+                                liveBitmap = bitmap
+                            )
+                        }
                     }
                 }
             }
