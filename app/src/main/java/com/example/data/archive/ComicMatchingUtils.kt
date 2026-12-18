@@ -27,19 +27,26 @@ data class ComicLinkProposal(
     val guideStepId: Long? = null
 )
 
+data class LocalSeriesSuggestion(
+    val seriesName: String,
+    val score: Int,
+    val isStrongMatch: Boolean
+)
+
 object ComicMatchingUtils {
     private val PUNCTUATION_REGEX = Regex("[^a-zA-Z0-9\\s]")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
     private val YEAR_REGEX = Regex("\\b(19\\d{2}|20\\d{2})\\b")
     private val RANGE_REGEX = Regex(
-        "(?:#|ch(?:apter)?|vol(?:ume)?|núm(?:ero)?|cap(?:[ií]tulo)?)?\\s*0*(\\d+(?:\\.\\d+)?)\\s*[-–—]\\s*#?0*(\\d+(?:\\.\\d+)?)",
+        "(?:#|ch(?:apter)?|vol(?:ume)?|t(?:omo)?|núm(?:ero)?|cap(?:[ií]tulo)?)?\\s*0*(\\d+(?:\\.\\d+)?)\\s*[-–—]\\s*#?0*(\\d+(?:\\.\\d+)?)",
         RegexOption.IGNORE_CASE
     )
     private val SINGLE_ISSUE_REGEX = Regex(
-        "(?:#|ch(?:apter)?|issue|núm(?:ero)?|cap(?:[ií]tulo)?|v|vol(?:ume)?)\\.?\\s*0*(\\d+(?:\\.\\d+)?)",
+        "(?:#|ch(?:apter)?|issue|núm(?:ero)?|cap(?:[ií]tulo)?|t(?:omo)?|v|vol(?:ume)?)\\.?\\s*0*(\\d+(?:\\.\\d+)?)",
         RegexOption.IGNORE_CASE
     )
     private val TRAILING_NUMBER_REGEX = Regex("(\\d+(?:\\.\\d+)?)(?:\\.[a-zA-Z0-9]+)?$")
+    private val STOP_WORDS = setOf("the", "and", "of", "in", "la", "el", "los", "las", "de", "del", "y")
 
     fun normalize(raw: String?): String {
         val s = raw.orEmpty().trim()
@@ -111,6 +118,70 @@ object ComicMatchingUtils {
     fun extractBookIssueNumber(book: ComicBookEntity): String {
         return extractFirstIssueNumber(book.fileName, book.title)
             ?: canonicalizeIssueNumber(book.title)
+    }
+
+    /**
+     * Ranks local library series names by similarity to a remote series title so Explore can
+     * automatically suggest the best matching local folder without forcing manual scrolling.
+     */
+    fun findBestLocalSeriesMatches(
+        remoteSeriesTitle: String,
+        localSeriesNames: List<String>
+    ): List<LocalSeriesSuggestion> {
+        val normRemote = normalize(remoteSeriesTitle)
+        if (normRemote.isBlank() || localSeriesNames.isEmpty()) {
+            return localSeriesNames.map { LocalSeriesSuggestion(it, 0, false) }
+        }
+        val remoteTokens = normRemote.split(' ')
+            .filter { it.length >= 2 && it !in STOP_WORDS }
+            .ifEmpty { normRemote.split(' ').filter { it.isNotBlank() } }
+            .toSet()
+
+        return localSeriesNames.distinct().map { localName ->
+            val normLocal = normalize(localName)
+            val score: Int
+            val strong: Boolean
+            when {
+                normLocal.isBlank() -> {
+                    score = 0
+                    strong = false
+                }
+                normLocal == normRemote -> {
+                    score = 100
+                    strong = true
+                }
+                normLocal.contains(normRemote) || normRemote.contains(normLocal) -> {
+                    val ratio = minOf(normLocal.length, normRemote.length).toFloat() /
+                        maxOf(normLocal.length, normRemote.length).coerceAtLeast(1).toFloat()
+                    score = (75 + (ratio * 20f).toInt()).coerceIn(75, 95)
+                    strong = ratio >= 0.45f
+                }
+                else -> {
+                    val localTokens = normLocal.split(' ')
+                        .filter { it.length >= 2 && it !in STOP_WORDS }
+                        .ifEmpty { normLocal.split(' ').filter { it.isNotBlank() } }
+                        .toSet()
+                    if (localTokens.isEmpty() || remoteTokens.isEmpty()) {
+                        score = 0
+                        strong = false
+                    } else {
+                        val shared = remoteTokens.intersect(localTokens).size
+                        val union = remoteTokens.union(localTokens).size.coerceAtLeast(1)
+                        val jaccard = shared.toFloat() / union.toFloat()
+                        score = (jaccard * 70f).toInt()
+                        strong = shared > 0 && jaccard >= 0.5f
+                    }
+                }
+            }
+            LocalSeriesSuggestion(
+                seriesName = localName,
+                score = score,
+                isStrongMatch = strong
+            )
+        }.sortedWith(
+            compareByDescending<LocalSeriesSuggestion> { it.score }
+                .thenBy { it.seriesName.lowercase() }
+        )
     }
 
     /**

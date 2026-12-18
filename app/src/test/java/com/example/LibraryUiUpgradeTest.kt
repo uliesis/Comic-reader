@@ -119,7 +119,7 @@ class LibraryUiUpgradeTest {
     }
 
     @Test
-    fun libraryFloatingMultiSelectCard_formatsCountShowsAllActionsAndGatesComicVineToSingleSelection() {
+    fun libraryFloatingMultiSelectCard_formatsCountShowsAllActionsAndEnablesCatalogIdentifyForMultiSelection() {
         var selectedCount by mutableStateOf(1)
         var selectAllClicked = false
         var assignClicked = false
@@ -170,7 +170,7 @@ class LibraryUiUpgradeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2 selected").assertIsDisplayed()
         composeRule.onNodeWithTag("selection_select_all_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("selection_search_comic_vine_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("selection_search_comic_vine_button").assertIsEnabled()
         composeRule.onNodeWithTag("selection_cancel_text_button").assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertTrue(cancelClicked)
@@ -322,7 +322,7 @@ class LibraryUiUpgradeTest {
         assertEquals(null, openedBookUri)
         composeRule.onNodeWithTag("selection_count_text").assertIsDisplayed()
         composeRule.onNodeWithText("2 selected").assertIsDisplayed()
-        composeRule.onNodeWithTag("selection_search_comic_vine_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("selection_search_comic_vine_button").assertIsEnabled()
 
         // Cancel returns to normal interactive state
         composeRule.onNodeWithTag("selection_cancel_text_button").performClick()

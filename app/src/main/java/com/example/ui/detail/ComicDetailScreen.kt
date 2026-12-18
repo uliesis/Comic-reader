@@ -75,8 +75,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.remote.ComicVineIssueSearchResult
+import com.example.model.ExploreSource
+import com.example.model.RemoteIssueItem
+import com.example.model.RemoteSeriesSummary
+import com.example.ui.dialogs.CatalogMangaUpdatesApplyMode
 import com.example.ui.dialogs.RelinkMissingFileDialog
 import com.example.ui.dialogs.SingleComicLinkDialog
+import com.example.ui.dialogs.UnifiedCatalogIdentifyDialogs
 import com.example.ui.explore.GuideImportOption
 import com.example.ui.reader.drawCompactCornerBookmarkBadge
 import java.io.File
@@ -106,6 +111,20 @@ fun ComicDetailScreen(
     onSelectComicVineResult: (ComicVineIssueSearchResult) -> Unit = {},
     onConfirmComicVineGuideOption: (GuideImportOption) -> Unit = {},
     onDismissComicVineGuideChoiceDialog: () -> Unit = {},
+    onOpenCatalogIdentify: (() -> Unit)? = null,
+    onCatalogSourceChange: (ExploreSource) -> Unit = {},
+    onCatalogTitleQueryChange: (String) -> Unit = {},
+    onCatalogIssueQueryChange: (String) -> Unit = {},
+    onCatalogSearch: () -> Unit = {},
+    onCatalogSelectCvIssue: (ComicVineIssueSearchResult) -> Unit = {},
+    onCatalogSelectSeries: (RemoteSeriesSummary) -> Unit = {},
+    onCatalogChooseMuMode: (CatalogMangaUpdatesApplyMode) -> Unit = {},
+    onCatalogChapterFilterChange: (String) -> Unit = {},
+    onCatalogSelectMuChapter: (RemoteIssueItem) -> Unit = {},
+    onCatalogConfirmMatches: (Map<String, String>) -> Unit = {},
+    onCatalogConfirmGuideOption: (GuideImportOption) -> Unit = {},
+    onCatalogBackStep: () -> Unit = {},
+    onDismissCatalogIdentify: () -> Unit = {},
     onRateComic: (Int) -> Unit = {},
     onOpenBookmark: (documentUri: String, pageIndex: Int) -> Unit = { _, _ -> }
 ) {
@@ -560,6 +579,33 @@ fun ComicDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val sourceBadgeText = when {
+                                    state.linkSource.equals(ExploreSource.COMIC_VINE.name, ignoreCase = true) ->
+                                        stringResource(R.string.detail_source_badge_comic_vine)
+                                    state.linkSource.equals(ExploreSource.MANGA_UPDATES.name, ignoreCase = true) ->
+                                        stringResource(R.string.detail_source_badge_manga_updates)
+                                    else -> null
+                                }
+                                if (!sourceBadgeText.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (eInk) eInkPaper else colorScheme.secondaryContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (eInk) eInkInk else colorScheme.secondary.copy(alpha = 0.6f)
+                                        ),
+                                        modifier = Modifier.testTag("comic_detail_source_badge")
+                                    ) {
+                                        Text(
+                                            text = sourceBadgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (eInk) eInkInk else colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
                                 if (!state.issueNumber.isNullOrBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
@@ -690,9 +736,16 @@ fun ComicDetailScreen(
                                 )
                             }
 
-                            if (!state.hasComicVineInfo && state.documentUri != null) {
+                            val openIdentifyAction = {
+                                onOpenCatalogIdentify?.invoke() ?: onOpenComicVineSearch()
+                            }
+                            val hasMangaUpdatesInfo = state.linkSource.equals(
+                                ExploreSource.MANGA_UPDATES.name,
+                                ignoreCase = true
+                            )
+                            if (!state.hasComicVineInfo && !hasMangaUpdatesInfo && state.documentUri != null) {
                                 OutlinedButton(
-                                    onClick = onOpenComicVineSearch,
+                                    onClick = openIdentifyAction,
                                     enabled = !state.isSavingComicVineLink,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -705,7 +758,24 @@ fun ComicDetailScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text(stringResource(R.string.detail_search_comic_vine))
+                                    Text(stringResource(R.string.detail_search_catalog))
+                                }
+                            } else if (state.documentUri != null && (state.hasComicVineInfo || hasMangaUpdatesInfo)) {
+                                OutlinedButton(
+                                    onClick = openIdentifyAction,
+                                    enabled = !state.isSavingComicVineLink,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("comic_detail_reidentify_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.detail_reidentify_catalog))
                                 }
                             }
                         }
@@ -742,7 +812,7 @@ fun ComicDetailScreen(
 
                                 if (!state.hasComicVineInfo) {
                                     OutlinedButton(
-                                        onClick = onOpenComicVineSearch,
+                                        onClick = { onOpenCatalogIdentify?.invoke() ?: onOpenComicVineSearch() },
                                         enabled = !state.isSavingComicVineLink,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -755,7 +825,7 @@ fun ComicDetailScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text(stringResource(R.string.detail_search_comic_vine))
+                                        Text(stringResource(R.string.detail_search_catalog))
                                     }
                                 }
                             }
@@ -823,4 +893,23 @@ fun ComicDetailScreen(
             onDismiss = onDismissComicVineGuideChoiceDialog
         )
     }
+
+    UnifiedCatalogIdentifyDialogs(
+        state = state.catalogIdentifyState,
+        eInkMode = eInk,
+        onSourceChange = onCatalogSourceChange,
+        onTitleQueryChange = onCatalogTitleQueryChange,
+        onIssueQueryChange = onCatalogIssueQueryChange,
+        onSearch = onCatalogSearch,
+        onSelectCvIssue = onCatalogSelectCvIssue,
+        onSelectSeries = onCatalogSelectSeries,
+        onChooseMangaUpdatesMode = onCatalogChooseMuMode,
+        onChapterFilterQueryChange = onCatalogChapterFilterChange,
+        onSelectMuChapter = onCatalogSelectMuChapter,
+        onConfirmMatches = onCatalogConfirmMatches,
+        onConfirmGuideOption = onCatalogConfirmGuideOption,
+        onBackStep = onCatalogBackStep,
+        onOpenSettings = onOpenSettings,
+        onDismiss = onDismissCatalogIdentify
+    )
 }

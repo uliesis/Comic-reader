@@ -18,6 +18,9 @@ import com.example.data.repository.LibraryRepository
 import com.example.model.ExploreSource
 import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
+import com.example.ui.dialogs.CatalogIdentifyController
+import com.example.ui.dialogs.CatalogIdentifyUiState
+import com.example.ui.dialogs.CatalogMangaUpdatesApplyMode
 import com.example.ui.explore.GuideImportOption
 import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +81,8 @@ data class ComicDetailUiState(
     val cvSearchResults: List<ComicVineIssueSearchResult> = emptyList(),
     val pendingComicVineResult: ComicVineIssueSearchResult? = null,
     val showComicVineGuideChoiceDialog: Boolean = false,
-    val isSavingComicVineLink: Boolean = false
+    val isSavingComicVineLink: Boolean = false,
+    val catalogIdentifyState: CatalogIdentifyUiState = CatalogIdentifyUiState()
 )
 
 class ComicDetailViewModel(
@@ -104,6 +108,27 @@ class ComicDetailViewModel(
     private val _uiState = MutableStateFlow(ComicDetailUiState())
     val uiState: StateFlow<ComicDetailUiState> = _uiState.asStateFlow()
 
+    private val _catalogIdentifyState = MutableStateFlow(CatalogIdentifyUiState())
+    private val catalogIdentifyController = CatalogIdentifyController(
+        context = application,
+        scope = viewModelScope,
+        collectionRepository = collectionRepository,
+        collectionDao = collectionDao,
+        stateFlow = _catalogIdentifyState,
+        onStatusMessage = { msg -> _uiState.update { it.copy(statusMessage = msg) } },
+        onApplied = { info ->
+            val targetUri = info.targetDocumentUris.firstOrNull() ?: _uiState.value.documentUri
+            if (!targetUri.isNullOrBlank()) {
+                initialDocUri = targetUri
+                initialColId = null
+                initialStepId = null
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                reloadDetailInternal()
+            }
+        }
+    )
+
     private var initialDocUri: String? = null
     private var initialColId: Long? = null
     private var initialStepId: Long? = null
@@ -116,6 +141,11 @@ class ComicDetailViewModel(
         viewModelScope.launch {
             libraryRepository.preferences.collect { prefs ->
                 _uiState.update { it.copy(eInkMode = prefs.eInkMode) }
+            }
+        }
+        viewModelScope.launch {
+            _catalogIdentifyState.collect { identifyState ->
+                _uiState.update { it.copy(catalogIdentifyState = identifyState) }
             }
         }
     }
@@ -621,15 +651,26 @@ class ComicDetailViewModel(
                     description = result.description
                 )
 
+                val book = libraryDao.getBookOnce(docUri) ?: ComicBookEntity(
+                    documentUri = docUri,
+                    folderUri = "",
+                    title = result.seriesTitle.ifBlank { state.fileName ?: "Comic" },
+                    fileName = state.fileName ?: "Comic.cbz",
+                    format = "CBZ",
+                    fileSizeBytes = 0L,
+                    pageCount = 0
+                )
+
                 val createGuide = option is GuideImportOption.CreateNew
                 val existingGuideId = (option as? GuideImportOption.AddToExisting)?.guideId
 
-                collectionRepository.importRemoteIssues(
+                collectionRepository.identifySingleLocalBook(
+                    book = book,
                     series = seriesSummary,
-                    issues = listOf(remoteIssue),
-                    createGuide = createGuide,
-                    matchesByIssueId = mapOf(result.externalIssueId to docUri),
-                    existingGuideId = existingGuideId
+                    issue = remoteIssue,
+                    createNewGuide = createGuide,
+                    existingGuideId = existingGuideId,
+                    preserveExistingGuide = true
                 )
             }.onSuccess { batch ->
                 val message = when (option) {
@@ -672,6 +713,70 @@ class ComicDetailViewModel(
             }
         }
     }
+
+    fun openCatalogIdentify() {
+        val current = _uiState.value
+        val docUri = current.documentUri ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val book = libraryDao.getBookOnce(docUri) ?: return@launch
+            val parsed = SeriesNameParser.parse(book.fileName.ifBlank { book.title })
+            val prefillTitle = current.seriesName?.takeIf { it.isNotBlank() }
+                ?: parsed.displaySeriesName.takeIf { it.isNotBlank() }
+                ?: current.title?.takeIf { it.isNotBlank() }
+                ?: book.title
+            val prefillIssue = current.issueNumber?.takeIf { it.isNotBlank() }
+                ?: parsed.issueNumber?.let { formatParsedIssueNumber(it) }
+                ?: ""
+            val preferredSource = when {
+                current.linkSource.equals(ExploreSource.MANGA_UPDATES.name, ignoreCase = true) ->
+                    ExploreSource.MANGA_UPDATES
+                current.linkSource.equals(ExploreSource.COMIC_VINE.name, ignoreCase = true) ->
+                    ExploreSource.COMIC_VINE
+                else -> null
+            }
+            catalogIdentifyController.openForBooks(
+                books = listOf(book),
+                isSeriesContext = false,
+                seriesName = null,
+                preferredSource = preferredSource,
+                prefillTitle = prefillTitle,
+                prefillIssue = prefillIssue
+            )
+        }
+    }
+
+    fun setCatalogSource(source: ExploreSource) = catalogIdentifyController.setSource(source)
+
+    fun onCatalogTitleQueryChange(query: String) = catalogIdentifyController.onTitleQueryChange(query)
+
+    fun onCatalogIssueQueryChange(query: String) = catalogIdentifyController.onIssueQueryChange(query)
+
+    fun searchCatalog() = catalogIdentifyController.search()
+
+    fun selectCatalogCvIssue(issue: ComicVineIssueSearchResult) =
+        catalogIdentifyController.selectCvIssue(issue)
+
+    fun selectCatalogSeries(series: RemoteSeriesSummary) =
+        catalogIdentifyController.selectSeries(series)
+
+    fun chooseCatalogMangaUpdatesMode(mode: CatalogMangaUpdatesApplyMode) =
+        catalogIdentifyController.chooseMangaUpdatesMode(mode)
+
+    fun onCatalogChapterFilterChange(query: String) =
+        catalogIdentifyController.onChapterFilterQueryChange(query)
+
+    fun selectCatalogMuChapter(chapter: RemoteIssueItem) =
+        catalogIdentifyController.selectMangaUpdatesChapter(chapter)
+
+    fun confirmCatalogMatches(matches: Map<String, String>) =
+        catalogIdentifyController.confirmMatches(matches)
+
+    fun confirmCatalogGuideOption(option: GuideImportOption) =
+        catalogIdentifyController.confirmGuideOption(option)
+
+    fun backCatalogIdentifyStep() = catalogIdentifyController.backStep()
+
+    fun dismissCatalogIdentify() = catalogIdentifyController.dismiss()
 
     private fun formatParsedIssueNumber(value: Double): String {
         val longVal = value.toLong()

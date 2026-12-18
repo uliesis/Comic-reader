@@ -552,6 +552,7 @@ class CatalogMetadataClient(
                 val year = record.optString("year", "").takeIf { it != "null" }.orEmpty().trim()
                 val publisher = extractMangaUpdatesPublisher(record)
                 val issueCount = extractMangaUpdatesCount(record)
+                val volumeCount = extractMangaUpdatesVolumeCount(record)
                 val coverUrl = extractMangaUpdatesImageUrl(record.optJSONObject("image"))
                 val rawDesc = record.optString("description", "").takeIf { it != "null" }.orEmpty()
                 val desc = cleanHtmlDescription(rawDesc)
@@ -564,7 +565,8 @@ class CatalogMetadataClient(
                         startYear = year,
                         issueCount = issueCount,
                         coverUrl = coverUrl,
-                        description = desc.takeIf { it.isNotBlank() }
+                        description = desc.takeIf { it.isNotBlank() },
+                        volumeCount = volumeCount
                     )
                 )
             }
@@ -597,6 +599,7 @@ class CatalogMetadataClient(
 
         val releaseDatesByChapter = fetchMangaUpdatesReleaseDatesBestEffort(series.externalId)
         val countFromRecord = extractMangaUpdatesCount(detailJson)
+        val volumeCount = maxOf(extractMangaUpdatesVolumeCount(detailJson), series.volumeCount)
         val maxFromReleases = releaseDatesByChapter.keys.maxOrNull() ?: 0
         val totalIssues = maxOf(countFromRecord, series.issueCount, maxFromReleases)
             .coerceAtMost(MAX_MANGA_UPDATES_CHAPTERS)
@@ -628,7 +631,8 @@ class CatalogMetadataClient(
             startYear = resolvedYear,
             issueCount = totalIssues,
             coverUrl = resolvedCover,
-            description = resolvedDesc
+            description = resolvedDesc,
+            volumeCount = volumeCount
         )
         return RemoteSeriesDetailResult(
             series = updatedSummary,
@@ -710,6 +714,7 @@ class CatalogMetadataClient(
         private const val MAX_COMIC_VINE_ISSUES = 600
         private const val MAX_MANGA_UPDATES_CHAPTERS = 1500
         private val VOLUME_COUNT_REGEX = Regex("(\\d+)\\s+(?:Volumes?|Chapters?|Tomo|Tomos|Capítulos?)", RegexOption.IGNORE_CASE)
+        private val EXPLICIT_VOLUME_ONLY_REGEX = Regex("(\\d+)\\s+(?:Volumes?|Tomos?)", RegexOption.IGNORE_CASE)
 
         internal fun extractComicVineImageUrl(imageObj: JSONObject?): String? {
             if (imageObj == null) return null
@@ -765,6 +770,15 @@ class CatalogMetadataClient(
             val match = VOLUME_COUNT_REGEX.find(status)
             val parsed = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
             return parsed.coerceAtLeast(0)
+        }
+
+        internal fun extractMangaUpdatesVolumeCount(obj: JSONObject): Int {
+            val latestVol = obj.optInt("latest_volume", 0).coerceAtLeast(0)
+            if (latestVol > 0) return latestVol
+            val status = obj.optString("status", "")
+            val matches = EXPLICIT_VOLUME_ONLY_REGEX.findAll(status)
+            val maxVol = matches.mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }.maxOrNull() ?: 0
+            return maxVol.coerceAtLeast(0)
         }
 
         internal fun decodeHtmlEntities(raw: String): String {

@@ -130,6 +130,44 @@ interface CollectionDao {
     @Query("UPDATE collection_comics SET linkedDocumentUri = :uri, updatedAt = :updatedAt WHERE id = :comicId")
     suspend fun updateComicLinkedUri(comicId: Long, uri: String?, updatedAt: Long)
 
+    @Query(
+        """
+        UPDATE collection_comics SET
+            title = :title,
+            issueNumber = :issueNumber,
+            issueSortOrder = :issueSortOrder,
+            publisher = :publisher,
+            seriesName = :seriesName,
+            coverUrl = :coverUrl,
+            releaseDate = :releaseDate,
+            source = :source,
+            externalSeriesId = :externalSeriesId,
+            externalIssueId = :externalIssueId,
+            description = :description,
+            startYear = :startYear,
+            linkedDocumentUri = :linkedDocumentUri,
+            updatedAt = :updatedAt
+        WHERE id = :comicId
+        """
+    )
+    suspend fun updateComicRemoteIdentification(
+        comicId: Long,
+        title: String,
+        issueNumber: String,
+        issueSortOrder: Double,
+        publisher: String,
+        seriesName: String,
+        coverUrl: String?,
+        releaseDate: String,
+        source: String,
+        externalSeriesId: String,
+        externalIssueId: String,
+        description: String?,
+        startYear: String,
+        linkedDocumentUri: String?,
+        updatedAt: Long
+    )
+
     @Query("SELECT * FROM reading_guides ORDER BY publisher COLLATE NOCASE ASC, name COLLATE NOCASE ASC, id ASC")
     fun observeAllGuides(): Flow<List<ReadingGuideEntity>>
 
@@ -248,6 +286,32 @@ interface CollectionDao {
         publisher: String,
         seriesName: String,
         coverUrl: String?,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        UPDATE reading_guide_steps SET
+            linkedComicId = :linkedComicId,
+            title = :title,
+            issueNumber = :issueNumber,
+            publisher = :publisher,
+            seriesName = :seriesName,
+            coverUrl = :coverUrl,
+            releaseDate = :releaseDate,
+            updatedAt = :updatedAt
+        WHERE id = :stepId
+        """
+    )
+    suspend fun updateStepMetadataFull(
+        stepId: Long,
+        linkedComicId: Long?,
+        title: String,
+        issueNumber: String,
+        publisher: String,
+        seriesName: String,
+        coverUrl: String?,
+        releaseDate: String,
         updatedAt: Long
     )
 
@@ -608,6 +672,324 @@ interface CollectionDao {
         return ImportBatchResult(
             importedCount = importedCount,
             skippedExistingCount = skippedExisting,
+            createdGuideId = createdGuideId,
+            linkedCount = linkedCount,
+            updatedExistingGuideId = updatedExistingGuideId
+        )
+    }
+
+    @Transaction
+    suspend fun identifyLocalBooksTransactional(
+        drafts: List<LocalBookIdentificationDraft>,
+        createNewGuide: Boolean,
+        existingGuideId: Long?,
+        preserveExistingGuides: Boolean,
+        guideName: String,
+        guidePublisher: String,
+        guideSeriesName: String,
+        guideSource: String,
+        guideExternalSeriesId: String,
+        nowMs: Long
+    ): ImportBatchResult {
+        if (drafts.isEmpty()) {
+            return ImportBatchResult(
+                importedCount = 0,
+                skippedExistingCount = 0,
+                createdGuideId = null,
+                linkedCount = 0,
+                updatedExistingGuideId = null
+            )
+        }
+
+        val allComics = getAllComicsOnce()
+        val comicById = allComics.associateBy { it.id }.toMutableMap()
+        val comicByExternal = HashMap<String, CollectionComicEntity>(allComics.size)
+        for (comic in allComics) {
+            if (comic.source.isNotBlank() && comic.externalSeriesId.isNotBlank() && comic.externalIssueId.isNotBlank()) {
+                comicByExternal["${comic.source}|${comic.externalSeriesId}|${comic.externalIssueId}"] = comic
+            }
+        }
+
+        val resolvedPairs = ArrayList<Pair<CollectionComicEntity, LocalBookIdentificationDraft>>(drafts.size)
+        var importedCount = 0
+        var updatedCount = 0
+
+        for (draft in drafts) {
+            val prevByUri = getComicByDocumentUri(draft.documentUri)
+            val prevLink = getComicLinkByDocumentUri(draft.documentUri)
+            val extKey = if (draft.source.isNotBlank() && draft.externalSeriesId.isNotBlank() && draft.externalIssueId.isNotBlank()) {
+                "${draft.source}|${draft.externalSeriesId}|${draft.externalIssueId}"
+            } else {
+                null
+            }
+            val matchedByExt = extKey?.let { comicByExternal[it] }
+            val resolvedCover = draft.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+
+            val savedComic: CollectionComicEntity = if (matchedByExt != null &&
+                (matchedByExt.linkedDocumentUri.isNullOrBlank() || matchedByExt.linkedDocumentUri == draft.documentUri)
+            ) {
+                if (prevByUri != null && prevByUri.id != matchedByExt.id) {
+                    updateComicLinkedUri(prevByUri.id, null, nowMs)
+                }
+                updateComicRemoteIdentification(
+                    comicId = matchedByExt.id,
+                    title = draft.title,
+                    issueNumber = draft.issueNumber,
+                    issueSortOrder = draft.issueSortOrder,
+                    publisher = draft.publisher,
+                    seriesName = draft.seriesName,
+                    coverUrl = resolvedCover ?: matchedByExt.coverUrl,
+                    releaseDate = draft.releaseDate,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    description = draft.description ?: matchedByExt.description,
+                    startYear = draft.startYear.ifBlank { matchedByExt.startYear },
+                    linkedDocumentUri = draft.documentUri,
+                    updatedAt = nowMs
+                )
+                val updated = matchedByExt.copy(
+                    title = draft.title,
+                    issueNumber = draft.issueNumber,
+                    issueSortOrder = draft.issueSortOrder,
+                    publisher = draft.publisher,
+                    seriesName = draft.seriesName,
+                    coverUrl = resolvedCover ?: matchedByExt.coverUrl,
+                    releaseDate = draft.releaseDate,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    description = draft.description ?: matchedByExt.description,
+                    startYear = draft.startYear.ifBlank { matchedByExt.startYear },
+                    linkedDocumentUri = draft.documentUri,
+                    updatedAt = nowMs
+                )
+                comicById[updated.id] = updated
+                if (extKey != null) comicByExternal[extKey] = updated
+                updatedCount++
+                updated
+            } else {
+                if (prevByUri != null) {
+                    updateComicLinkedUri(prevByUri.id, null, nowMs)
+                }
+                val initialStatus = prevByUri?.status?.takeIf { it.isNotBlank() } ?: draft.status
+                val newComic = CollectionComicEntity(
+                    title = draft.title,
+                    issueNumber = draft.issueNumber,
+                    issueSortOrder = draft.issueSortOrder,
+                    publisher = draft.publisher,
+                    seriesName = draft.seriesName,
+                    format = prevByUri?.format ?: CollectionFormat.DIGITAL.name,
+                    status = initialStatus,
+                    coverUrl = resolvedCover,
+                    customCoverUrl = prevByUri?.customCoverUrl,
+                    releaseDate = draft.releaseDate,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    description = draft.description,
+                    startYear = draft.startYear,
+                    linkedDocumentUri = draft.documentUri,
+                    createdAt = nowMs,
+                    updatedAt = nowMs
+                )
+                val newId = insertComic(newComic)
+                val inserted = newComic.copy(id = newId)
+                comicById[newId] = inserted
+                if (extKey != null) comicByExternal[extKey] = inserted
+                if (prevLink != null && prevLink.collectionComicId != null && prevLink.collectionComicId != newId) {
+                    val oldComic = comicById[prevLink.collectionComicId]
+                    if (oldComic != null && oldComic.linkedDocumentUri == draft.documentUri) {
+                        updateComicLinkedUri(oldComic.id, null, nowMs)
+                    }
+                }
+                importedCount++
+                inserted
+            }
+            resolvedPairs.add(savedComic to draft)
+        }
+
+        var createdGuideId: Long? = null
+        var updatedExistingGuideId: Long? = null
+        var linkedCount = 0
+
+        val resolvedExistingGuide = existingGuideId?.let { getGuideById(it) }
+        if (resolvedExistingGuide != null) {
+            val targetGuideId = resolvedExistingGuide.id
+            val existingSteps = getStepsForGuideOnce(targetGuideId)
+            val existingStepByUri = existingSteps
+                .mapNotNull { s -> s.linkedDocumentUri?.takeIf { it.isNotBlank() }?.let { it to s } }
+                .toMap()
+            val existingStepByComicId = existingSteps
+                .mapNotNull { s -> s.linkedComicId?.let { it to s } }
+                .toMap()
+            var nextSortOrder = (existingSteps.maxOfOrNull { it.sortOrder } ?: -1) + 1
+
+            for ((comic, draft) in resolvedPairs) {
+                val existingStep = existingStepByComicId[comic.id] ?: existingStepByUri[draft.documentUri]
+                val stepId = if (existingStep != null) {
+                    updateStepMetadataFull(
+                        stepId = existingStep.id,
+                        linkedComicId = comic.id,
+                        title = comic.title,
+                        issueNumber = comic.issueNumber,
+                        publisher = comic.publisher,
+                        seriesName = comic.seriesName,
+                        coverUrl = comic.effectiveCoverUrl ?: draft.coverUrl,
+                        releaseDate = comic.releaseDate.ifBlank { draft.releaseDate },
+                        updatedAt = nowMs
+                    )
+                    relinkStepToFile(existingStep.id, draft.documentUri, nowMs)
+                    existingStep.id
+                } else {
+                    val st = comic.statusEnum()
+                    insertStep(
+                        ReadingGuideStepEntity(
+                            guideId = targetGuideId,
+                            sortOrder = nextSortOrder++,
+                            linkedComicId = comic.id,
+                            linkedDocumentUri = draft.documentUri,
+                            linkedFileMissing = false,
+                            title = comic.title,
+                            issueNumber = comic.issueNumber,
+                            publisher = comic.publisher,
+                            seriesName = comic.seriesName,
+                            coverUrl = comic.effectiveCoverUrl ?: draft.coverUrl,
+                            releaseDate = comic.releaseDate.ifBlank { draft.releaseDate },
+                            isRead = st == CollectionStatus.LEIDO,
+                            isReading = st == CollectionStatus.LEYENDO,
+                            createdAt = nowMs,
+                            updatedAt = nowMs
+                        )
+                    )
+                }
+
+                val resolvedYear = draft.startYear.ifBlank {
+                    com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                }
+                val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+                    draft.seriesName.ifBlank { guideSeriesName }
+                )
+                saveComicLinkTransaction(
+                    documentUri = draft.documentUri,
+                    guideStepId = stepId,
+                    collectionComicId = comic.id,
+                    guideId = targetGuideId,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    issueNumber = draft.issueNumber,
+                    year = resolvedYear,
+                    normalizedTitle = resolvedNormTitle,
+                    nowMs = nowMs
+                )
+                linkedCount++
+            }
+            touchGuideUpdatedAt(targetGuideId, nowMs)
+            updatedExistingGuideId = targetGuideId
+        } else if (createNewGuide) {
+            val guideId = insertGuide(
+                ReadingGuideEntity(
+                    name = guideName.ifBlank { guideSeriesName.ifBlank { "Reading guide" } },
+                    publisher = guidePublisher,
+                    seriesName = guideSeriesName,
+                    source = guideSource,
+                    externalSeriesId = guideExternalSeriesId,
+                    createdAt = nowMs,
+                    updatedAt = nowMs
+                )
+            )
+            createdGuideId = guideId
+            resolvedPairs.forEachIndexed { idx, (comic, draft) ->
+                val st = comic.statusEnum()
+                val stepId = insertStep(
+                    ReadingGuideStepEntity(
+                        guideId = guideId,
+                        sortOrder = idx,
+                        linkedComicId = comic.id,
+                        linkedDocumentUri = draft.documentUri,
+                        linkedFileMissing = false,
+                        title = comic.title,
+                        issueNumber = comic.issueNumber,
+                        publisher = comic.publisher,
+                        seriesName = comic.seriesName,
+                        coverUrl = comic.effectiveCoverUrl ?: draft.coverUrl,
+                        releaseDate = comic.releaseDate.ifBlank { draft.releaseDate },
+                        isRead = st == CollectionStatus.LEIDO,
+                        isReading = st == CollectionStatus.LEYENDO,
+                        createdAt = nowMs,
+                        updatedAt = nowMs
+                    )
+                )
+                val resolvedYear = draft.startYear.ifBlank {
+                    com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                }
+                val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(
+                    draft.seriesName.ifBlank { guideSeriesName }
+                )
+                saveComicLinkTransaction(
+                    documentUri = draft.documentUri,
+                    guideStepId = stepId,
+                    collectionComicId = comic.id,
+                    guideId = guideId,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    issueNumber = draft.issueNumber,
+                    year = resolvedYear,
+                    normalizedTitle = resolvedNormTitle,
+                    nowMs = nowMs
+                )
+                linkedCount++
+            }
+        } else {
+            for ((comic, draft) in resolvedPairs) {
+                val existingLink = getComicLinkByDocumentUri(draft.documentUri)
+                val existingStep = if (preserveExistingGuides) {
+                    existingLink?.guideStepId?.let { getStepById(it) }
+                        ?: getStepByDocumentUri(draft.documentUri)
+                } else {
+                    null
+                }
+                val keptGuideId = if (preserveExistingGuides && existingStep != null) existingStep.guideId else null
+                val keptStepId = if (preserveExistingGuides && existingStep != null) existingStep.id else null
+                if (existingStep != null) {
+                    updateStepMetadataFull(
+                        stepId = existingStep.id,
+                        linkedComicId = comic.id,
+                        title = comic.title,
+                        issueNumber = comic.issueNumber,
+                        publisher = comic.publisher,
+                        seriesName = comic.seriesName,
+                        coverUrl = comic.effectiveCoverUrl ?: draft.coverUrl,
+                        releaseDate = comic.releaseDate.ifBlank { draft.releaseDate },
+                        updatedAt = nowMs
+                    )
+                }
+                val resolvedYear = draft.startYear.ifBlank {
+                    com.example.data.archive.ComicMatchingUtils.extractYear(null, draft.releaseDate).orEmpty()
+                }
+                val resolvedNormTitle = com.example.data.archive.ComicMatchingUtils.normalize(draft.seriesName)
+                saveComicLinkTransaction(
+                    documentUri = draft.documentUri,
+                    guideStepId = keptStepId,
+                    collectionComicId = comic.id,
+                    guideId = keptGuideId,
+                    source = draft.source,
+                    externalSeriesId = draft.externalSeriesId,
+                    externalIssueId = draft.externalIssueId,
+                    issueNumber = draft.issueNumber,
+                    year = resolvedYear,
+                    normalizedTitle = resolvedNormTitle,
+                    nowMs = nowMs
+                )
+                linkedCount++
+            }
+        }
+
+        return ImportBatchResult(
+            importedCount = importedCount,
+            skippedExistingCount = updatedCount,
             createdGuideId = createdGuideId,
             linkedCount = linkedCount,
             updatedExistingGuideId = updatedExistingGuideId
@@ -1372,6 +1754,23 @@ data class SetComicRatingResult(
     val guideId: Long?,
     val stepId: Long?,
     val rating: Int
+)
+
+data class LocalBookIdentificationDraft(
+    val documentUri: String,
+    val title: String,
+    val issueNumber: String,
+    val issueSortOrder: Double,
+    val publisher: String,
+    val seriesName: String,
+    val coverUrl: String?,
+    val releaseDate: String,
+    val source: String,
+    val externalSeriesId: String,
+    val externalIssueId: String,
+    val description: String? = null,
+    val startYear: String = "",
+    val status: String = CollectionStatus.LO_QUIERO.name
 )
 
 data class LocalBookGuideStepDraft(

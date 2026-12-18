@@ -62,6 +62,9 @@ data class ExploreUiState(
     val showAskLinkPrompt: Boolean = false,
     val showPickSeriesPrompt: Boolean = false,
     val localLibrarySeries: List<String> = emptyList(),
+    val localSeriesSuggestions: List<com.example.data.archive.LocalSeriesSuggestion> = emptyList(),
+    val localSeriesBookCounts: Map<String, Int> = emptyMap(),
+    val hasVisitedMatchingPreview: Boolean = false,
     val showMatchingPreview: Boolean = false,
     val matchingProposals: List<com.example.data.archive.ComicLinkProposal> = emptyList(),
     val matchingAvailableBooks: List<com.example.data.local.ComicBookEntity> = emptyList(),
@@ -277,10 +280,12 @@ class ExploreViewModel(
                     issuesToImport = current.remainingIssues
                 ),
                 pendingConfirmedMatches = emptyMap(),
+                hasVisitedMatchingPreview = false,
                 showGuideChoiceDialog = false,
-                showAskLinkPrompt = true
+                showAskLinkPrompt = false
             )
         }
+        prepareLocalSeriesWizardStep(series.title)
     }
 
     fun requestImportSelectedIssues() {
@@ -295,27 +300,17 @@ class ExploreViewModel(
                     issuesToImport = chosen
                 ),
                 pendingConfirmedMatches = emptyMap(),
+                hasVisitedMatchingPreview = false,
                 showGuideChoiceDialog = false,
-                showAskLinkPrompt = true
+                showAskLinkPrompt = false
             )
         }
+        prepareLocalSeriesWizardStep(series.title)
     }
 
     private var cachedSeriesBooksByName: Map<String, List<com.example.data.local.ComicBookEntity>> = emptyMap()
 
-    fun onAnswerLinkPrompt(wantsToLink: Boolean) {
-        if (internalState.value.pendingGuidePrompt == null) return
-        if (!wantsToLink) {
-            internalState.update {
-                it.copy(
-                    showAskLinkPrompt = false,
-                    pendingConfirmedMatches = emptyMap(),
-                    showGuideChoiceDialog = true
-                )
-            }
-            return
-        }
-
+    private fun prepareLocalSeriesWizardStep(remoteSeriesTitle: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val allBooks = libraryDao.getAllBooksOnce()
             val grouping = buildLibrarySeriesResult(
@@ -331,7 +326,6 @@ class ExploreViewModel(
                 .forEach { folder ->
                     seriesMap[folder.displayName] = folder.books
                 }
-            // Also include any standalone single-book series names if no multi-issue series exist or user wants to link a single-issue series
             grouping.gridItems.filterIsInstance<LibraryDisplayItem.BookItem>()
                 .forEach { item ->
                     val label = item.book.manualSeriesName?.takeIf { it.isNotBlank() }
@@ -343,14 +337,28 @@ class ExploreViewModel(
 
             cachedSeriesBooksByName = seriesMap
             val seriesNames = seriesMap.keys.toList()
+            val countsMap = seriesMap.mapValues { it.value.size }
+            val suggestions = com.example.data.archive.ComicMatchingUtils.findBestLocalSeriesMatches(
+                remoteSeriesTitle = remoteSeriesTitle,
+                localSeriesNames = seriesNames
+            )
+            val rankedNames = if (suggestions.isNotEmpty()) {
+                suggestions.map { it.seriesName }
+            } else {
+                seriesNames
+            }
 
-            if (seriesNames.isEmpty()) {
+            if (rankedNames.isEmpty()) {
                 internalState.update {
                     it.copy(
                         showAskLinkPrompt = false,
+                        showPickSeriesPrompt = false,
+                        localLibrarySeries = emptyList(),
+                        localSeriesSuggestions = emptyList(),
+                        localSeriesBookCounts = emptyMap(),
                         pendingConfirmedMatches = emptyMap(),
-                        showGuideChoiceDialog = true,
-                        statusMessage = str(R.string.msg_explore_no_local_series)
+                        hasVisitedMatchingPreview = false,
+                        showGuideChoiceDialog = true
                     )
                 }
             } else {
@@ -358,10 +366,35 @@ class ExploreViewModel(
                     it.copy(
                         showAskLinkPrompt = false,
                         showPickSeriesPrompt = true,
-                        localLibrarySeries = seriesNames
+                        localLibrarySeries = rankedNames,
+                        localSeriesSuggestions = suggestions,
+                        localSeriesBookCounts = countsMap
                     )
                 }
             }
+        }
+    }
+
+    fun onAnswerLinkPrompt(wantsToLink: Boolean) {
+        val prompt = internalState.value.pendingGuidePrompt ?: return
+        if (!wantsToLink) {
+            proceedWithoutLocalFiles()
+            return
+        }
+        prepareLocalSeriesWizardStep(prompt.series.title)
+    }
+
+    fun proceedWithoutLocalFiles() {
+        if (internalState.value.pendingGuidePrompt == null) return
+        internalState.update {
+            it.copy(
+                showAskLinkPrompt = false,
+                showPickSeriesPrompt = false,
+                showMatchingPreview = false,
+                pendingConfirmedMatches = emptyMap(),
+                hasVisitedMatchingPreview = false,
+                showGuideChoiceDialog = true
+            )
         }
     }
 
@@ -379,6 +412,7 @@ class ExploreViewModel(
                 it.copy(
                     showPickSeriesPrompt = false,
                     showMatchingPreview = true,
+                    hasVisitedMatchingPreview = true,
                     matchingProposals = proposals,
                     matchingAvailableBooks = booksInSeries
                 )
@@ -386,11 +420,47 @@ class ExploreViewModel(
         }
     }
 
+    fun backFromMatchingPreview() {
+        if (internalState.value.pendingGuidePrompt == null) return
+        internalState.update {
+            it.copy(
+                showMatchingPreview = false,
+                showPickSeriesPrompt = true
+            )
+        }
+    }
+
+    fun backFromGuideChoice() {
+        val current = internalState.value
+        if (current.pendingGuidePrompt == null) return
+        when {
+            current.hasVisitedMatchingPreview && current.matchingProposals.isNotEmpty() -> {
+                internalState.update {
+                    it.copy(
+                        showGuideChoiceDialog = false,
+                        showMatchingPreview = true
+                    )
+                }
+            }
+            current.localLibrarySeries.isNotEmpty() -> {
+                internalState.update {
+                    it.copy(
+                        showGuideChoiceDialog = false,
+                        showPickSeriesPrompt = true
+                    )
+                }
+            }
+            else -> dismissGuidePrompt()
+        }
+    }
+
     fun dismissAskLinkPrompt() {
         internalState.update {
             it.copy(
                 showAskLinkPrompt = false,
+                showPickSeriesPrompt = false,
                 showGuideChoiceDialog = false,
+                hasVisitedMatchingPreview = false,
                 pendingConfirmedMatches = emptyMap(),
                 pendingGuidePrompt = null
             )
@@ -402,6 +472,7 @@ class ExploreViewModel(
             it.copy(
                 showPickSeriesPrompt = false,
                 showGuideChoiceDialog = false,
+                hasVisitedMatchingPreview = false,
                 pendingConfirmedMatches = emptyMap(),
                 pendingGuidePrompt = null
             )
@@ -413,6 +484,7 @@ class ExploreViewModel(
             it.copy(
                 showMatchingPreview = false,
                 showGuideChoiceDialog = false,
+                hasVisitedMatchingPreview = false,
                 pendingConfirmedMatches = emptyMap(),
                 pendingGuidePrompt = null
             )
@@ -424,8 +496,10 @@ class ExploreViewModel(
             it.copy(
                 pendingGuidePrompt = null,
                 showAskLinkPrompt = false,
+                showPickSeriesPrompt = false,
                 showMatchingPreview = false,
                 showGuideChoiceDialog = false,
+                hasVisitedMatchingPreview = false,
                 pendingConfirmedMatches = emptyMap()
             )
         }
@@ -437,6 +511,7 @@ class ExploreViewModel(
             it.copy(
                 showMatchingPreview = false,
                 pendingConfirmedMatches = matchesByIssueId,
+                hasVisitedMatchingPreview = true,
                 showGuideChoiceDialog = true
             )
         }

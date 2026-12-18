@@ -92,6 +92,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewCarousel
+import com.example.ui.dialogs.CatalogMangaUpdatesApplyMode
+import com.example.ui.dialogs.UnifiedCatalogIdentifyDialogs
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -316,6 +318,21 @@ fun LibraryScreen(
     onSelectLibraryComicVineResult: (com.example.data.remote.ComicVineIssueSearchResult) -> Unit = {},
     onConfirmLibraryComicVineGuideOption: (com.example.ui.explore.GuideImportOption) -> Unit = {},
     onDismissLibraryComicVineDialogs: () -> Unit = {},
+    onOpenLibraryCatalogIdentify: ((List<ComicBookEntity>) -> Unit)? = null,
+    onIdentifySeriesCatalog: (LibraryDisplayItem.SeriesFolderItem) -> Unit = {},
+    onCatalogSourceChange: (com.example.model.ExploreSource) -> Unit = {},
+    onCatalogTitleQueryChange: (String) -> Unit = {},
+    onCatalogIssueQueryChange: (String) -> Unit = {},
+    onSearchCatalog: () -> Unit = {},
+    onSelectCatalogCvIssue: (com.example.data.remote.ComicVineIssueSearchResult) -> Unit = {},
+    onSelectCatalogSeries: (com.example.model.RemoteSeriesSummary) -> Unit = {},
+    onChooseCatalogMangaUpdatesMode: (CatalogMangaUpdatesApplyMode) -> Unit = {},
+    onCatalogChapterFilterChange: (String) -> Unit = {},
+    onSelectCatalogMuChapter: (com.example.model.RemoteIssueItem) -> Unit = {},
+    onConfirmCatalogMatches: (Map<String, String>) -> Unit = {},
+    onConfirmCatalogGuideOption: (com.example.ui.explore.GuideImportOption) -> Unit = {},
+    onBackCatalogIdentifyStep: () -> Unit = {},
+    onDismissCatalogIdentify: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
     statsContent: @Composable (onOpenSettings: () -> Unit) -> Unit = {},
     opdsServers: List<OpdsServer> = emptyList(),
@@ -554,6 +571,7 @@ fun LibraryScreen(
                             onCloseSeries = onCloseSeries,
                             onRenameSeriesClick = { seriesToRename = it },
                             onLinkSeriesClick = onOpenLinkSeries,
+                            onIdentifySeriesClick = onIdentifySeriesCatalog,
                             onStartSelection = onStartSelection,
                             onToggleBookSelection = onToggleBookSelection,
                             onSelectAllVisible = onSelectAllVisible,
@@ -569,7 +587,11 @@ fun LibraryScreen(
                                 }
                             },
                             onSearchSelectedOnComicVine = {
-                                if (selectedBooks.size == 1) {
+                                if (onOpenLibraryCatalogIdentify != null) {
+                                    if (selectedBooks.isNotEmpty()) {
+                                        onOpenLibraryCatalogIdentify(selectedBooks)
+                                    }
+                                } else if (selectedBooks.size == 1) {
                                     onOpenLibraryComicVineSearch(selectedBooks.first())
                                 }
                             },
@@ -601,6 +623,11 @@ fun LibraryScreen(
                                 if (selectedSeriesItems.isNotEmpty()) {
                                     onMarkSelectedSeriesType(selectedSeriesItems, type)
                                 }
+                            },
+                            onIdentifySelectedSeriesCatalog = if (selectedSeriesItems.size == 1) {
+                                { onIdentifySeriesCatalog(selectedSeriesItems.first()) }
+                            } else {
+                                null
                             },
                             onRequestDeleteSelectedSeries = {
                                 if (selectedSeriesItems.isNotEmpty()) {
@@ -1191,6 +1218,28 @@ fun LibraryScreen(
             onDismiss = onDismissLibraryComicVineDialogs
         )
     }
+
+    UnifiedCatalogIdentifyDialogs(
+        state = linkUiState.catalogIdentifyState,
+        eInkMode = state.preferences.eInkMode,
+        onSourceChange = onCatalogSourceChange,
+        onTitleQueryChange = onCatalogTitleQueryChange,
+        onIssueQueryChange = onCatalogIssueQueryChange,
+        onSearch = onSearchCatalog,
+        onSelectCvIssue = onSelectCatalogCvIssue,
+        onSelectSeries = onSelectCatalogSeries,
+        onChooseMangaUpdatesMode = onChooseCatalogMangaUpdatesMode,
+        onChapterFilterQueryChange = onCatalogChapterFilterChange,
+        onSelectMuChapter = onSelectCatalogMuChapter,
+        onConfirmMatches = onConfirmCatalogMatches,
+        onConfirmGuideOption = onConfirmCatalogGuideOption,
+        onBackStep = onBackCatalogIdentifyStep,
+        onOpenSettings = {
+            onDismissCatalogIdentify()
+            showPrefsSheet = true
+        },
+        onDismiss = onDismissCatalogIdentify
+    )
 }
 
 @Composable
@@ -1851,7 +1900,7 @@ internal fun SelectionActionTopBar(
 
         OutlinedButton(
             onClick = onSearchOnComicVine,
-            enabled = selectedCount == 1,
+            enabled = selectedCount >= 1,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1865,7 +1914,7 @@ internal fun SelectionActionTopBar(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = stringResource(R.string.library_selection_search_comic_vine),
+                text = stringResource(R.string.library_selection_identify_catalog),
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1938,6 +1987,8 @@ internal fun SeriesSelectionActionTopBar(
     onMarkAsManga: () -> Unit,
     onMarkAsComic: () -> Unit,
     onMarkAsWebtoon: () -> Unit = {},
+    onIdentifySelectedSeries: (() -> Unit)? = null,
+    showIdentifyAction: Boolean = false,
     onDeleteSelected: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
@@ -2117,6 +2168,31 @@ internal fun SeriesSelectionActionTopBar(
             }
         }
 
+        if (showIdentifyAction) {
+            OutlinedButton(
+                onClick = { onIdentifySelectedSeries?.invoke() },
+                enabled = selectedCount == 1 && onIdentifySelectedSeries != null,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("series_selection_identify_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.library_series_identify_action),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         FilledTonalButton(
             onClick = onDeleteSelected,
             enabled = deleteEnabled,
@@ -2240,6 +2316,7 @@ private fun LibraryHomeContent(
     onCloseSeries: () -> Unit,
     onRenameSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
     onLinkSeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit,
+    onIdentifySeriesClick: (LibraryDisplayItem.SeriesFolderItem) -> Unit = {},
     onStartSelection: (ComicBookEntity) -> Unit,
     onToggleBookSelection: (ComicBookEntity) -> Unit,
     onSelectAllVisible: (List<ComicBookEntity>) -> Unit,
@@ -2256,6 +2333,7 @@ private fun LibraryHomeContent(
     onSelectAllSeries: (List<String>) -> Unit,
     onClearSeriesSelection: () -> Unit,
     onMarkSelectedSeriesType: (ComicType) -> Unit,
+    onIdentifySelectedSeriesCatalog: (() -> Unit)? = null,
     onRequestDeleteSelectedSeries: () -> Unit,
     onStartLinkedGuideSelection: (Long) -> Unit = {},
     onToggleLinkedGuideSelection: (Long) -> Unit = {},
@@ -2292,6 +2370,7 @@ private fun LibraryHomeContent(
             onBack = onCloseSeries,
             onRenameClick = { onRenameSeriesClick(activeSeries) },
             onLinkToGuideClick = { onLinkSeriesClick(activeSeries) },
+            onIdentifyCatalogClick = { onIdentifySeriesClick(activeSeries) },
             onStartSelection = onStartSelection,
             onToggleBookSelection = onToggleBookSelection,
             onSelectAllVisible = { onSelectAllVisible(activeSeries.books) },
@@ -2874,6 +2953,8 @@ private fun LibraryHomeContent(
                     onMarkAsManga = { onMarkSelectedSeriesType(ComicType.MANGA) },
                     onMarkAsComic = { onMarkSelectedSeriesType(ComicType.COMIC) },
                     onMarkAsWebtoon = { onMarkSelectedSeriesType(ComicType.WEBTOON) },
+                    onIdentifySelectedSeries = onIdentifySelectedSeriesCatalog,
+                    showIdentifyAction = true,
                     onDeleteSelected = onRequestDeleteSelectedSeries,
                     onCancel = onClearSeriesSelection,
                     modifier = floatingOverlayModifier
@@ -3157,6 +3238,7 @@ private fun SeriesDetailContent(
     onBack: () -> Unit,
     onRenameClick: () -> Unit,
     onLinkToGuideClick: () -> Unit,
+    onIdentifyCatalogClick: () -> Unit = {},
     onStartSelection: (ComicBookEntity) -> Unit,
     onToggleBookSelection: (ComicBookEntity) -> Unit,
     onSelectAllVisible: () -> Unit,
@@ -3224,6 +3306,18 @@ private fun SeriesDetailContent(
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onIdentifyCatalogClick,
+                    enabled = !isSelectionMode,
+                    modifier = Modifier.testTag("series_identify_catalog_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.cd_identify_series_catalog),
+                        tint = colorScheme.primary
                     )
                 }
 

@@ -94,6 +94,9 @@ fun ExploreTabContent(
     onDismissAskLinkPrompt: () -> Unit = {},
     onDismissPickSeriesPrompt: () -> Unit = {},
     onDismissMatchingPreview: () -> Unit = {},
+    onContinueWithoutFiles: () -> Unit = { onAnswerLinkPrompt(false) },
+    onBackFromMatchingPreview: () -> Unit = {},
+    onBackFromGuideChoice: () -> Unit = {},
     onConfirmCreateGuide: (Boolean) -> Unit = {},
     onConfirmGuideOption: (GuideImportOption) -> Unit = { opt ->
         when (opt) {
@@ -146,6 +149,9 @@ fun ExploreTabContent(
                     onDismissAskLinkPrompt = onDismissAskLinkPrompt,
                     onDismissPickSeriesPrompt = onDismissPickSeriesPrompt,
                     onDismissMatchingPreview = onDismissMatchingPreview,
+                    onContinueWithoutFiles = onContinueWithoutFiles,
+                    onBackFromMatchingPreview = onBackFromMatchingPreview,
+                    onBackFromGuideChoice = onBackFromGuideChoice,
                     onConfirmGuideOption = onConfirmGuideOption,
                     onDismissGuidePrompt = onDismissGuidePrompt
                 )
@@ -512,6 +518,9 @@ private fun ExploreSeriesDetailContent(
     onDismissAskLinkPrompt: () -> Unit,
     onDismissPickSeriesPrompt: () -> Unit,
     onDismissMatchingPreview: () -> Unit,
+    onContinueWithoutFiles: () -> Unit,
+    onBackFromMatchingPreview: () -> Unit,
+    onBackFromGuideChoice: () -> Unit,
     onConfirmGuideOption: (GuideImportOption) -> Unit,
     onDismissGuidePrompt: () -> Unit
 ) {
@@ -757,62 +766,31 @@ private fun ExploreSeriesDetailContent(
     }
 
     if (state.showPickSeriesPrompt) {
-        AlertDialog(
-            onDismissRequest = onDismissPickSeriesPrompt,
-            title = { Text(stringResource(R.string.explore_pick_series_title)) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.explore_pick_series_body_short),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(state.localLibrarySeries) { seriesName ->
-                            Surface(
-                                onClick = { onSelectSeriesForMatching(seriesName) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth().testTag("pick_series_$seriesName")
-                            ) {
-                                Text(
-                                    text = seriesName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissPickSeriesPrompt,
-                    modifier = Modifier.testTag("pick_series_cancel_button")
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        ExploreWizardLocalSeriesDialog(
+            remoteSeriesTitle = series.title,
+            localSeriesNames = state.localLibrarySeries,
+            suggestions = state.localSeriesSuggestions,
+            bookCountsBySeries = state.localSeriesBookCounts,
+            onSelectSeries = onSelectSeriesForMatching,
+            onContinueWithoutFiles = onContinueWithoutFiles,
+            onDismiss = onDismissPickSeriesPrompt
         )
     }
 
     if (state.showMatchingPreview) {
+        val muNote = if (series.source == ExploreSource.MANGA_UPDATES) {
+            stringResource(R.string.explore_mu_no_covers_note)
+        } else {
+            null
+        }
         LinkMatchingPreviewDialog(
             proposals = state.matchingProposals,
             availableBooks = state.matchingAvailableBooks,
             showCreateGuideOption = false,
             initialCreateGuide = false,
+            confirmButtonLabel = stringResource(R.string.action_continue),
+            headerNote = muNote,
+            onBack = if (state.localLibrarySeries.isNotEmpty()) onBackFromMatchingPreview else null,
             onDismiss = onDismissMatchingPreview,
             onConfirm = { matches, _ -> onProceedToGuideChoice(matches) }
         )
@@ -820,254 +798,16 @@ private fun ExploreSeriesDetailContent(
 
     val pendingPrompt = state.pendingGuidePrompt
     if (pendingPrompt != null && state.showGuideChoiceDialog && !state.showAskLinkPrompt && !state.showPickSeriesPrompt && !state.showMatchingPreview) {
-        ImportGuideChoiceDialog(
+        val canGoBackFromGuide = (state.hasVisitedMatchingPreview && state.matchingProposals.isNotEmpty()) ||
+            state.localLibrarySeries.isNotEmpty()
+        ExploreWizardGuideChoiceDialog(
             prompt = pendingPrompt,
             existingGuides = state.existingGuides,
+            canGoBack = canGoBackFromGuide,
+            onBack = onBackFromGuideChoice,
             onConfirm = onConfirmGuideOption,
             onDismiss = onDismissGuidePrompt
         )
-    }
-}
-
-private enum class GuideChoiceRadio {
-    CREATE_NEW,
-    ADD_TO_EXISTING,
-    NONE
-}
-
-@Composable
-private fun ImportGuideChoiceDialog(
-    prompt: PendingGuideCreationPrompt,
-    existingGuides: List<ReadingGuideEntity>,
-    onConfirm: (GuideImportOption) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    var selectedMode by remember(prompt) { mutableStateOf<GuideChoiceRadio?>(null) }
-    var selectedExistingGuideId by remember(prompt) { mutableStateOf<Long?>(null) }
-
-    val canConfirm = when (selectedMode) {
-        GuideChoiceRadio.CREATE_NEW -> true
-        GuideChoiceRadio.NONE -> true
-        GuideChoiceRadio.ADD_TO_EXISTING -> selectedExistingGuideId != null &&
-            existingGuides.any { it.id == selectedExistingGuideId }
-        null -> false
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.explore_guide_choice_title))
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = stringResource(
-                        R.string.explore_guide_choice_body,
-                        prompt.issuesToImport.size
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant
-                )
-
-                // Option 1: Create new guide from imported info
-                GuideChoiceOptionCard(
-                    selected = selectedMode == GuideChoiceRadio.CREATE_NEW,
-                    title = stringResource(R.string.explore_guide_option_create_new),
-                    subtitle = stringResource(
-                        R.string.explore_guide_option_create_new_sub,
-                        prompt.series.title
-                    ),
-                    testTag = "guide_choice_create_new",
-                    onClick = { selectedMode = GuideChoiceRadio.CREATE_NEW }
-                )
-
-                // Option 2: Import into an existing guide
-                GuideChoiceOptionCard(
-                    selected = selectedMode == GuideChoiceRadio.ADD_TO_EXISTING,
-                    title = stringResource(R.string.explore_guide_option_existing),
-                    subtitle = if (existingGuides.isEmpty()) {
-                        stringResource(R.string.explore_guide_option_existing_empty)
-                    } else {
-                        stringResource(R.string.explore_guide_option_existing_sub)
-                    },
-                    testTag = "guide_choice_existing",
-                    onClick = { selectedMode = GuideChoiceRadio.ADD_TO_EXISTING }
-                )
-
-                if (selectedMode == GuideChoiceRadio.ADD_TO_EXISTING) {
-                    if (existingGuides.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.explore_guide_option_no_guides_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(start = 12.dp, end = 4.dp)
-                                .testTag("guide_choice_existing_empty_notice")
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp)
-                                .testTag("guide_choice_existing_list"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            existingGuides.forEach { guide ->
-                                val isPicked = selectedExistingGuideId == guide.id
-                                Surface(
-                                    onClick = { selectedExistingGuideId = guide.id },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isPicked) {
-                                        colorScheme.primaryContainer
-                                    } else {
-                                        colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                                    },
-                                    border = BorderStroke(
-                                        width = if (isPicked) 1.5.dp else 1.dp,
-                                        color = if (isPicked) colorScheme.primary else colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("guide_choice_existing_item_${guide.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = guide.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isPicked) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (guide.publisher.isNotBlank()) {
-                                                Text(
-                                                    text = guide.publisher,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isPicked) {
-                                                        colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                                    } else {
-                                                        colorScheme.onSurfaceVariant
-                                                    },
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Option 3: Do not create any guide
-                GuideChoiceOptionCard(
-                    selected = selectedMode == GuideChoiceRadio.NONE,
-                    title = stringResource(R.string.explore_guide_option_none),
-                    subtitle = stringResource(R.string.explore_guide_option_none_sub),
-                    testTag = "guide_choice_none",
-                    onClick = { selectedMode = GuideChoiceRadio.NONE }
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val option = when (selectedMode) {
-                        GuideChoiceRadio.CREATE_NEW -> GuideImportOption.CreateNew
-                        GuideChoiceRadio.ADD_TO_EXISTING -> {
-                            val id = selectedExistingGuideId ?: return@Button
-                            GuideImportOption.AddToExisting(id)
-                        }
-                        GuideChoiceRadio.NONE -> GuideImportOption.None
-                        null -> return@Button
-                    }
-                    onConfirm(option)
-                },
-                enabled = canConfirm,
-                modifier = Modifier.testTag("guide_choice_confirm_button")
-            ) {
-                Text(stringResource(R.string.explore_guide_confirm_import))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("guide_choice_cancel_button")
-            ) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun GuideChoiceOptionCard(
-    selected: Boolean,
-    title: String,
-    subtitle: String,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) colorScheme.primary else colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            RadioButton(
-                selected = selected,
-                onClick = onClick
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = colorScheme.onSurface
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }
 

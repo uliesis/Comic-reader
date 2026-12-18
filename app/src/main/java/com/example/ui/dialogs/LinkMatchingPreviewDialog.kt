@@ -2,6 +2,7 @@ package com.example.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,17 +15,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.WarningAmber
-import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +53,13 @@ import com.example.data.archive.ComicLinkProposal
 import com.example.data.archive.MatchStatus
 import com.example.data.local.ComicBookEntity
 import com.example.ui.i18n.ProvideAppLocale
+import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
+
+private enum class LinkPreviewFilter {
+    ALL,
+    MATCHED,
+    ATTENTION
+}
 
 @Composable
 fun LinkMatchingPreviewDialog(
@@ -57,6 +67,9 @@ fun LinkMatchingPreviewDialog(
     availableBooks: List<ComicBookEntity>,
     showCreateGuideOption: Boolean = false,
     initialCreateGuide: Boolean = true,
+    confirmButtonLabel: String? = null,
+    headerNote: String? = null,
+    onBack: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (matchesByIssueId: Map<String, String>, createGuide: Boolean) -> Unit
 ) {
@@ -76,6 +89,7 @@ fun LinkMatchingPreviewDialog(
         map
     }
     var createGuide by remember { mutableStateOf(initialCreateGuide) }
+    var activeFilter by remember { mutableStateOf(LinkPreviewFilter.ALL) }
 
     val activeMatchesCount = proposals.count { p ->
         val id = p.remoteIssue.externalIssueId
@@ -85,7 +99,23 @@ fun LinkMatchingPreviewDialog(
         val id = p.remoteIssue.externalIssueId
         p.status == MatchStatus.AMBIGUOUS && (enabledByIssueId[id] != true || assignedMatches[id].isNullOrBlank())
     }
-    val unmatchedCount = proposals.size - activeMatchesCount - ambiguousCount
+    val unmatchedCount = (proposals.size - activeMatchesCount - ambiguousCount).coerceAtLeast(0)
+    val attentionCount = proposals.size - activeMatchesCount
+
+    val filteredProposals = remember(proposals, activeFilter, enabledByIssueId.toMap(), assignedMatches.toMap()) {
+        when (activeFilter) {
+            LinkPreviewFilter.ALL -> proposals
+            LinkPreviewFilter.MATCHED -> proposals.filter { p ->
+                val id = p.remoteIssue.externalIssueId
+                enabledByIssueId[id] == true && !assignedMatches[id].isNullOrBlank()
+            }
+            LinkPreviewFilter.ATTENTION -> proposals.filter { p ->
+                val id = p.remoteIssue.externalIssueId
+                !(enabledByIssueId[id] == true && !assignedMatches[id].isNullOrBlank())
+            }
+        }
+    }
+
     val multiWarningEntries = remember(proposals) {
         proposals.mapNotNull { p ->
             when {
@@ -122,9 +152,24 @@ fun LinkMatchingPreviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (!headerNote.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = headerNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
                 if (multiWarningEntries.isNotEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -167,6 +212,40 @@ fun LinkMatchingPreviewDialog(
                     }
                 }
 
+                if (proposals.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = activeFilter == LinkPreviewFilter.ALL,
+                            onClick = { activeFilter = LinkPreviewFilter.ALL },
+                            label = { Text(stringResource(R.string.link_filter_all, proposals.size)) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_preview_filter_all")
+                        )
+                        FilterChip(
+                            selected = activeFilter == LinkPreviewFilter.MATCHED,
+                            onClick = { activeFilter = LinkPreviewFilter.MATCHED },
+                            label = { Text(stringResource(R.string.link_filter_matched, activeMatchesCount)) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_preview_filter_matched")
+                        )
+                        FilterChip(
+                            selected = activeFilter == LinkPreviewFilter.ATTENTION,
+                            onClick = { activeFilter = LinkPreviewFilter.ATTENTION },
+                            label = { Text(stringResource(R.string.link_filter_attention, attentionCount)) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("link_preview_filter_attention")
+                        )
+                    }
+                }
+
                 if (showCreateGuideOption) {
                     Row(
                         modifier = Modifier
@@ -190,49 +269,85 @@ fun LinkMatchingPreviewDialog(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(
-                        items = proposals,
-                        key = { idx, p -> "${p.remoteIssue.externalIssueId}:$idx" }
-                    ) { _, proposal ->
-                        val issueId = proposal.remoteIssue.externalIssueId
-                        val currentAssignedUri = assignedMatches[issueId]
-                        val currentAssignedBook = currentAssignedUri?.let { booksByUri[it] }
-                        val isChecked = enabledByIssueId[issueId] == true && currentAssignedBook != null
-
-                        PreviewProposalRow(
-                            proposal = proposal,
-                            isChecked = isChecked,
-                            assignedBook = currentAssignedBook,
-                            availableBooks = availableBooks,
-                            onToggleChecked = { checked ->
-                                if (checked) {
-                                    val fallbackUri = currentAssignedUri
-                                        ?: proposal.candidateBookUris.firstOrNull()
-                                        ?: availableBooks.firstOrNull()?.documentUri
-                                    if (fallbackUri != null) {
-                                        assignedMatches[issueId] = fallbackUri
-                                        enabledByIssueId[issueId] = true
-                                    }
-                                } else {
-                                    enabledByIssueId[issueId] = false
-                                }
-                            },
-                            onSelectBook = { selectedUri ->
-                                if (selectedUri != null) {
-                                    assignedMatches[issueId] = selectedUri
-                                    enabledByIssueId[issueId] = true
-                                } else {
-                                    assignedMatches.remove(issueId)
-                                    enabledByIssueId[issueId] = false
-                                }
-                            }
+                if (filteredProposals.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_preview_empty_filter),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("link_preview_empty_filter")
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(
+                            items = filteredProposals,
+                            key = { idx, p -> "${p.remoteIssue.externalIssueId}:$idx" }
+                        ) { _, proposal ->
+                            val issueId = proposal.remoteIssue.externalIssueId
+                            val currentAssignedUri = assignedMatches[issueId]
+                            val currentAssignedBook = currentAssignedUri?.let { booksByUri[it] }
+                            val isChecked = enabledByIssueId[issueId] == true && currentAssignedBook != null
+
+                            val otherAssignedLabelByUri = remember(
+                                proposal.remoteIssue.externalIssueId,
+                                proposals,
+                                enabledByIssueId.toMap(),
+                                assignedMatches.toMap()
+                            ) {
+                                val map = HashMap<String, String>()
+                                proposals.forEach { other ->
+                                    val otherId = other.remoteIssue.externalIssueId
+                                    if (otherId != issueId && enabledByIssueId[otherId] == true) {
+                                        val otherUri = assignedMatches[otherId]
+                                        if (!otherUri.isNullOrBlank() && otherUri !in map) {
+                                            map[otherUri] = other.remoteIssue.issueNumber.ifBlank { other.remoteIssue.displayTitle }
+                                        }
+                                    }
+                                }
+                                map
+                            }
+
+                            PreviewProposalRow(
+                                proposal = proposal,
+                                isChecked = isChecked,
+                                assignedBook = currentAssignedBook,
+                                availableBooks = availableBooks,
+                                otherAssignedIssueByUri = otherAssignedLabelByUri,
+                                onToggleChecked = { checked ->
+                                    if (checked) {
+                                        val fallbackUri = currentAssignedUri
+                                            ?: proposal.candidateBookUris.firstOrNull()
+                                            ?: availableBooks.firstOrNull()?.documentUri
+                                        if (fallbackUri != null) {
+                                            assignedMatches[issueId] = fallbackUri
+                                            enabledByIssueId[issueId] = true
+                                        }
+                                    } else {
+                                        enabledByIssueId[issueId] = false
+                                    }
+                                },
+                                onSelectBook = { selectedUri ->
+                                    if (selectedUri != null) {
+                                        assignedMatches[issueId] = selectedUri
+                                        enabledByIssueId[issueId] = true
+                                    } else {
+                                        assignedMatches.remove(issueId)
+                                        enabledByIssueId[issueId] = false
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -250,17 +365,39 @@ fun LinkMatchingPreviewDialog(
                     }
                     onConfirm(confirmed, createGuide)
                 },
-                modifier = Modifier.testTag("link_preview_confirm_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("link_preview_confirm_button")
             ) {
-                Text(stringResource(R.string.link_preview_confirm_action))
+                Text(confirmButtonLabel ?: stringResource(R.string.link_preview_confirm_action))
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("link_preview_cancel_button")
-            ) {
-                Text(stringResource(R.string.action_cancel))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onBack != null) {
+                    TextButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("link_preview_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_back))
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("link_preview_cancel_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         }
     )
@@ -272,6 +409,7 @@ private fun PreviewProposalRow(
     isChecked: Boolean,
     assignedBook: ComicBookEntity?,
     availableBooks: List<ComicBookEntity>,
+    otherAssignedIssueByUri: Map<String, String>,
     onToggleChecked: (Boolean) -> Unit,
     onSelectBook: (String?) -> Unit
 ) {
@@ -294,9 +432,12 @@ private fun PreviewProposalRow(
         else -> stringResource(R.string.link_status_unmatched)
     }
 
-    val sortedCandidates = remember(availableBooks, proposal.candidateBookUris) {
+    val sortedCandidates = remember(availableBooks, proposal.candidateBookUris, otherAssignedIssueByUri) {
         val candidateSet = proposal.candidateBookUris.toSet()
-        availableBooks.sortedByDescending { it.documentUri in candidateSet }
+        availableBooks.sortedWith(
+            compareByDescending<ComicBookEntity> { it.documentUri in candidateSet }
+                .thenBy { it.documentUri in otherAssignedIssueByUri }
+        )
     }
 
     Surface(
@@ -408,15 +549,27 @@ private fun PreviewProposalRow(
                         )
                         sortedCandidates.forEach { candidateBook ->
                             val isSelected = isChecked && candidateBook.documentUri == assignedBook?.documentUri
+                            val otherIssue = otherAssignedIssueByUri[candidateBook.documentUri]
                             DropdownMenuItem(
                                 text = {
-                                    Text(
-                                        text = candidateBook.fileName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = candidateBook.fileName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (otherIssue != null) {
+                                            Text(
+                                                text = stringResource(R.string.link_file_already_assigned_other, otherIssue),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colorScheme.tertiary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 },
                                 trailingIcon = if (isSelected) {
                                     { Icon(Icons.Outlined.Check, null, tint = colorScheme.primary) }
@@ -433,3 +586,4 @@ private fun PreviewProposalRow(
         }
     }
 }
+

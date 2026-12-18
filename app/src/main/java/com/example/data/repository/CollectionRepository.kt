@@ -7,6 +7,7 @@ import com.example.data.local.CollectionDao
 import com.example.data.local.EncryptedApiKeyStore
 import com.example.data.local.ImportBatchResult
 import com.example.data.local.ImportableComicDraft
+import com.example.data.local.LocalBookIdentificationDraft
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.remote.CatalogMetadataClient
@@ -122,6 +123,14 @@ class CollectionRepository(
         )
     }
 
+    suspend fun fetchSeriesDetailRaw(series: RemoteSeriesSummary): RemoteSeriesDetailResult {
+        val key = apiKeyStore.readComicVineApiKeyForRequest()
+        return metadataClient.fetchSeriesDetail(
+            series = series,
+            comicVineApiKey = key
+        )
+    }
+
     suspend fun enrichComicVineMetadataIfMissing(
         comicId: Long,
         externalIssueId: String,
@@ -228,6 +237,192 @@ class CollectionRepository(
             guideExternalSeriesId = series.externalId,
             nowMs = System.currentTimeMillis(),
             existingGuideId = existingGuideId
+        )
+    }
+
+    suspend fun identifySingleLocalBook(
+        book: com.example.data.local.ComicBookEntity,
+        series: RemoteSeriesSummary,
+        issue: RemoteIssueItem,
+        createNewGuide: Boolean,
+        existingGuideId: Long? = null,
+        preserveExistingGuide: Boolean = true
+    ): ImportBatchResult {
+        val status = when {
+            book.isFinished() -> CollectionStatus.LEIDO.name
+            book.lastReadAt > 0L && book.currentPage > 0 -> CollectionStatus.LEYENDO.name
+            else -> CollectionStatus.LO_QUIERO.name
+        }
+        val cleanSeriesTitle = issue.seriesTitle.ifBlank { series.title }.trim()
+        val cleanNum = issue.issueNumber.trim()
+        val draft = LocalBookIdentificationDraft(
+            documentUri = book.documentUri,
+            title = issue.displayTitle.ifBlank { cleanSeriesTitle },
+            issueNumber = cleanNum,
+            issueSortOrder = IssueNumberUtils.parseSortKey(cleanNum),
+            publisher = issue.publisher.ifBlank { series.publisher }.trim(),
+            seriesName = cleanSeriesTitle,
+            coverUrl = issue.coverUrl?.takeIf { it.isNotBlank() } ?: series.coverUrl?.takeIf { it.isNotBlank() },
+            releaseDate = issue.releaseDate.trim(),
+            source = issue.source.name,
+            externalSeriesId = issue.externalSeriesId.ifBlank { series.externalId },
+            externalIssueId = issue.externalIssueId,
+            description = issue.description ?: series.description,
+            startYear = series.startYear,
+            status = status
+        )
+        return dao.identifyLocalBooksTransactional(
+            drafts = listOf(draft),
+            createNewGuide = createNewGuide,
+            existingGuideId = existingGuideId,
+            preserveExistingGuides = preserveExistingGuide,
+            guideName = cleanSeriesTitle,
+            guidePublisher = series.publisher,
+            guideSeriesName = cleanSeriesTitle,
+            guideSource = series.source.name,
+            guideExternalSeriesId = series.externalId,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    /**
+     * Applies series-level catalog metadata (cover, title, publisher, year, synopsis) directly to
+     * local ComicBookEntity files—ideal for MangaUpdates volumes/tomos or unnumbered series—without
+     * generating unrequested phantom chapter wishlist rows.
+     */
+    suspend fun applySeriesMetadataToLocalBooks(
+        series: RemoteSeriesSummary,
+        books: List<com.example.data.local.ComicBookEntity>,
+        createNewGuide: Boolean,
+        existingGuideId: Long? = null,
+        preserveExistingGuides: Boolean = true
+    ): ImportBatchResult {
+        if (books.isEmpty()) {
+            return ImportBatchResult(0, 0, null, 0, null)
+        }
+        val parsedByUri = books.associate { book ->
+            book.documentUri to com.example.data.library.SeriesNameParser.parse(book.fileName.ifBlank { book.title })
+        }
+        val sortedBooks = books.sortedWith { a, b ->
+            com.example.data.library.SeriesNameParser.compareIssues(
+                aInfo = parsedByUri.getValue(a.documentUri),
+                aFileName = a.fileName,
+                bInfo = parsedByUri.getValue(b.documentUri),
+                bFileName = b.fileName
+            )
+        }
+        val drafts = sortedBooks.map { book ->
+            val extractedNum = com.example.data.archive.ComicMatchingUtils.extractFirstIssueNumber(
+                book.fileName,
+                book.title
+            ).orEmpty()
+            val status = when {
+                book.isFinished() -> CollectionStatus.LEIDO.name
+                book.lastReadAt > 0L && book.currentPage > 0 -> CollectionStatus.LEYENDO.name
+                else -> CollectionStatus.LO_QUIERO.name
+            }
+            val displayTitle = if (extractedNum.isNotBlank()) {
+                "${series.title} #$extractedNum"
+            } else if (books.size == 1) {
+                series.title
+            } else {
+                book.title.ifBlank { series.title }
+            }
+            val uniqueExtIssueId = if (extractedNum.isNotBlank()) {
+                "vol-$extractedNum"
+            } else {
+                "doc-${book.documentUri.hashCode()}"
+            }
+            LocalBookIdentificationDraft(
+                documentUri = book.documentUri,
+                title = displayTitle,
+                issueNumber = extractedNum,
+                issueSortOrder = IssueNumberUtils.parseSortKey(extractedNum),
+                publisher = series.publisher.trim(),
+                seriesName = series.title.trim(),
+                coverUrl = series.coverUrl?.trim()?.takeIf { it.isNotEmpty() },
+                releaseDate = "",
+                source = series.source.name,
+                externalSeriesId = series.externalId,
+                externalIssueId = uniqueExtIssueId,
+                description = series.description,
+                startYear = series.startYear,
+                status = status
+            )
+        }
+        return dao.identifyLocalBooksTransactional(
+            drafts = drafts,
+            createNewGuide = createNewGuide,
+            existingGuideId = existingGuideId,
+            preserveExistingGuides = preserveExistingGuides,
+            guideName = series.title,
+            guidePublisher = series.publisher,
+            guideSeriesName = series.title,
+            guideSource = series.source.name,
+            guideExternalSeriesId = series.externalId,
+            nowMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun identifyLocalBooksWithMatchedIssues(
+        series: RemoteSeriesSummary,
+        issues: List<RemoteIssueItem>,
+        booksByUri: Map<String, com.example.data.local.ComicBookEntity>,
+        matchesByIssueId: Map<String, String>,
+        createNewGuide: Boolean,
+        existingGuideId: Long? = null,
+        preserveExistingGuides: Boolean = true
+    ): ImportBatchResult {
+        val matchedIssues = issues.filter { matchesByIssueId[it.externalIssueId] != null }
+        if (matchedIssues.isEmpty()) {
+            return ImportBatchResult(0, 0, null, 0, null)
+        }
+        val sorted = matchedIssues.sortedWith { a, b ->
+            IssueNumberUtils.compareIssues(
+                numA = a.issueNumber,
+                dateA = a.releaseDate,
+                titleA = a.displayTitle,
+                numB = b.issueNumber,
+                dateB = b.releaseDate,
+                titleB = b.displayTitle
+            )
+        }
+        val drafts = sorted.mapNotNull { issue ->
+            val docUri = matchesByIssueId[issue.externalIssueId] ?: return@mapNotNull null
+            val book = booksByUri[docUri]
+            val status = when {
+                book?.isFinished() == true -> CollectionStatus.LEIDO.name
+                book != null && book.lastReadAt > 0L && book.currentPage > 0 -> CollectionStatus.LEYENDO.name
+                else -> CollectionStatus.LO_QUIERO.name
+            }
+            LocalBookIdentificationDraft(
+                documentUri = docUri,
+                title = issue.displayTitle,
+                issueNumber = issue.issueNumber.trim(),
+                issueSortOrder = IssueNumberUtils.parseSortKey(issue.issueNumber),
+                publisher = issue.publisher.ifBlank { series.publisher }.trim(),
+                seriesName = issue.seriesTitle.ifBlank { series.title }.trim(),
+                coverUrl = issue.coverUrl?.takeIf { it.isNotBlank() } ?: series.coverUrl?.takeIf { it.isNotBlank() },
+                releaseDate = issue.releaseDate.trim(),
+                source = issue.source.name,
+                externalSeriesId = issue.externalSeriesId.ifBlank { series.externalId },
+                externalIssueId = issue.externalIssueId,
+                description = issue.description ?: series.description,
+                startYear = series.startYear,
+                status = status
+            )
+        }
+        return dao.identifyLocalBooksTransactional(
+            drafts = drafts,
+            createNewGuide = createNewGuide,
+            existingGuideId = existingGuideId,
+            preserveExistingGuides = preserveExistingGuides,
+            guideName = series.title,
+            guidePublisher = series.publisher,
+            guideSeriesName = series.title,
+            guideSource = series.source.name,
+            guideExternalSeriesId = series.externalId,
+            nowMs = System.currentTimeMillis()
         )
     }
 

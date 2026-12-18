@@ -39,6 +39,9 @@ import com.example.model.RemoteIssueItem
 import com.example.model.RemoteSeriesSummary
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import com.example.ui.dialogs.CatalogIdentifyController
+import com.example.ui.dialogs.CatalogIdentifyUiState
+import com.example.ui.dialogs.CatalogMangaUpdatesApplyMode
 import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -967,7 +970,8 @@ data class LibraryLinkUiState(
     val comicVineSearchError: String? = null,
     val comicVineSearchResults: List<com.example.data.remote.ComicVineIssueSearchResult> = emptyList(),
     val pendingComicVineResult: com.example.data.remote.ComicVineIssueSearchResult? = null,
-    val showComicVineGuideChoiceDialog: Boolean = false
+    val showComicVineGuideChoiceDialog: Boolean = false,
+    val catalogIdentifyState: CatalogIdentifyUiState = CatalogIdentifyUiState()
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -978,6 +982,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val appUpdater = AppUpdater(application)
     private val _linkUiState = MutableStateFlow(LibraryLinkUiState())
     val linkUiState: StateFlow<LibraryLinkUiState> = _linkUiState.asStateFlow()
+    private val _catalogIdentifyState = MutableStateFlow(CatalogIdentifyUiState())
 
     private val searchQuery = MutableStateFlow("")
     private val activeFilter = MutableStateFlow(LibraryFilter.ALL)
@@ -1039,7 +1044,25 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         return AppLocaleManager.getString(getApplication(), resId, *args)
     }
 
+    private val catalogIdentifyController = CatalogIdentifyController(
+        context = application,
+        scope = viewModelScope,
+        collectionRepository = collectionRepository,
+        collectionDao = collectionDao,
+        stateFlow = _catalogIdentifyState,
+        onStatusMessage = { msg -> statusMessage.value = msg },
+        onApplied = {
+            selectedBookUris.value = emptySet()
+            selectedSeriesKeys.value = emptySet()
+        }
+    )
+
     init {
+        viewModelScope.launch {
+            _catalogIdentifyState.collect { identifyState ->
+                _linkUiState.update { it.copy(catalogIdentifyState = identifyState) }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             appUpdater.cleanupStaleApks()
         }
@@ -2569,6 +2592,78 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 showComicVineGuideChoiceDialog = false
             )
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Unified Catalog Identification (Comic Vine & MangaUpdates)
+    // -------------------------------------------------------------------------
+
+    fun openLibraryCatalogIdentifyForBooks(books: List<ComicBookEntity>) {
+        catalogIdentifyController.openForBooks(
+            books = books,
+            isSeriesContext = false
+        )
+    }
+
+    fun openLibraryCatalogIdentifyForSeries(series: LibraryDisplayItem.SeriesFolderItem) {
+        catalogIdentifyController.openForBooks(
+            books = series.books,
+            isSeriesContext = true,
+            seriesName = series.displayName,
+            prefillTitle = series.displayName
+        )
+    }
+
+    fun setCatalogSource(source: ExploreSource) {
+        catalogIdentifyController.setSource(source)
+    }
+
+    fun onCatalogTitleQueryChange(query: String) {
+        catalogIdentifyController.onTitleQueryChange(query)
+    }
+
+    fun onCatalogIssueQueryChange(query: String) {
+        catalogIdentifyController.onIssueQueryChange(query)
+    }
+
+    fun searchCatalog() {
+        catalogIdentifyController.search()
+    }
+
+    fun selectCatalogCvIssue(issue: com.example.data.remote.ComicVineIssueSearchResult) {
+        catalogIdentifyController.selectCvIssue(issue)
+    }
+
+    fun selectCatalogSeries(series: RemoteSeriesSummary) {
+        catalogIdentifyController.selectSeries(series)
+    }
+
+    fun chooseCatalogMangaUpdatesMode(mode: CatalogMangaUpdatesApplyMode) {
+        catalogIdentifyController.chooseMangaUpdatesMode(mode)
+    }
+
+    fun onCatalogChapterFilterChange(query: String) {
+        catalogIdentifyController.onChapterFilterQueryChange(query)
+    }
+
+    fun selectCatalogMuChapter(chapter: RemoteIssueItem) {
+        catalogIdentifyController.selectMangaUpdatesChapter(chapter)
+    }
+
+    fun confirmCatalogMatches(matchesByIssueId: Map<String, String>) {
+        catalogIdentifyController.confirmMatches(matchesByIssueId)
+    }
+
+    fun confirmCatalogGuideOption(option: com.example.ui.explore.GuideImportOption) {
+        catalogIdentifyController.confirmGuideOption(option)
+    }
+
+    fun backCatalogIdentifyStep() {
+        catalogIdentifyController.backStep()
+    }
+
+    fun dismissCatalogIdentify() {
+        catalogIdentifyController.dismiss()
     }
 
     fun buildApkInstallIntent(apkPath: String) = appUpdater.createInstallIntent(File(apkPath))

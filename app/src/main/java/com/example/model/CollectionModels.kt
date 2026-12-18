@@ -80,7 +80,8 @@ data class RemoteSeriesSummary(
     val startYear: String,
     val issueCount: Int,
     val coverUrl: String?,
-    val description: String? = null
+    val description: String? = null,
+    val volumeCount: Int = 0
 )
 
 @Immutable
