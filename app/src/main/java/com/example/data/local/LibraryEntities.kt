@@ -186,3 +186,17 @@ data class DetectedPagePanelsEntity(
     fun toNormalizedRects(): List<NormalizedRect> =
         CustomPagePanelsEntity.decodeCustomPanelsJson(panelsJson)
 }
+
+@Entity(
+    tableName = "custom_page_bubbles",
+    primaryKeys = ["documentUri", "pageIndex"]
+)
+data class CustomPageBubblesEntity(
+    val documentUri: String,
+    val pageIndex: Int,
+    val bubblesJson: String,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun toNormalizedRects(): List<NormalizedRect> =
+        CustomPagePanelsEntity.decodeCustomPanelsJson(bubblesJson)
+}

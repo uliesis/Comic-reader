@@ -574,9 +574,9 @@ fun ReaderViewport(
         }
         val activeStepIsOverview = when (readingMode) {
             ReadingMode.PANEL_BY_PANEL, ReadingMode.BUBBLE_ZOOM -> if (useSpreadPanelSteps) {
-                activeSpreadStep?.isFullPageOverview == true
+                activeSpreadStep?.isFullPageOverview != false
             } else {
-                activePanelStep?.isFullPageOverview == true
+                activePanelStep?.isFullPageOverview != false
             }
             ReadingMode.FULL_PAGE, ReadingMode.VERTICAL_SCROLL -> true
         }
@@ -1966,8 +1966,14 @@ fun ReaderViewport(
             }
 
             // Floating enlarged Bubble Zoom pop-out card over stationary comic page
+            val hasResolvedBubbleStep = if (useSpreadPanelSteps) {
+                activeSpreadStep != null && !activeSpreadStep.isFullPageOverview
+            } else {
+                activePanelStep != null && !activePanelStep.isFullPageOverview
+            }
             val isBubbleZoomStepActive = readingMode == ReadingMode.BUBBLE_ZOOM &&
                 !isNormalFullPageMode &&
+                hasResolvedBubbleStep &&
                 !activeStepIsOverview &&
                 !curlActive &&
                 activeFocusRect.width > 0.01f &&

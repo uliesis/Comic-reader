@@ -412,6 +412,7 @@
     <string name="reader_quick_eink">E-Ink</string>
     <string name="reader_quick_keep_awake">Screen On</string>
     <string name="reader_quick_edit_panels">Edit panels on this page</string>
+    <string name="reader_quick_edit_bubbles">Edit bubbles on this page</string>
     <string name="reader_quick_cover_section">Library Cover</string>
     <string name="reader_quick_set_cover">Use page %1$d as cover</string>
     <string name="reader_quick_reset_cover">Reset to page 1</string>
@@ -429,10 +430,15 @@
     <string name="reader_toast_panels_reset">Panels reset to auto-detect</string>
     <string name="reader_toast_panels_saved">Panels saved (%1$d)</string>
     <string name="reader_toast_panels_save_failed">Failed to save panels</string>
+    <string name="reader_toast_bubbles_reset">Bubbles reset to auto-detect</string>
+    <string name="reader_toast_bubbles_saved">Bubbles saved (%1$d)</string>
+    <string name="reader_toast_bubbles_save_failed">Failed to save bubbles</string>
 
     <string name="panel_editor_instructions">Tap to select. Drag the panel or its red handles. Drag empty space to create a panel.</string>
+    <string name="bubble_editor_instructions">Tap to select. Drag the bubble or its red handles. Drag empty space to create a bubble.</string>
     <string name="panel_editor_badge_selected">P.%1$d • %2$d/%3$d</string>
     <string name="panel_editor_badge_count">P.%1$d • %2$d panels</string>
+    <string name="bubble_editor_badge_count">P.%1$d • %2$d bubbles</string>
     <string name="panel_editor_left">Left</string>
     <string name="panel_editor_up">Up</string>
     <string name="panel_editor_down">Down</string>
@@ -443,6 +449,7 @@
     <string name="panel_editor_front">Front</string>
     <string name="panel_editor_redetect">Redetect</string>
     <string name="panel_editor_save">Save panels</string>
+    <string name="bubble_editor_save">Save bubbles</string>
 
     <!-- Collection Screen & Editor -->
     <string name="collection_search_placeholder">Search collection…</string>
@@ -1073,6 +1080,7 @@
     <string name="guides_rename_publisher_empty_error">Publisher name cannot be empty.</string>
     <string name="msg_publisher_renamed">Publisher renamed to \"%1$s\"</string>
     <string name="reader_edit_panels_portrait_only">Rotate device to portrait to edit panels.</string>
+    <string name="reader_edit_bubbles_portrait_only">Rotate device to portrait to edit bubbles.</string>
 
     <!-- Comic Detail: Search on Comic Vine -->
     <string name="detail_search_comic_vine">Search info on Comic Vine</string>
@@ -1369,4 +1377,5 @@
     <string name="reader_translate_idiom_empty">No custom idioms saved for this language pair yet.</string>
     <string name="cd_edit_idiom">Edit idiom</string>
     <string name="cd_delete_idiom">Delete idiom</string>
+    <string name="reader_analyzing_loading">Loading…</string>
 </resources>

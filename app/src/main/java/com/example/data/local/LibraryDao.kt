@@ -184,6 +184,21 @@ interface LibraryDao {
     @Query("DELETE FROM custom_page_panels WHERE documentUri IN (:uris)")
     suspend fun deleteAllCustomPanelsByUris(uris: List<String>)
 
+    @Query("SELECT * FROM custom_page_bubbles WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getCustomPageBubbles(documentUri: String, pageIndex: Int): CustomPageBubblesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomPageBubbles(entity: CustomPageBubblesEntity)
+
+    @Query("DELETE FROM custom_page_bubbles WHERE documentUri = :documentUri AND pageIndex = :pageIndex")
+    suspend fun deleteCustomPageBubbles(documentUri: String, pageIndex: Int)
+
+    @Query("DELETE FROM custom_page_bubbles WHERE documentUri = :documentUri")
+    suspend fun deleteAllCustomBubblesForBook(documentUri: String)
+
+    @Query("DELETE FROM custom_page_bubbles WHERE documentUri IN (:uris)")
+    suspend fun deleteAllCustomBubblesByUris(uris: List<String>)
+
     @Query("SELECT * FROM book_page_index WHERE documentUri = :documentUri LIMIT 1")
     suspend fun getBookPageIndex(documentUri: String): BookPageIndexEntity?
 
@@ -217,6 +232,7 @@ interface LibraryDao {
         uris.chunked(400).forEach { chunk ->
             deleteBooksByUris(chunk)
             deleteAllCustomPanelsByUris(chunk)
+            deleteAllCustomBubblesByUris(chunk)
             deleteBookPageIndexesByUris(chunk)
             deleteAllDetectedPanelsByUris(chunk)
         }

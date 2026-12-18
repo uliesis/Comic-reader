@@ -68,7 +68,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         customPanels: List<NormalizedRect>? = null,
         forceAutoDetect: Boolean = false,
         detectBubbles: Boolean = true,
-        predetectedBubbles: List<NormalizedRect>? = null
+        predetectedBubbles: List<NormalizedRect>? = null,
+        isCustomBubbles: Boolean = false
     ): PageAnalysisResult = withContext(Dispatchers.Default) {
         val direction = comicType.readingDirection
         val origW = bitmap.width.coerceAtLeast(1)
@@ -137,7 +138,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
             panels = detectedPanels,
             rawBubbles = rawBubbles,
-            direction = direction
+            direction = direction,
+            preserveOrder = isCustomBubbles
         )
 
         PageAnalysisResult(
@@ -158,12 +160,14 @@ class PanelAndBubbleDetector(context: Context? = null) {
 
     fun applyBubblesToAnalysis(
         analysis: PageAnalysisResult,
-        rawBubbles: List<NormalizedRect>
+        rawBubbles: List<NormalizedRect>,
+        isCustomBubbles: Boolean = false
     ): PageAnalysisResult {
         val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
             panels = analysis.panels,
             rawBubbles = rawBubbles,
-            direction = analysis.readingDirection
+            direction = analysis.readingDirection,
+            preserveOrder = isCustomBubbles
         )
         return analysis.copy(
             bubbles = orderedBubbles,
@@ -178,7 +182,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         rawRects: List<NormalizedRect>,
         comicType: ComicType,
         isCustom: Boolean,
-        predetectedBubbles: List<NormalizedRect> = emptyList()
+        predetectedBubbles: List<NormalizedRect> = emptyList(),
+        isCustomBubbles: Boolean = false
     ): PageAnalysisResult {
         val direction = comicType.readingDirection
         val orderedRects = if (isCustom) {
@@ -201,7 +206,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         val (orderedBubbles, bubbleSteps) = buildBubbleStepsForPanels(
             panels = detectedPanels,
             rawBubbles = predetectedBubbles,
-            direction = direction
+            direction = direction,
+            preserveOrder = isCustomBubbles
         )
         return PageAnalysisResult(
             pageIndex = pageIndex,
@@ -1140,7 +1146,8 @@ class PanelAndBubbleDetector(context: Context? = null) {
         fun buildBubbleStepsForPanels(
             panels: List<DetectedPanel>,
             rawBubbles: List<NormalizedRect>,
-            direction: ReadingDirection
+            direction: ReadingDirection,
+            preserveOrder: Boolean = false
         ): Pair<List<DetectedBubble>, List<PanelFocusStep>> {
             val fullPage = NormalizedRect(0f, 0f, 1f, 1f)
             val cleaned = rawBubbles
@@ -1159,7 +1166,11 @@ class PanelAndBubbleDetector(context: Context? = null) {
             }
 
             val orderedBubbles = ArrayList<DetectedBubble>(cleaned.size)
-            if (panels.isEmpty()) {
+            if (preserveOrder) {
+                cleaned.forEachIndexed { idx, rect ->
+                    orderedBubbles.add(DetectedBubble(index = idx, bounds = rect, panelIndex = null))
+                }
+            } else if (panels.isEmpty()) {
                 val sortedAll = sortNormalizedRects(cleaned, direction)
                 sortedAll.forEachIndexed { idx, rect ->
                     orderedBubbles.add(DetectedBubble(index = idx, bounds = rect, panelIndex = null))

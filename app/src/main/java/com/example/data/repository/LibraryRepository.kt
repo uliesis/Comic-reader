@@ -18,6 +18,7 @@ import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.AppDatabase
 import com.example.data.local.BookPageIndexEntity
 import com.example.data.local.ComicBookEntity
+import com.example.data.local.CustomPageBubblesEntity
 import com.example.data.local.CustomPagePanelsEntity
 import com.example.data.local.DetectedPagePanelsEntity
 import com.example.data.local.LinkedFolderEntity
@@ -691,6 +692,7 @@ class LibraryRepository(context: Context) {
         collectionDao.handleFileDeletion(book.documentUri, System.currentTimeMillis())
         dao.deleteBook(book.documentUri)
         dao.deleteAllCustomPanelsForBook(book.documentUri)
+        dao.deleteAllCustomBubblesForBook(book.documentUri)
         dao.deleteBookPageIndex(book.documentUri)
         dao.deleteAllDetectedPanelsForBook(book.documentUri)
     }
@@ -898,6 +900,38 @@ class LibraryRepository(context: Context) {
         if (documentUri.isBlank()) return
         withContext(Dispatchers.IO) {
             dao.deleteCustomPagePanels(documentUri, pageIndex)
+        }
+    }
+
+    suspend fun getCustomPageBubbles(documentUri: String, pageIndex: Int): List<NormalizedRect>? {
+        if (documentUri.isBlank()) return null
+        val entity = withContext(Dispatchers.IO) { dao.getCustomPageBubbles(documentUri, pageIndex) } ?: return null
+        return entity.toNormalizedRects()
+    }
+
+    suspend fun saveCustomPageBubbles(
+        documentUri: String,
+        pageIndex: Int,
+        bubbles: List<NormalizedRect>
+    ) {
+        if (documentUri.isBlank()) return
+        val json = CustomPagePanelsEntity.encodeCustomPanelsJson(bubbles)
+        withContext(Dispatchers.IO) {
+            dao.upsertCustomPageBubbles(
+                CustomPageBubblesEntity(
+                    documentUri = documentUri,
+                    pageIndex = pageIndex,
+                    bubblesJson = json,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun clearCustomPageBubbles(documentUri: String, pageIndex: Int) {
+        if (documentUri.isBlank()) return
+        withContext(Dispatchers.IO) {
+            dao.deleteCustomPageBubbles(documentUri, pageIndex)
         }
     }
 

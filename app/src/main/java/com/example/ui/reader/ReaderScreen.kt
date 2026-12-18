@@ -410,6 +410,7 @@ fun ReaderScreen(
                     panels = state.editablePanels,
                     selectedPanelIndex = state.selectedEditPanelIndex,
                     isRedetecting = state.isRedetectingPanels,
+                    isEditingBubbles = state.isEditingBubbles || state.readingMode == ReadingMode.BUBBLE_ZOOM,
                     onSelectPanel = onSelectEditPanel,
                     onUpdatePanel = onUpdateEditPanel,
                     onAddPanel = onAddEditPanel,
@@ -522,6 +523,43 @@ fun ReaderScreen(
             }
         }
 
+        val showGuidedAnalysisLoading = state.isAnalyzing &&
+            (state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) &&
+            !state.isEditingPanels &&
+            !state.isFullPagePeek &&
+            bmp != null && !bmp.isRecycled
+
+        if (showGuidedAnalysisLoading) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.surface.copy(alpha = 0.94f),
+                contentColor = colorScheme.onSurface,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                shadowElevation = if (state.eInkMode) 0.dp else 6.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .testTag("reader_analyzing_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.reader_analyzing_loading),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
         // Direction / Mode confirmation pill
         AnimatedVisibility(
             visible = state.directionToastMessage != null,
@@ -607,10 +645,16 @@ fun ReaderScreen(
                             )
                         }
 
-                        // Edit Panels icon (available in Panel-by-Panel & Bubble Zoom modes; portrait orientation only)
+                        // Edit Panels / Edit Bubbles icon (same pencil icon, adapts to active guided mode; portrait only)
                         if ((state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) &&
                             bmp != null && !bmp.isRecycled
                         ) {
+                            val isBubbleMode = state.readingMode == ReadingMode.BUBBLE_ZOOM
+                            val hasCustomOnPage = if (isBubbleMode) {
+                                state.hasCustomBubblesOnPage
+                            } else {
+                                state.hasCustomPanelsOnPage
+                            }
                             IconButton(
                                 onClick = {
                                     if (isLandscape) {
@@ -624,8 +668,11 @@ fun ReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
-                                    contentDescription = stringResource(R.string.reader_quick_edit_panels),
-                                    tint = if (state.hasCustomPanelsOnPage) colorScheme.primary else colorScheme.onSurface
+                                    contentDescription = stringResource(
+                                        if (isBubbleMode) R.string.reader_quick_edit_bubbles
+                                        else R.string.reader_quick_edit_panels
+                                    ),
+                                    tint = if (hasCustomOnPage) colorScheme.primary else colorScheme.onSurface
                                 )
                             }
                         }
@@ -936,7 +983,13 @@ fun ReaderScreen(
                     .testTag("reader_portrait_only_notice")
             ) {
                 Text(
-                    text = stringResource(R.string.reader_edit_panels_portrait_only),
+                    text = stringResource(
+                        if (state.readingMode == ReadingMode.BUBBLE_ZOOM) {
+                            R.string.reader_edit_bubbles_portrait_only
+                        } else {
+                            R.string.reader_edit_panels_portrait_only
+                        }
+                    ),
                     style = MaterialTheme.typography.labelLarge,
                     color = colorScheme.inverseOnSurface,
                     textAlign = TextAlign.Center,

@@ -682,4 +682,264 @@ class BubbleZoomTest {
         assertEquals(1.5f, computeBubbleZoomScale(1.5f, 220f, 150f, 368f, 464f), 0.001f)
         assertEquals(368f / 220f, computeBubbleZoomScale(3.0f, 220f, 150f, 368f, 464f), 0.001f)
     }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-port")
+    fun `analyzing state shows loading pill in bubble zoom and panel mode without false bubble popout`() {
+        AppLocaleManager.setLanguage(AppLanguage.SPANISH)
+        val bmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        var mode by mutableStateOf(ReadingMode.BUBBLE_ZOOM)
+        var analyzing by mutableStateOf(true)
+
+        composeRule.setContent {
+            val state = ReaderUiState(
+                documentUri = "content://test/analyzing.cbz",
+                title = "Analyzing Issue",
+                readingMode = mode,
+                comicType = ComicType.COMIC,
+                pageCount = 4,
+                currentPage = 0,
+                currentStepIndex = 0,
+                totalStepsOnPage = 1,
+                bitmap = bmp,
+                analysis = null,
+                isLoading = false,
+                isAnalyzing = analyzing,
+                panelTransitionAnimated = false
+            )
+            PanelFlowTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.SPANISH) {
+                    ProvideAppLocale {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ReaderScreen(
+                                state = state,
+                                onBack = {},
+                                onStepNext = {},
+                                onStepPrev = {},
+                                onJumpToPage = {},
+                                onReadingModeChange = {},
+                                onComicTypeChange = {},
+                                onToggleFullPagePeek = {},
+                                onTogglePanelGuides = {},
+                                onToggleDimOutside = {},
+                                onToggleAutoRotateWidePanels = {},
+                                onPanelSwipeActionChange = {},
+                                onDoubleTapZoomChange = {},
+                                onPageTurnAnimationChange = {},
+                                onPanelTransitionAnimatedChange = {},
+                                onGetCachedPageThumbnail = { null },
+                                onLoadPageThumbnail = { null },
+                                onToggleGuidedMode = {},
+                                onClearDirectionToast = {},
+                                onEnterPanelEditMode = {},
+                                onClosePanelEditMode = {},
+                                onSelectEditPanel = {},
+                                onUpdateEditPanel = { _, _ -> },
+                                onAddEditPanel = {},
+                                onNudgeEditPanel = { _, _ -> },
+                                onScaleEditPanel = {},
+                                onMoveEditPanelOrder = {},
+                                onDeleteEditPanel = {},
+                                onRedetectEditPanels = {},
+                                onSaveEditedPanels = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // In Bubble Zoom with analysis == null & isAnalyzing == true:
+        // Loading pill is shown AND NO false full-page bubble overlay pops out!
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reader_analyzing_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Cargando…").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("reader_bubble_zoom_overlay").assertCountEquals(0)
+
+        // In Panel by Panel with isAnalyzing == true: loading pill is also shown
+        composeRule.runOnUiThread { mode = ReadingMode.PANEL_BY_PANEL }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reader_analyzing_pill").assertIsDisplayed()
+
+        // Once analysis completes (isAnalyzing == false): loading pill disappears
+        composeRule.runOnUiThread { analyzing = false }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("reader_analyzing_pill").assertCountEquals(0)
+    }
+
+    @Test
+    fun `custom bubble order is preserved and empty custom bubble list produces overview only`() {
+        val leftPanel = DetectedPanel(0, NormalizedRect(0.05f, 0.05f, 0.48f, 0.90f))
+        val rightPanel = DetectedPanel(1, NormalizedRect(0.52f, 0.05f, 0.95f, 0.90f))
+
+        val bRightBottom = NormalizedRect(0.60f, 0.65f, 0.86f, 0.80f)
+        val bLeftTop = NormalizedRect(0.12f, 0.14f, 0.36f, 0.28f)
+        val bLeftBottom = NormalizedRect(0.12f, 0.60f, 0.36f, 0.74f)
+
+        val customOrder = listOf(bRightBottom, bLeftBottom, bLeftTop)
+        val (orderedCustom, stepsCustom) = PanelAndBubbleDetector.buildBubbleStepsForPanels(
+            panels = listOf(leftPanel, rightPanel),
+            rawBubbles = customOrder,
+            direction = ReadingDirection.LEFT_TO_RIGHT,
+            preserveOrder = true
+        )
+
+        // Exact user-defined order is preserved without re-sorting
+        assertEquals(3, orderedCustom.size)
+        assertEquals(bRightBottom, orderedCustom[0].bounds)
+        assertEquals(bLeftBottom, orderedCustom[1].bounds)
+        assertEquals(bLeftTop, orderedCustom[2].bounds)
+        assertEquals(5, stepsCustom.size)
+        assertTrue(stepsCustom.first().isFullPageOverview)
+        assertEquals(0, stepsCustom[1].panelIndex)
+        assertEquals(1, stepsCustom[2].panelIndex)
+        assertEquals(2, stepsCustom[3].panelIndex)
+        assertTrue(stepsCustom.last().isFullPageOverview)
+
+        // Saving 0 custom bubbles keeps only the clean full-page overview step
+        val (emptyBubbles, emptySteps) = PanelAndBubbleDetector.buildBubbleStepsForPanels(
+            panels = listOf(leftPanel, rightPanel),
+            rawBubbles = emptyList(),
+            direction = ReadingDirection.LEFT_TO_RIGHT,
+            preserveOrder = true
+        )
+        assertTrue(emptyBubbles.isEmpty())
+        assertEquals(1, emptySteps.size)
+        assertTrue(emptySteps.first().isFullPageOverview)
+
+        // CustomPageBubblesEntity round-trip serialization
+        val encoded = com.example.data.local.CustomPagePanelsEntity.encodeCustomPanelsJson(customOrder)
+        val entity = com.example.data.local.CustomPageBubblesEntity(
+            documentUri = "content://test/comic.cbz",
+            pageIndex = 2,
+            bubblesJson = encoded,
+            updatedAt = 1234L
+        )
+        assertEquals(customOrder, entity.toNormalizedRects())
+        val emptyEntity = entity.copy(bubblesJson = com.example.data.local.CustomPagePanelsEntity.encodeCustomPanelsJson(emptyList()))
+        assertTrue(emptyEntity.toNormalizedRects().isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-port")
+    fun `pencil icon opens bubble editor in bubble zoom mode and panel editor in panel mode`() {
+        AppLocaleManager.setLanguage(AppLanguage.ENGLISH)
+        val bmp = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
+        val panel = DetectedPanel(0, NormalizedRect(0.05f, 0.05f, 0.95f, 0.95f))
+        val bubble = NormalizedRect(0.18f, 0.16f, 0.52f, 0.30f)
+        val (orderedBubbles, bubbleSteps) = PanelAndBubbleDetector.buildBubbleStepsForPanels(
+            panels = listOf(panel),
+            rawBubbles = listOf(bubble),
+            direction = ReadingDirection.LEFT_TO_RIGHT
+        )
+
+        var mode by mutableStateOf(ReadingMode.BUBBLE_ZOOM)
+        var editing by mutableStateOf(false)
+        var editingBubbles by mutableStateOf(false)
+        var editableRects by mutableStateOf<List<NormalizedRect>>(emptyList())
+
+        composeRule.setContent {
+            val state = ReaderUiState(
+                documentUri = "content://test/editor_switch.cbz",
+                title = "Editor Switch Issue",
+                readingMode = mode,
+                comicType = ComicType.COMIC,
+                pageCount = 3,
+                currentPage = 0,
+                currentStepIndex = 0,
+                totalStepsOnPage = bubbleSteps.size,
+                bitmap = bmp,
+                isLoading = false,
+                panelTransitionAnimated = false,
+                isEditingPanels = editing,
+                isEditingBubbles = editingBubbles,
+                editablePanels = editableRects,
+                selectedEditPanelIndex = if (editableRects.isNotEmpty()) 0 else -1,
+                analysis = PageAnalysisResult(
+                    pageIndex = 0,
+                    imageWidth = 400,
+                    imageHeight = 800,
+                    panels = listOf(panel),
+                    panelSteps = listOf(
+                        PanelFocusStep(0, null, NormalizedRect(0f, 0f, 1f, 1f), true),
+                        PanelFocusStep(1, 0, panel.bounds, false),
+                        PanelFocusStep(2, null, NormalizedRect(0f, 0f, 1f, 1f), true)
+                    ),
+                    readingDirection = ReadingDirection.LEFT_TO_RIGHT,
+                    bubbles = orderedBubbles,
+                    bubbleSteps = bubbleSteps
+                )
+            )
+            PanelFlowTheme {
+                CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ENGLISH) {
+                    ProvideAppLocale {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ReaderScreen(
+                                state = state,
+                                onBack = {},
+                                onStepNext = {},
+                                onStepPrev = {},
+                                onJumpToPage = {},
+                                onReadingModeChange = {},
+                                onComicTypeChange = {},
+                                onToggleFullPagePeek = {},
+                                onTogglePanelGuides = {},
+                                onToggleDimOutside = {},
+                                onToggleAutoRotateWidePanels = {},
+                                onPanelSwipeActionChange = {},
+                                onDoubleTapZoomChange = {},
+                                onPageTurnAnimationChange = {},
+                                onPanelTransitionAnimatedChange = {},
+                                onGetCachedPageThumbnail = { null },
+                                onLoadPageThumbnail = { null },
+                                onToggleGuidedMode = {},
+                                onClearDirectionToast = {},
+                                onEnterPanelEditMode = {
+                                    editing = true
+                                    editingBubbles = mode == ReadingMode.BUBBLE_ZOOM
+                                    editableRects = if (editingBubbles) listOf(bubble) else listOf(panel.bounds)
+                                },
+                                onClosePanelEditMode = {
+                                    editing = false
+                                    editingBubbles = false
+                                    editableRects = emptyList()
+                                },
+                                onSelectEditPanel = {},
+                                onUpdateEditPanel = { _, _ -> },
+                                onAddEditPanel = {},
+                                onNudgeEditPanel = { _, _ -> },
+                                onScaleEditPanel = {},
+                                onMoveEditPanelOrder = {},
+                                onDeleteEditPanel = {},
+                                onRedetectEditPanels = {},
+                                onSaveEditedPanels = { editing = false }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. In BUBBLE_ZOOM mode -> same pencil button opens Bubble Editor
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("enter_panel_edit_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save bubbles").assertIsDisplayed()
+
+        // Close Bubble Editor (closing hides HUD automatically to resume reading)
+        composeRule.onNodeWithTag("panel_editor_close_button").performClick()
+        composeRule.waitForIdle()
+
+        // 2. Switch to PANEL_BY_PANEL mode, tap center to show HUD, and verify same pencil button opens Panel Editor
+        composeRule.runOnUiThread { mode = ReadingMode.PANEL_BY_PANEL }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reader_page_canvas").performTouchInput {
+            click(Offset(width * 0.50f, height * 0.50f))
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("enter_panel_edit_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save panels").assertIsDisplayed()
+    }
 }

@@ -109,6 +109,7 @@ private sealed interface EditorDragSession {
 
 private val EditorHandleRed = Color(0xFFE53935)
 private val EditorPanelBlue = Color(0xFF4FC3F7)
+private val EditorBubbleTeal = Color(0xFF26A69A)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -118,6 +119,7 @@ fun PanelEditorView(
     panels: List<NormalizedRect>,
     selectedPanelIndex: Int,
     isRedetecting: Boolean,
+    isEditingBubbles: Boolean = false,
     onSelectPanel: (Int) -> Unit,
     onUpdatePanel: (Int, NormalizedRect) -> Unit,
     onAddPanel: (NormalizedRect) -> Unit,
@@ -157,7 +159,10 @@ fun PanelEditorView(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = stringResource(R.string.panel_editor_instructions),
+                text = stringResource(
+                    if (isEditingBubbles) R.string.bubble_editor_instructions
+                    else R.string.panel_editor_instructions
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
@@ -172,7 +177,12 @@ fun PanelEditorView(
                 val badgeText = if (hasSelection) {
                     stringResource(R.string.panel_editor_badge_selected, currentPage + 1, selectedPanelIndex + 1, panels.size)
                 } else {
-                    stringResource(R.string.panel_editor_badge_count, currentPage + 1, panels.size)
+                    stringResource(
+                        if (isEditingBubbles) R.string.bubble_editor_badge_count
+                        else R.string.panel_editor_badge_count,
+                        currentPage + 1,
+                        panels.size
+                    )
                 }
                 Text(
                     text = badgeText,
@@ -208,12 +218,12 @@ fun PanelEditorView(
             val latestOnAddPanel by rememberUpdatedState(onAddPanel)
 
             val handleHitRadiusPx = with(density) { 26.dp.toPx() }
-            val minNormSize = 0.045f
+            val minNormSize = if (isEditingBubbles) 0.025f else 0.045f
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(boxW, boxH, fittedW, fittedH, baseLeft, baseTop) {
+                    .pointerInput(boxW, boxH, fittedW, fittedH, baseLeft, baseTop, isEditingBubbles) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downPos = down.position
@@ -442,9 +452,10 @@ fun PanelEditorView(
                         val pW = (rect.width * fittedW).coerceAtLeast(4f)
                         val pH = (rect.height * fittedH).coerceAtLeast(4f)
 
-                        val borderColor = if (isSelected) EditorHandleRed else EditorPanelBlue
-                        val fillAlpha = if (isSelected) 0.14f else 0.08f
-                        val cornerPx = 4.dp.toPx()
+                        val unselectedBorderColor = if (isEditingBubbles) EditorBubbleTeal else EditorPanelBlue
+                        val borderColor = if (isSelected) EditorHandleRed else unselectedBorderColor
+                        val fillAlpha = if (isSelected) 0.14f else 0.10f
+                        val cornerPx = if (isEditingBubbles) 10.dp.toPx() else 4.dp.toPx()
 
                         drawRoundRect(
                             color = borderColor.copy(alpha = fillAlpha),
@@ -715,7 +726,10 @@ fun PanelEditorView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.panel_editor_save),
+                        text = stringResource(
+                            if (isEditingBubbles) R.string.bubble_editor_save
+                            else R.string.panel_editor_save
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

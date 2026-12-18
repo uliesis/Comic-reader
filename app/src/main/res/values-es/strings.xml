@@ -412,6 +412,7 @@
     <string name="reader_quick_eink">Tinta elect.</string>
     <string name="reader_quick_keep_awake">Pantalla</string>
     <string name="reader_quick_edit_panels">Editar viñetas de esta página</string>
+    <string name="reader_quick_edit_bubbles">Editar burbujas de esta página</string>
     <string name="reader_quick_cover_section">Portada en biblioteca</string>
     <string name="reader_quick_set_cover">Usar página %1$d como portada</string>
     <string name="reader_quick_reset_cover">Restaurar página 1</string>
@@ -429,10 +430,15 @@
     <string name="reader_toast_panels_reset">Viñetas restablecidas a detección automática</string>
     <string name="reader_toast_panels_saved">Viñetas guardadas (%1$d)</string>
     <string name="reader_toast_panels_save_failed">No se pudieron guardar las viñetas</string>
+    <string name="reader_toast_bubbles_reset">Burbujas restablecidas a detección automática</string>
+    <string name="reader_toast_bubbles_saved">Burbujas guardadas (%1$d)</string>
+    <string name="reader_toast_bubbles_save_failed">No se pudieron guardar las burbujas</string>
 
     <string name="panel_editor_instructions">Toca para seleccionar. Arrastra la viñeta o sus puntos rojos. Arrastra en un espacio vacío para crear una viñeta.</string>
+    <string name="bubble_editor_instructions">Toca para seleccionar. Arrastra la burbuja o sus puntos rojos. Arrastra en un espacio vacío para crear una burbuja.</string>
     <string name="panel_editor_badge_selected">P.%1$d • %2$d/%3$d</string>
     <string name="panel_editor_badge_count">P.%1$d • %2$d viñetas</string>
+    <string name="bubble_editor_badge_count">P.%1$d • %2$d burbujas</string>
     <string name="panel_editor_left">Izq.</string>
     <string name="panel_editor_up">Arriba</string>
     <string name="panel_editor_down">Abajo</string>
@@ -443,6 +449,7 @@
     <string name="panel_editor_front">Frente</string>
     <string name="panel_editor_redetect">Redetectar</string>
     <string name="panel_editor_save">Guardar viñetas</string>
+    <string name="bubble_editor_save">Guardar burbujas</string>
 
     <!-- Pantalla Colección y Editor -->
     <string name="collection_search_placeholder">Buscar en colección…</string>
@@ -1073,6 +1080,7 @@
     <string name="guides_rename_publisher_empty_error">El nombre de la editorial no puede estar vacío.</string>
     <string name="msg_publisher_renamed">Editorial renombrada a \"%1$s\"</string>
     <string name="reader_edit_panels_portrait_only">Gira el dispositivo a vertical para editar las viñetas.</string>
+    <string name="reader_edit_bubbles_portrait_only">Gira el dispositivo a vertical para editar las burbujas.</string>
 
     <!-- Detalle del cómic: Buscar en Comic Vine -->
     <string name="detail_search_comic_vine">Buscar información en Comic Vine</string>
@@ -1369,4 +1377,5 @@
     <string name="reader_translate_idiom_empty">Aún no has guardado modismos para este par de idiomas.</string>
     <string name="cd_edit_idiom">Editar modismo</string>
     <string name="cd_delete_idiom">Eliminar modismo</string>
+    <string name="reader_analyzing_loading">Cargando…</string>
 </resources>

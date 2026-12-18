@@ -94,11 +94,13 @@ data class ReaderUiState(
     val isFullPagePeek: Boolean = false,
     val directionToastMessage: String? = null,
     val isEditingPanels: Boolean = false,
+    val isEditingBubbles: Boolean = false,
     val editablePanels: List<NormalizedRect> = emptyList(),
     val selectedEditPanelIndex: Int = -1,
     val hasPendingRedetectClear: Boolean = false,
     val isRedetectingPanels: Boolean = false,
     val hasCustomPanelsOnPage: Boolean = false,
+    val hasCustomBubblesOnPage: Boolean = false,
     val hasCustomCover: Boolean = false,
     val scanPreset: ScanPreset = ScanPreset.ORIGINAL,
     val scanContrast: Float = ScanEnhancementUtils.DEFAULT_CONTRAST,
@@ -184,6 +186,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val widePageIndices = mutableSetOf<Int>()
     private val spreadAnalysisCache = mutableMapOf<Int, PageAnalysisResult>()
     private val rawBubbleCache = mutableMapOf<Int, List<NormalizedRect>>()
+    private val customBubblePages = mutableSetOf<Int>()
     private var spreadSyncJob: Job? = null
     private var endOfComicJob: Job? = null
 
@@ -610,9 +613,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
         if (cachedAnalysis != null) {
             if (wantBubbles && !rawBubbleCache.containsKey(pageIndex) && bmp != null && !bmp.isRecycled) {
-                val raw = runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList())
-                rawBubbleCache[pageIndex] = raw
-                val updated = detector.applyBubblesToAnalysis(cachedAnalysis, raw)
+                val (bubbles, isCustomBubbles) = resolveBubblesForPage(session.documentUri, pageIndex, bmp, wantBubbles = true)
+                val updated = detector.applyBubblesToAnalysis(cachedAnalysis, bubbles, isCustomBubbles = isCustomBubbles)
                 spreadAnalysisCache[pageIndex] = updated
                 return updated
             }
@@ -622,17 +624,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (bmp == null) return null
 
         val custom = repository.getCustomPagePanels(session.documentUri, pageIndex)
-        val cachedBubbles = rawBubbleCache[pageIndex]
+        val (resolvedBubbles, isCustomBubbles) = resolveBubblesForPage(session.documentUri, pageIndex, bmp, wantBubbles = wantBubbles)
         val result = if (!custom.isNullOrEmpty()) {
-            val bubbles = cachedBubbles ?: if (wantBubbles) {
-                runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList()).also {
-                    rawBubbleCache[pageIndex] = it
-                }
-            } else {
-                emptyList()
-            }
             withContext(Dispatchers.Default) {
-                detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, custom, comicType, isCustom = true, predetectedBubbles = bubbles)
+                detector.buildAnalysisFromRects(
+                    pageIndex,
+                    bmp.width,
+                    bmp.height,
+                    custom,
+                    comicType,
+                    isCustom = true,
+                    predetectedBubbles = resolvedBubbles,
+                    isCustomBubbles = isCustomBubbles
+                )
             }
         } else {
             val cached = repository.getCachedDetectedPanels(
@@ -642,15 +646,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 pageIndex
             )
             if (!cached.isNullOrEmpty()) {
-                val bubbles = cachedBubbles ?: if (wantBubbles) {
-                    runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList()).also {
-                        rawBubbleCache[pageIndex] = it
-                    }
-                } else {
-                    emptyList()
-                }
                 withContext(Dispatchers.Default) {
-                    detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, cached, comicType, isCustom = false, predetectedBubbles = bubbles)
+                    detector.buildAnalysisFromRects(
+                        pageIndex,
+                        bmp.width,
+                        bmp.height,
+                        cached,
+                        comicType,
+                        isCustom = false,
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
+                    )
                 }
             } else {
                 try {
@@ -659,12 +665,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageIndex = pageIndex,
                         comicType = comicType,
                         customPanels = null,
-                        detectBubbles = wantBubbles && cachedBubbles == null,
-                        predetectedBubbles = cachedBubbles
+                        detectBubbles = false,
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
                     ).also { detected ->
-                        if (wantBubbles && cachedBubbles == null) {
-                            rawBubbleCache[pageIndex] = detected.bubbles.map { it.bounds }
-                        }
                         repository.saveCachedDetectedPanels(
                             session.documentUri,
                             session.fileSizeBytes,
@@ -676,12 +680,47 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    detector.buildAnalysisFromRects(pageIndex, bmp.width, bmp.height, emptyList(), comicType, isCustom = false)
+                    detector.buildAnalysisFromRects(
+                        pageIndex,
+                        bmp.width,
+                        bmp.height,
+                        emptyList(),
+                        comicType,
+                        isCustom = false,
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
+                    )
                 }
             }
         }
         spreadAnalysisCache[pageIndex] = result
         return result
+    }
+
+    private suspend fun resolveBubblesForPage(
+        documentUri: String,
+        pageIndex: Int,
+        bitmap: Bitmap,
+        wantBubbles: Boolean
+    ): Pair<List<NormalizedRect>, Boolean> {
+        rawBubbleCache[pageIndex]?.let { cached ->
+            return cached to (pageIndex in customBubblePages)
+        }
+        if (documentUri.isNotBlank()) {
+            val customBubbles = repository.getCustomPageBubbles(documentUri, pageIndex)
+            if (customBubbles != null) {
+                rawBubbleCache[pageIndex] = customBubbles
+                customBubblePages.add(pageIndex)
+                return customBubbles to true
+            }
+        }
+        if (!wantBubbles) {
+            return emptyList<NormalizedRect>() to false
+        }
+        val detected = runCatching { detector.detectBubbles(bitmap) }.getOrDefault(emptyList())
+        rawBubbleCache[pageIndex] = detected
+        customBubblePages.remove(pageIndex)
+        return detected to false
     }
 
     fun requestHighResForZoom(pageIndex: Int) {
@@ -768,6 +807,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 widePageIndices.clear()
                 spreadAnalysisCache.clear()
                 rawBubbleCache.clear()
+                customBubblePages.clear()
                 pageOcrCache.clear()
                 translatedOverlayCache.clear()
                 translationDetectJob?.cancel()
@@ -958,11 +998,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         isAnalyzing = false,
                         isFullPagePeek = false,
                         isEditingPanels = false,
+                        isEditingBubbles = false,
                         editablePanels = emptyList(),
                         selectedEditPanelIndex = -1,
                         hasPendingRedetectClear = false,
                         isRedetectingPanels = false,
                         hasCustomPanelsOnPage = false,
+                        hasCustomBubblesOnPage = false,
                         errorMessage = null,
                         endOfComicCard = EndOfComicCardState(),
                         isTwoPageSpreadActive = false,
@@ -1076,11 +1118,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             isAnalyzing = false,
                             isFullPagePeek = false,
                             isEditingPanels = false,
+                            isEditingBubbles = false,
                             editablePanels = emptyList(),
                             selectedEditPanelIndex = -1,
                             hasPendingRedetectClear = false,
                             isRedetectingPanels = false,
                             hasCustomPanelsOnPage = false,
+                            hasCustomBubblesOnPage = false,
                             errorMessage = null,
                             endOfComicCard = EndOfComicCardState(),
                             isTwoPageSpreadActive = true,
@@ -1112,11 +1156,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             isAnalyzing = false,
                             isFullPagePeek = false,
                             isEditingPanels = false,
+                            isEditingBubbles = false,
                             editablePanels = emptyList(),
                             selectedEditPanelIndex = -1,
                             hasPendingRedetectClear = false,
                             isRedetectingPanels = false,
                             hasCustomPanelsOnPage = false,
+                            hasCustomBubblesOnPage = false,
                             errorMessage = null,
                             endOfComicCard = EndOfComicCardState(),
                             isTwoPageSpreadActive = false,
@@ -1152,14 +1198,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         currentStepIndex = 0,
                         totalStepsOnPage = 1,
                         isLoading = false,
-                        isAnalyzing = false,
+                        isAnalyzing = true,
                         isFullPagePeek = false,
                         isEditingPanels = false,
+                        isEditingBubbles = false,
                         editablePanels = emptyList(),
                         selectedEditPanelIndex = -1,
                         hasPendingRedetectClear = false,
                         isRedetectingPanels = false,
                         hasCustomPanelsOnPage = false,
+                        hasCustomBubblesOnPage = false,
                         errorMessage = null,
                         endOfComicCard = EndOfComicCardState()
                     )
@@ -1202,16 +1250,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isAnalyzing = true) }
 
         val wantBubbles = _uiState.value.readingMode == ReadingMode.BUBBLE_ZOOM
-        val cachedBubbles = rawBubbleCache[pageIndex]
+        val (resolvedBubbles, isCustomBubbles) = resolveBubblesForPage(
+            documentUri = session.documentUri,
+            pageIndex = pageIndex,
+            bitmap = bitmap,
+            wantBubbles = wantBubbles
+        )
         val customPanels = repository.getCustomPagePanels(session.documentUri, pageIndex)
         val analysis = if (!customPanels.isNullOrEmpty()) {
-            val bubbles = cachedBubbles ?: if (wantBubbles) {
-                runCatching { detector.detectBubbles(bitmap) }.getOrDefault(emptyList()).also {
-                    rawBubbleCache[pageIndex] = it
-                }
-            } else {
-                emptyList()
-            }
             withContext(Dispatchers.Default) {
                 detector.buildAnalysisFromRects(
                     pageIndex = pageIndex,
@@ -1220,7 +1266,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     rawRects = customPanels,
                     comicType = comicType,
                     isCustom = true,
-                    predetectedBubbles = bubbles
+                    predetectedBubbles = resolvedBubbles,
+                    isCustomBubbles = isCustomBubbles
                 )
             }
         } else {
@@ -1231,13 +1278,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 pageIndex = pageIndex
             )
             if (!cachedDetected.isNullOrEmpty()) {
-                val bubbles = cachedBubbles ?: if (wantBubbles) {
-                    runCatching { detector.detectBubbles(bitmap) }.getOrDefault(emptyList()).also {
-                        rawBubbleCache[pageIndex] = it
-                    }
-                } else {
-                    emptyList()
-                }
                 withContext(Dispatchers.Default) {
                     detector.buildAnalysisFromRects(
                         pageIndex = pageIndex,
@@ -1246,7 +1286,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         rawRects = cachedDetected,
                         comicType = comicType,
                         isCustom = false,
-                        predetectedBubbles = bubbles
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
                     )
                 }
             } else {
@@ -1256,8 +1297,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         pageIndex = pageIndex,
                         comicType = comicType,
                         customPanels = null,
-                        detectBubbles = wantBubbles && cachedBubbles == null,
-                        predetectedBubbles = cachedBubbles
+                        detectBubbles = false,
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -1268,11 +1310,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         imageHeight = bitmap.height,
                         rawRects = emptyList(),
                         comicType = comicType,
-                        isCustom = false
+                        isCustom = false,
+                        predetectedBubbles = resolvedBubbles,
+                        isCustomBubbles = isCustomBubbles
                     )
-                }
-                if (wantBubbles && cachedBubbles == null) {
-                    rawBubbleCache[pageIndex] = detected.bubbles.map { it.bounds }
                 }
                 repository.saveCachedDetectedPanels(
                     documentUri = session.documentUri,
@@ -1305,6 +1346,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 currentStepIndex = resolvedStep,
                 totalStepsOnPage = totalSteps,
                 hasCustomPanelsOnPage = !customPanels.isNullOrEmpty(),
+                hasCustomBubblesOnPage = isCustomBubbles,
                 isAnalyzing = false
             )
         }
@@ -1747,6 +1789,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             spreadSyncJob?.cancel()
         }
 
+        val session = activeSession
+        val bmp = state.bitmap
+        val willRunAnalysisNow = previousMode != ReadingMode.VERTICAL_SCROLL &&
+            targetMode.isGuidedStepMode() &&
+            session != null &&
+            bmp != null &&
+            !bmp.isRecycled &&
+            (analysis == null || (targetMode == ReadingMode.BUBBLE_ZOOM && !rawBubbleCache.containsKey(state.currentPage)))
+
         _uiState.update {
             it.copy(
                 readingMode = targetMode,
@@ -1757,8 +1808,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 },
                 currentStepIndex = mappedStep,
                 totalStepsOnPage = totalSteps,
+                isAnalyzing = willRunAnalysisNow,
                 isFullPagePeek = false,
-                isEditingPanels = if (targetMode.isGuidedStepMode()) it.isEditingPanels else false,
+                isEditingPanels = if (targetMode == previousMode) it.isEditingPanels else false,
+                isEditingBubbles = if (targetMode == previousMode) it.isEditingBubbles else false,
                 isTwoPageSpreadActive = if (targetMode == ReadingMode.VERTICAL_SCROLL) false else it.isTwoPageSpreadActive,
                 activeSpread = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.activeSpread,
                 spreadSecondaryBitmap = if (targetMode == ReadingMode.VERTICAL_SCROLL) null else it.spreadSecondaryBitmap,
@@ -1772,9 +1825,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 currentSpreadStepIndex = if (targetMode.isGuidedStepMode()) it.currentSpreadStepIndex else 0
             )
         }
-
-        val session = activeSession
-        val bmp = state.bitmap
         if (previousMode == ReadingMode.VERTICAL_SCROLL && session != null) {
             pageLoadJob?.cancel()
             pageLoadJob = viewModelScope.launch {
@@ -1799,10 +1849,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 val pageIdx = state.currentPage
                 analysisJob = viewModelScope.launch {
                     _uiState.update { it.copy(isAnalyzing = true) }
-                    val rawBubbles = runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList())
-                    rawBubbleCache[pageIdx] = rawBubbles
+                    val (rawBubbles, isCustomBubbles) = resolveBubblesForPage(
+                        documentUri = session.documentUri,
+                        pageIndex = pageIdx,
+                        bitmap = bmp,
+                        wantBubbles = true
+                    )
                     if (_uiState.value.currentPage != pageIdx) return@launch
-                    val enriched = detector.applyBubblesToAnalysis(analysis, rawBubbles)
+                    val enriched = detector.applyBubblesToAnalysis(analysis, rawBubbles, isCustomBubbles = isCustomBubbles)
                     spreadAnalysisCache[pageIdx] = enriched
                     val updatedTotal = countStepsForMode(enriched, ReadingMode.BUBBLE_ZOOM)
                     val desiredStep = if (!previousMode.isGuidedStepMode() && lastGuidedPage == pageIdx) {
@@ -1815,12 +1869,18 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             analysis = enriched,
                             currentStepIndex = desiredStep,
                             totalStepsOnPage = updatedTotal,
+                            hasCustomBubblesOnPage = isCustomBubbles,
                             isAnalyzing = false
                         )
                     }
                     syncSpreadForCurrentPage(session, pageIdx, enriched, desiredStep, landOnLastStep = false)
                 }
             } else {
+                if (targetMode == ReadingMode.BUBBLE_ZOOM) {
+                    _uiState.update {
+                        it.copy(hasCustomBubblesOnPage = state.currentPage in customBubblePages)
+                    }
+                }
                 refreshSpreadStateForCurrentContext()
             }
         } else if (targetMode == ReadingMode.FULL_PAGE && previousMode.isGuidedStepMode() && session != null) {
@@ -2227,32 +2287,66 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.readingMode.isGuidedStepMode() || state.bitmap == null || state.isLoading) {
             return
         }
+        val editBubbles = state.readingMode == ReadingMode.BUBBLE_ZOOM
         if (viewportWidthPx > 0 && viewportHeightPx > 0 && viewportWidthPx > viewportHeightPx) {
             _uiState.update {
-                it.copy(directionToastMessage = str(R.string.reader_edit_panels_portrait_only))
+                it.copy(
+                    directionToastMessage = str(
+                        if (editBubbles) R.string.reader_edit_bubbles_portrait_only
+                        else R.string.reader_edit_panels_portrait_only
+                    )
+                )
             }
             return
         }
-        val basePanels = state.analysis?.panels
-            ?.map { it.bounds.clamped() }
-            ?.takeIf { it.isNotEmpty() }
-            ?: listOf(NormalizedRect(0.05f, 0.05f, 0.95f, 0.95f))
 
-        val activePanelIndex = state.analysis?.panelSteps
-            ?.getOrNull(state.currentStepIndex)
-            ?.panelIndex
-            ?.coerceIn(0, basePanels.lastIndex)
-            ?: 0
+        if (editBubbles) {
+            val baseBubbles = state.analysis?.bubbles
+                ?.map { it.bounds.clamped() }
+                .orEmpty()
+            val activeBubbleIndex = if (baseBubbles.isEmpty()) {
+                -1
+            } else {
+                state.analysis?.bubbleSteps
+                    ?.getOrNull(state.currentStepIndex)
+                    ?.panelIndex
+                    ?.coerceIn(0, baseBubbles.lastIndex)
+                    ?: 0
+            }
+            _uiState.update {
+                it.copy(
+                    isEditingPanels = true,
+                    isEditingBubbles = true,
+                    editablePanels = baseBubbles,
+                    selectedEditPanelIndex = activeBubbleIndex,
+                    hasPendingRedetectClear = false,
+                    isRedetectingPanels = false,
+                    isFullPagePeek = false
+                )
+            }
+        } else {
+            val basePanels = state.analysis?.panels
+                ?.map { it.bounds.clamped() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(NormalizedRect(0.05f, 0.05f, 0.95f, 0.95f))
 
-        _uiState.update {
-            it.copy(
-                isEditingPanels = true,
-                editablePanels = basePanels,
-                selectedEditPanelIndex = activePanelIndex,
-                hasPendingRedetectClear = false,
-                isRedetectingPanels = false,
-                isFullPagePeek = false
-            )
+            val activePanelIndex = state.analysis?.panelSteps
+                ?.getOrNull(state.currentStepIndex)
+                ?.panelIndex
+                ?.coerceIn(0, basePanels.lastIndex)
+                ?: 0
+
+            _uiState.update {
+                it.copy(
+                    isEditingPanels = true,
+                    isEditingBubbles = false,
+                    editablePanels = basePanels,
+                    selectedEditPanelIndex = activePanelIndex,
+                    hasPendingRedetectClear = false,
+                    isRedetectingPanels = false,
+                    isFullPagePeek = false
+                )
+            }
         }
     }
 
@@ -2260,6 +2354,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 isEditingPanels = false,
+                isEditingBubbles = false,
                 editablePanels = emptyList(),
                 selectedEditPanelIndex = -1,
                 hasPendingRedetectClear = false,
@@ -2279,9 +2374,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateEditPanel(index: Int, updated: NormalizedRect) {
-        val clamped = clampPanelMinSize(updated, minSize = 0.04f)
         _uiState.update { state ->
             if (index !in state.editablePanels.indices) return@update state
+            val minSize = if (state.isEditingBubbles) 0.025f else 0.04f
+            val clamped = clampPanelMinSize(updated, minSize = minSize)
             val mutable = state.editablePanels.toMutableList()
             mutable[index] = clamped
             state.copy(
@@ -2294,21 +2390,30 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addEditPanel(newRect: NormalizedRect) {
         val clamped = newRect.clamped()
-        if (clamped.width < 0.04f || clamped.height < 0.04f) return
         _uiState.update { state ->
+            val minSize = if (state.isEditingBubbles) 0.025f else 0.04f
+            if (clamped.width < minSize || clamped.height < minSize) return@update state
             val combined = state.editablePanels + clamped
-            val sorted = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
-                combined,
-                state.comicType.readingDirection
-            )
-            val newSelected = sorted.indexOfFirst {
-                it == clamped
-            }.let { if (it >= 0) it else sorted.lastIndex }
-            state.copy(
-                editablePanels = sorted,
-                selectedEditPanelIndex = newSelected,
-                hasPendingRedetectClear = false
-            )
+            if (state.isEditingBubbles) {
+                state.copy(
+                    editablePanels = combined,
+                    selectedEditPanelIndex = combined.lastIndex,
+                    hasPendingRedetectClear = false
+                )
+            } else {
+                val sorted = PanelAndBubbleDetector.sortNormalizedRectsHierarchical(
+                    combined,
+                    state.comicType.readingDirection
+                )
+                val newSelected = sorted.indexOfFirst {
+                    it == clamped
+                }.let { if (it >= 0) it else sorted.lastIndex }
+                state.copy(
+                    editablePanels = sorted,
+                    selectedEditPanelIndex = newSelected,
+                    hasPendingRedetectClear = false
+                )
+            }
         }
     }
 
@@ -2316,8 +2421,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val idx = state.selectedEditPanelIndex
             val current = state.editablePanels.getOrNull(idx) ?: return@update state
-            val w = current.width.coerceAtLeast(0.04f)
-            val h = current.height.coerceAtLeast(0.04f)
+            val minSize = if (state.isEditingBubbles) 0.025f else 0.04f
+            val w = current.width.coerceAtLeast(minSize)
+            val h = current.height.coerceAtLeast(minSize)
             val newL = (current.left + dx).coerceIn(0f, (1f - w).coerceAtLeast(0f))
             val newT = (current.top + dy).coerceIn(0f, (1f - h).coerceAtLeast(0f))
             val moved = NormalizedRect(
@@ -2339,7 +2445,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val idx = state.selectedEditPanelIndex
             val current = state.editablePanels.getOrNull(idx) ?: return@update state
-            val minDim = 0.05f
+            val minDim = if (state.isEditingBubbles) 0.025f else 0.05f
             val w = current.width.coerceAtLeast(minDim)
             val h = current.height.coerceAtLeast(minDim)
             val minFactor = max(minDim / w, minDim / h).coerceAtMost(1f)
@@ -2410,30 +2516,50 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isRedetectingPanels = true) }
         viewModelScope.launch {
             try {
-                val fresh = detector.analyzePage(
-                    bitmap = bmp,
-                    pageIndex = state.currentPage,
-                    comicType = state.comicType,
-                    customPanels = null,
-                    forceAutoDetect = true
-                )
-                val freshRects = fresh.panels.map { it.bounds.clamped() }
-                activeSession?.let { sess ->
-                    repository.saveCachedDetectedPanels(
-                        documentUri = sess.documentUri,
-                        fileSizeBytes = sess.fileSizeBytes,
-                        lastModifiedAt = sess.lastModifiedAt,
+                if (state.isEditingBubbles) {
+                    val freshRaw = runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList())
+                    val orderedRects = withContext(Dispatchers.Default) {
+                        PanelAndBubbleDetector.buildBubbleStepsForPanels(
+                            panels = state.analysis?.panels.orEmpty(),
+                            rawBubbles = freshRaw,
+                            direction = state.comicType.readingDirection,
+                            preserveOrder = false
+                        ).first.map { it.bounds.clamped() }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            editablePanels = orderedRects,
+                            selectedEditPanelIndex = if (orderedRects.isNotEmpty()) 0 else -1,
+                            hasPendingRedetectClear = true,
+                            isRedetectingPanels = false
+                        )
+                    }
+                } else {
+                    val fresh = detector.analyzePage(
+                        bitmap = bmp,
                         pageIndex = state.currentPage,
-                        panels = freshRects
+                        comicType = state.comicType,
+                        customPanels = null,
+                        forceAutoDetect = true
                     )
-                }
-                _uiState.update {
-                    it.copy(
-                        editablePanels = freshRects,
-                        selectedEditPanelIndex = if (freshRects.isNotEmpty()) 0 else -1,
-                        hasPendingRedetectClear = true,
-                        isRedetectingPanels = false
-                    )
+                    val freshRects = fresh.panels.map { it.bounds.clamped() }
+                    activeSession?.let { sess ->
+                        repository.saveCachedDetectedPanels(
+                            documentUri = sess.documentUri,
+                            fileSizeBytes = sess.fileSizeBytes,
+                            lastModifiedAt = sess.lastModifiedAt,
+                            pageIndex = state.currentPage,
+                            panels = freshRects
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            editablePanels = freshRects,
+                            selectedEditPanelIndex = if (freshRects.isNotEmpty()) 0 else -1,
+                            hasPendingRedetectClear = true,
+                            isRedetectingPanels = false
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -2447,6 +2573,92 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val bmp = state.bitmap ?: return
         if (bmp.isRecycled || !state.isEditingPanels) return
+
+        if (state.isEditingBubbles) {
+            val cleanedBubbles = state.editablePanels
+                .map { clampPanelMinSize(it, minSize = 0.025f) }
+                .filter { it.width >= 0.02f && it.height >= 0.015f }
+
+            _uiState.update { it.copy(isRedetectingPanels = true) }
+            viewModelScope.launch {
+                try {
+                    val clearCustom = state.hasPendingRedetectClear
+                    if (state.documentUri.isNotBlank()) {
+                        if (clearCustom) {
+                            repository.clearCustomPageBubbles(state.documentUri, state.currentPage)
+                        } else {
+                            repository.saveCustomPageBubbles(state.documentUri, state.currentPage, cleanedBubbles)
+                        }
+                    }
+                    rawBubbleCache[state.currentPage] = cleanedBubbles
+                    if (clearCustom) {
+                        customBubblePages.remove(state.currentPage)
+                    } else {
+                        customBubblePages.add(state.currentPage)
+                    }
+
+                    val baseAnalysis = state.analysis ?: detector.buildAnalysisFromRects(
+                        pageIndex = state.currentPage,
+                        imageWidth = bmp.width,
+                        imageHeight = bmp.height,
+                        rawRects = emptyList(),
+                        comicType = state.comicType,
+                        isCustom = false
+                    )
+                    val rebuilt = withContext(Dispatchers.Default) {
+                        detector.applyBubblesToAnalysis(
+                            analysis = baseAnalysis,
+                            rawBubbles = cleanedBubbles,
+                            isCustomBubbles = !clearCustom
+                        )
+                    }
+                    spreadAnalysisCache[state.currentPage] = rebuilt
+                    val totalSteps = countStepsForMode(rebuilt, ReadingMode.BUBBLE_ZOOM)
+                    val targetStep = if (rebuilt.bubbles.isNotEmpty() && state.selectedEditPanelIndex in rebuilt.bubbles.indices) {
+                        rebuilt.bubbleSteps
+                            .indexOfFirst { !it.isFullPageOverview && it.panelIndex == state.selectedEditPanelIndex }
+                            .let { if (it >= 0) it else 0 }
+                            .coerceIn(0, (totalSteps - 1).coerceAtLeast(0))
+                    } else {
+                        0
+                    }
+
+                    _uiState.update {
+                        it.copy(
+                            analysis = rebuilt,
+                            currentStepIndex = targetStep,
+                            totalStepsOnPage = totalSteps,
+                            hasCustomBubblesOnPage = !clearCustom,
+                            isEditingPanels = false,
+                            isEditingBubbles = false,
+                            editablePanels = emptyList(),
+                            selectedEditPanelIndex = -1,
+                            hasPendingRedetectClear = false,
+                            isRedetectingPanels = false,
+                            directionToastMessage = if (clearCustom) {
+                                str(R.string.reader_toast_bubbles_reset)
+                            } else {
+                                str(R.string.reader_toast_bubbles_saved, rebuilt.bubbles.size)
+                            }
+                        )
+                    }
+                    activeSession?.let { sess ->
+                        syncSpreadForCurrentPage(sess, state.currentPage, rebuilt, targetStep, landOnLastStep = false)
+                    }
+                    persistProgress(state.currentPage, targetStep, state.pageCount)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isRedetectingPanels = false,
+                            directionToastMessage = e.localizedMessage ?: str(R.string.reader_toast_bubbles_save_failed)
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         val cleanedPanels = state.editablePanels
             .map { clampPanelMinSize(it, minSize = 0.04f) }
@@ -2472,14 +2684,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val currentMode = _uiState.value.readingMode
-                val cachedBubbles = rawBubbleCache[state.currentPage]
-                val predetectedBubbles = cachedBubbles ?: if (currentMode == ReadingMode.BUBBLE_ZOOM) {
-                    runCatching { detector.detectBubbles(bmp) }.getOrDefault(emptyList()).also {
-                        rawBubbleCache[state.currentPage] = it
-                    }
-                } else {
-                    state.analysis?.bubbles?.map { it.bounds }.orEmpty()
-                }
+                val (predetectedBubbles, isCustomBubbles) = resolveBubblesForPage(
+                    documentUri = state.documentUri,
+                    pageIndex = state.currentPage,
+                    bitmap = bmp,
+                    wantBubbles = currentMode == ReadingMode.BUBBLE_ZOOM
+                )
                 val rebuilt = detector.analyzePage(
                     bitmap = bmp,
                     pageIndex = state.currentPage,
@@ -2487,7 +2697,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     customPanels = if (clearCustom) null else cleanedPanels,
                     forceAutoDetect = clearCustom,
                     detectBubbles = false,
-                    predetectedBubbles = predetectedBubbles
+                    predetectedBubbles = predetectedBubbles,
+                    isCustomBubbles = isCustomBubbles
                 )
                 if (clearCustom) {
                     activeSession?.let { sess ->
@@ -2525,7 +2736,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         currentStepIndex = targetStep,
                         totalStepsOnPage = totalSteps,
                         hasCustomPanelsOnPage = !clearCustom,
+                        hasCustomBubblesOnPage = isCustomBubbles,
                         isEditingPanels = false,
+                        isEditingBubbles = false,
                         editablePanels = emptyList(),
                         selectedEditPanelIndex = -1,
                         hasPendingRedetectClear = false,
