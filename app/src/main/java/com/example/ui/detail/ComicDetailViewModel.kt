@@ -23,6 +23,7 @@ import com.example.ui.dialogs.CatalogIdentifyUiState
 import com.example.ui.dialogs.CatalogMangaUpdatesApplyMode
 import com.example.ui.explore.GuideImportOption
 import com.example.ui.i18n.AppLocaleManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -297,16 +298,23 @@ class ComicDetailViewModel(
         bookmarksObserveJob?.cancel()
         if (!resolvedDocUri.isNullOrBlank()) {
             bookmarksObserveJob = viewModelScope.launch {
-                var backfilledMissing = false
-                libraryRepository.observeBookmarks(resolvedDocUri).collect { list ->
-                    _uiState.update { it.copy(bookmarks = list) }
-                    if (!backfilledMissing && list.any { bm ->
-                            bm.thumbnailPath.isNullOrBlank() || !File(bm.thumbnailPath).exists()
+                try {
+                    var backfilledMissing = false
+                    libraryRepository.observeBookmarks(resolvedDocUri).collect { list ->
+                        _uiState.update { it.copy(bookmarks = list) }
+                        if (!backfilledMissing && list.any { bm ->
+                                bm.thumbnailPath.isNullOrBlank() || !File(bm.thumbnailPath).exists()
+                            }
+                        ) {
+                            backfilledMissing = true
+                            libraryRepository.ensureBookmarkThumbnails(resolvedDocUri)
                         }
-                    ) {
-                        backfilledMissing = true
-                        libraryRepository.ensureBookmarkThumbnails(resolvedDocUri)
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    android.util.Log.e("PanelFlowBookmarks", "Failed to observe bookmarks in ComicDetail for $resolvedDocUri", t)
+                    _uiState.update { it.copy(bookmarks = emptyList()) }
                 }
             }
         }

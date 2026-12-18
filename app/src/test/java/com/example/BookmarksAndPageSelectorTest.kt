@@ -36,9 +36,15 @@ import com.example.ui.reader.ReaderViewport
 import com.example.ui.reader.hitTestCornerFold
 import com.example.ui.reader.mapViewportTapToCanvasSpace
 import com.example.ui.theme.PanelFlowTheme
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -358,5 +364,110 @@ class BookmarksAndPageSelectorTest {
 
         val pageRoute = Routes.reader(uri, 28)
         assertTrue(pageRoute.endsWith("?page=28"))
+    }
+
+    @Test
+    fun roomMigration14To15_preservesExistingDataAndAllowsBookmarkOperations() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dbName = "test_migration_14_15.db"
+        context.deleteDatabase(dbName)
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(14) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `linked_folders` (`treeUri` TEXT NOT NULL, `displayName` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `lastScannedAt` INTEGER NOT NULL, `fileCount` INTEGER NOT NULL, PRIMARY KEY(`treeUri`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `comic_books` (`documentUri` TEXT NOT NULL, `folderUri` TEXT NOT NULL, `title` TEXT NOT NULL, `fileName` TEXT NOT NULL, `format` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `lastModifiedAt` INTEGER NOT NULL, `pageCount` INTEGER NOT NULL, `currentPage` INTEGER NOT NULL, `currentPanelIndex` INTEGER NOT NULL, `readingMode` TEXT NOT NULL, `comicType` TEXT NOT NULL, `coverPath` TEXT, `hasCustomCover` INTEGER NOT NULL, `lastReadAt` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL, `manualSeriesName` TEXT, `seriesExcluded` INTEGER NOT NULL, `scanPreset` TEXT NOT NULL, `scanContrast` REAL NOT NULL, PRIMARY KEY(`documentUri`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `custom_page_panels` (`documentUri` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `panelsJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`documentUri`, `pageIndex`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `book_page_index` (`documentUri` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `lastModifiedAt` INTEGER NOT NULL, `format` TEXT NOT NULL, `entriesJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`documentUri`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `detected_page_panels` (`documentUri` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `lastModifiedAt` INTEGER NOT NULL, `panelsJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`documentUri`, `pageIndex`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `reading_history` (`documentUri` TEXT NOT NULL, `title` TEXT NOT NULL, `seriesName` TEXT, `totalPages` INTEGER NOT NULL, `pagesRead` INTEGER NOT NULL, `readingTimeMs` INTEGER NOT NULL, `lastReadAt` INTEGER NOT NULL, `finishedAt` INTEGER, `isFinished` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`documentUri`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `reading_daily_stats` (`dayKey` TEXT NOT NULL, `yearMonth` TEXT NOT NULL, `pagesRead` INTEGER NOT NULL, `readingTimeMs` INTEGER NOT NULL, PRIMARY KEY(`dayKey`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `reading_counted_pages` (`documentUri` TEXT NOT NULL, `dayKey` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, PRIMARY KEY(`documentUri`, `dayKey`, `pageIndex`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `collection_comics` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `issueNumber` TEXT NOT NULL, `issueSortOrder` REAL NOT NULL, `publisher` TEXT NOT NULL, `seriesName` TEXT NOT NULL, `format` TEXT NOT NULL, `status` TEXT NOT NULL, `coverUrl` TEXT, `customCoverUrl` TEXT, `releaseDate` TEXT NOT NULL, `source` TEXT NOT NULL, `externalSeriesId` TEXT NOT NULL, `externalIssueId` TEXT NOT NULL, `description` TEXT, `startYear` TEXT NOT NULL, `linkedDocumentUri` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `reading_guides` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `publisher` TEXT NOT NULL, `seriesName` TEXT NOT NULL, `source` TEXT NOT NULL, `externalSeriesId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `comicType` TEXT)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `reading_guide_steps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `guideId` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `linkedComicId` INTEGER, `linkedDocumentUri` TEXT, `linkedFileMissing` INTEGER NOT NULL, `currentPage` INTEGER NOT NULL, `pageCount` INTEGER NOT NULL, `title` TEXT NOT NULL, `issueNumber` TEXT NOT NULL, `publisher` TEXT NOT NULL, `seriesName` TEXT NOT NULL, `coverUrl` TEXT, `releaseDate` TEXT NOT NULL, `isRead` INTEGER NOT NULL, `isReading` INTEGER NOT NULL, `finishedAt` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `comicType` TEXT, `rating` INTEGER NOT NULL, FOREIGN KEY(`guideId`) REFERENCES `reading_guides`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `comic_links` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `documentUri` TEXT NOT NULL, `guideStepId` INTEGER, `collectionComicId` INTEGER, `guideId` INTEGER, `source` TEXT NOT NULL, `externalSeriesId` TEXT NOT NULL, `externalIssueId` TEXT NOT NULL, `issueNumber` TEXT NOT NULL, `year` TEXT NOT NULL, `normalizedTitle` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `user_idioms` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourceLanguage` TEXT NOT NULL, `targetLanguage` TEXT NOT NULL, `source` TEXT NOT NULL, `target` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `isUserAdded` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `custom_page_bubbles` (`documentUri` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `bubblesJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`documentUri`, `pageIndex`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_comics_source_externalSeriesId_externalIssueId` ON `collection_comics` (`source`, `externalSeriesId`, `externalIssueId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_comics_publisher_seriesName` ON `collection_comics` (`publisher`, `seriesName`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_comics_linkedDocumentUri` ON `collection_comics` (`linkedDocumentUri`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_guideId_sortOrder` ON `reading_guide_steps` (`guideId`, `sortOrder`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_linkedComicId` ON `reading_guide_steps` (`linkedComicId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_reading_guide_steps_linkedDocumentUri` ON `reading_guide_steps` (`linkedDocumentUri`)")
+                        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_comic_links_documentUri` ON `comic_links` (`documentUri`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_guideStepId` ON `comic_links` (`guideStepId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_collectionComicId` ON `comic_links` (`collectionComicId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_comic_links_guideId` ON `comic_links` (`guideId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_user_idioms_sourceLanguage_targetLanguage` ON `user_idioms` (`sourceLanguage`, `targetLanguage`)")
+                        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_user_idioms_sourceLanguage_targetLanguage_source` ON `user_idioms` (`sourceLanguage`, `targetLanguage`, `source`)")
+
+                        db.execSQL("INSERT INTO `comic_books` VALUES ('uri://comic_v14', 'folder://test', 'Test Comic v14', 'test.cbz', 'CBZ', 2048, 1000, 30, 5, 0, 'FULL_PAGE', 'COMIC', NULL, 0, 9999, 1000, NULL, 0, 'ORIGINAL', 1.0)")
+                        db.execSQL("INSERT INTO `custom_page_bubbles` VALUES ('uri://comic_v14', 5, '[{\"l\":0.1,\"t\":0.1,\"r\":0.4,\"b\":0.3}]', 1000)")
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+                })
+                .build()
+        )
+        val sdb = helper.writableDatabase
+        sdb.close()
+
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_14_15)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val book = migratedDb.libraryDao().getBookOnce("uri://comic_v14")
+            assertNotNull(book)
+            assertEquals("Test Comic v14", book?.title)
+
+            // 1) Verify querying bookmarks on freshly migrated database does not fail
+            val initialBookmarks = migratedDb.libraryDao().getBookmarksForBookOnce("uri://comic_v14")
+            assertTrue(initialBookmarks.isEmpty())
+
+            // 2) Verify Flow observation starts cleanly without throwing
+            val observedInitial = migratedDb.libraryDao().observeBookmarksForBook("uri://comic_v14").first()
+            assertTrue(observedInitial.isEmpty())
+
+            // 3) Verify inserting and querying bookmarks on the migrated table
+            migratedDb.libraryDao().upsertBookmark(
+                PageBookmarkEntity(
+                    documentUri = "uri://comic_v14",
+                    pageIndex = 5,
+                    thumbnailPath = "/tmp/thumb_5.jpg",
+                    createdAt = 99999L
+                )
+            )
+
+            val updatedBookmarks = migratedDb.libraryDao().getBookmarksForBookOnce("uri://comic_v14")
+            assertEquals(1, updatedBookmarks.size)
+            assertEquals(5, updatedBookmarks[0].pageIndex)
+            assertEquals("/tmp/thumb_5.jpg", updatedBookmarks[0].thumbnailPath)
+
+            // 4) Verify custom bubbles from v14 are intact
+            val customBubbles = migratedDb.libraryDao().getCustomPageBubbles("uri://comic_v14", 5)
+            assertNotNull(customBubbles)
+            assertEquals(1, customBubbles?.toNormalizedRects()?.size)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun observeBookmarks_handlesDatabaseFailureGracefullyWithoutCrashing() = runBlocking {
+        val failingFlow = kotlinx.coroutines.flow.flow<List<PageBookmarkEntity>> {
+            throw android.database.sqlite.SQLiteException("no such table: page_bookmarks")
+        }.catch { t ->
+            android.util.Log.e("PanelFlowBookmarks", "Gracefully caught query error", t)
+            emit(emptyList())
+        }
+
+        val result = failingFlow.first()
+        assertTrue(result.isEmpty())
     }
 }

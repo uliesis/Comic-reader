@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -921,8 +922,15 @@ class LibraryRepository(context: Context) {
 
     suspend fun getCustomPageBubbles(documentUri: String, pageIndex: Int): List<NormalizedRect>? {
         if (documentUri.isBlank()) return null
-        val entity = withContext(Dispatchers.IO) { dao.getCustomPageBubbles(documentUri, pageIndex) } ?: return null
-        return entity.toNormalizedRects()
+        return try {
+            val entity = withContext(Dispatchers.IO) { dao.getCustomPageBubbles(documentUri, pageIndex) } ?: return null
+            entity.toNormalizedRects()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            android.util.Log.e("PanelFlowBookmarks", "Failed to get custom page bubbles for $documentUri at page $pageIndex", t)
+            null
+        }
     }
 
     suspend fun saveCustomPageBubbles(
@@ -953,10 +961,21 @@ class LibraryRepository(context: Context) {
 
     fun observeBookmarks(documentUri: String): Flow<List<PageBookmarkEntity>> =
         dao.observeBookmarksForBook(documentUri)
+            .catch { t ->
+                android.util.Log.e("PanelFlowBookmarks", "Error in observeBookmarks Flow for $documentUri", t)
+                emit(emptyList())
+            }
 
     suspend fun getBookmarksOnce(documentUri: String): List<PageBookmarkEntity> =
         if (documentUri.isBlank()) emptyList()
-        else withContext(Dispatchers.IO) { dao.getBookmarksForBookOnce(documentUri) }
+        else try {
+            withContext(Dispatchers.IO) { dao.getBookmarksForBookOnce(documentUri) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            android.util.Log.e("PanelFlowBookmarks", "Failed to getBookmarksOnce for $documentUri", t)
+            emptyList()
+        }
 
     /**
      * Toggles a page bookmark for [documentUri] at [pageIndex].

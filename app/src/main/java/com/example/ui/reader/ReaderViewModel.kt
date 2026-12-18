@@ -716,7 +716,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             return cached to (pageIndex in customBubblePages)
         }
         if (documentUri.isNotBlank()) {
-            val customBubbles = repository.getCustomPageBubbles(documentUri, pageIndex)
+            val customBubbles = try {
+                repository.getCustomPageBubbles(documentUri, pageIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.e("PanelFlowBookmarks", "Failed to get custom page bubbles for $documentUri page $pageIndex", t)
+                null
+            }
             if (customBubbles != null) {
                 rawBubbleCache[pageIndex] = customBubbles
                 customBubblePages.add(pageIndex)
@@ -877,11 +884,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 refreshUserIdiomsObserver()
                 bookmarksObserveJob?.cancel()
                 bookmarksObserveJob = viewModelScope.launch {
-                    repository.observeBookmarks(documentUri).collect { bookmarkList ->
-                        val pageSet = bookmarkList.mapTo(LinkedHashSet()) { it.pageIndex }
+                    try {
+                        repository.observeBookmarks(documentUri).collect { bookmarkList ->
+                            val pageSet = bookmarkList.mapTo(LinkedHashSet()) { it.pageIndex }
+                            _uiState.update { cur ->
+                                if (cur.documentUri == documentUri) {
+                                    cur.copy(bookmarks = bookmarkList, bookmarkedPages = pageSet)
+                                } else {
+                                    cur
+                                }
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        android.util.Log.e("PanelFlowBookmarks", "Failed to observe bookmarks for $documentUri", t)
                         _uiState.update { cur ->
                             if (cur.documentUri == documentUri) {
-                                cur.copy(bookmarks = bookmarkList, bookmarkedPages = pageSet)
+                                cur.copy(bookmarks = emptyList(), bookmarkedPages = emptySet())
                             } else {
                                 cur
                             }
@@ -2291,25 +2311,31 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         noteReadingActivity()
         viewModelScope.launch {
-            val resolvedBitmap = when {
-                pageIndex == state.currentPage -> state.bitmap?.takeIf { !it.isRecycled }
-                state.isTwoPageSpreadActive && state.activeSpread?.secondaryPageIndex == pageIndex ->
-                    state.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
-                else -> null
-            } ?: getCachedPageBitmap(pageIndex) ?: loadPageThumbnail(pageIndex)
-            val isNowBookmarked = repository.togglePageBookmark(
-                documentUri = uri,
-                pageIndex = pageIndex,
-                pageBitmap = resolvedBitmap
-            )
-            _uiState.update { cur ->
-                cur.copy(
-                    directionToastMessage = str(
-                        if (isNowBookmarked) R.string.reader_toast_bookmark_added
-                        else R.string.reader_toast_bookmark_removed,
-                        pageIndex + 1
-                    )
+            try {
+                val resolvedBitmap = when {
+                    pageIndex == state.currentPage -> state.bitmap?.takeIf { !it.isRecycled }
+                    state.isTwoPageSpreadActive && state.activeSpread?.secondaryPageIndex == pageIndex ->
+                        state.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+                    else -> null
+                } ?: getCachedPageBitmap(pageIndex) ?: loadPageThumbnail(pageIndex)
+                val isNowBookmarked = repository.togglePageBookmark(
+                    documentUri = uri,
+                    pageIndex = pageIndex,
+                    pageBitmap = resolvedBitmap
                 )
+                _uiState.update { cur ->
+                    cur.copy(
+                        directionToastMessage = str(
+                            if (isNowBookmarked) R.string.reader_toast_bookmark_added
+                            else R.string.reader_toast_bookmark_removed,
+                            pageIndex + 1
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.e("PanelFlowBookmarks", "Failed to toggle page bookmark for $uri at $pageIndex", t)
             }
         }
     }
