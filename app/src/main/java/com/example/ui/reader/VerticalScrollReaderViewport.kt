@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
@@ -113,6 +114,7 @@ fun VerticalScrollReaderViewport(
     onToggleHud: () -> Unit = {},
     onUserActivity: () -> Unit = {},
     verticalScrollHandle: VerticalScrollHandle? = null,
+    backgroundColor: Color = MaterialTheme.colorScheme.background,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(0)
@@ -166,7 +168,7 @@ fun VerticalScrollReaderViewport(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(backgroundColor)
             .testTag("vertical_scroll_viewport")
     ) {
         val viewportWidthPx = constraints.maxWidth

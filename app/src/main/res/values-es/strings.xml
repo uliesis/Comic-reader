@@ -205,6 +205,8 @@
 
     <string name="prefs_section_appearance">Apariencia</string>
     <string name="prefs_theme_mode_title">Tema</string>
+    <string name="prefs_auto_page_bg_title">Fondo automático por página</string>
+    <string name="prefs_auto_page_bg_subtitle">Adapta el fondo del lector al color predominante de la hoja actual</string>
     <string name="prefs_eink_title">Modo tinta electrónica</string>
     <string name="prefs_eink_subtitle">Interfaz monocromática de alto contraste sin animaciones</string>
 

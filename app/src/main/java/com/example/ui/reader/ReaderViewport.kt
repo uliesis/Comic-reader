@@ -208,6 +208,7 @@ fun ReaderViewport(
     onToggleGuidedMode: () -> Unit,
     onToggleHud: () -> Unit,
     onUserActivity: () -> Unit = {},
+    useAutoPageBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val activeBitmap = if (!eInkMode &&
@@ -1693,7 +1694,7 @@ fun ReaderViewport(
                             }
                         }
                 ) {
-                    if (isCenteredSoloPreDouble) {
+                    if (isCenteredSoloPreDouble && !useAutoPageBackground) {
                         // When alwaysShowInPairs=false, the solo page preceding a double page sits centered over paper background (never black)
                         drawRect(color = resolveFillerPaperColor(eInkMode))
                     }

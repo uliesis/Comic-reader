@@ -61,7 +61,8 @@ data class ReaderPreferences(
     val statsResetV2Completed: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.ENGLISH,
     val autoTranslateEnabled: Boolean = false,
-    val preferBubbleZoomGuidedMode: Boolean = false
+    val preferBubbleZoomGuidedMode: Boolean = false,
+    val autoPageBackgroundColor: Boolean = true
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -98,6 +99,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val AUTO_TRANSLATE_ENABLED = booleanPreferencesKey("auto_translate_enabled")
         val PREFER_BUBBLE_ZOOM_GUIDED_MODE = booleanPreferencesKey("prefer_bubble_zoom_guided_mode")
+        val AUTO_PAGE_BACKGROUND_COLOR = booleanPreferencesKey("auto_page_background_color")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -158,7 +160,8 @@ class ReaderPreferencesStore(private val context: Context) {
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.ENGLISH,
             autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false,
-            preferBubbleZoomGuidedMode = prefs[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] ?: false
+            preferBubbleZoomGuidedMode = prefs[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] ?: false,
+            autoPageBackgroundColor = prefs[Keys.AUTO_PAGE_BACKGROUND_COLOR] ?: true
         )
     }
 
@@ -272,5 +275,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setPreferBubbleZoomGuidedMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] = enabled }
+    }
+
+    suspend fun setAutoPageBackgroundColor(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_PAGE_BACKGROUND_COLOR] = enabled }
     }
 }

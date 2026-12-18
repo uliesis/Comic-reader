@@ -116,6 +116,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -239,6 +240,7 @@ fun LibraryScreen(
     onAlwaysShowInPairsChange: (Boolean) -> Unit = {},
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
     onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
     onCheckForUpdatesNow: () -> Unit = {},
@@ -491,6 +493,7 @@ fun LibraryScreen(
         }
     }
 
+    CompositionLocalProvider(LocalLinkedCoverUrls provides state.linkedCoverUrlsByUri) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.background,
@@ -708,6 +711,7 @@ fun LibraryScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             )
         }
+    }
     }
 
     state.bookForSetup?.let { book ->
@@ -975,6 +979,7 @@ fun LibraryScreen(
             onAlwaysShowInPairsChange = onAlwaysShowInPairsChange,
             onEInkModeChange = onEInkModeChange,
             onKeepScreenOnChange = onKeepScreenOnChange,
+            onAutoPageBackgroundColorChange = onAutoPageBackgroundColorChange,
             onAutoUpdateEnabledChange = onAutoUpdateEnabledChange,
             onAutoUpdateWifiOnlyChange = onAutoUpdateWifiOnlyChange,
             onCheckForUpdatesNow = onCheckForUpdatesNow,
@@ -4268,15 +4273,23 @@ private fun ContinueReadingCard(
 private fun BookCoverThumbnail(
     book: ComicBookEntity,
     onRequestCover: (ComicBookEntity, Int, Int, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    linkedCoverUrl: String? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val resolvedMetadataCoverUrl = resolveLinkedMetadataCoverUrl(
+        book = book,
+        linkedCoverUrl = linkedCoverUrl ?: LocalLinkedCoverUrls.current[book.documentUri]
+    )
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceIn(120, 420)
         val heightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceIn(160, 620)
         val coverPath = book.coverPath
-        val needsAutoPage1Cover = !book.hasCustomCover &&
+        var remoteLoadError by remember(resolvedMetadataCoverUrl) { mutableStateOf(false) }
+        val showRemoteCover = resolvedMetadataCoverUrl != null && !remoteLoadError
+        val needsAutoPage1Cover = !showRemoteCover &&
+            !book.hasCustomCover &&
             (coverPath == null || !coverPath.contains("page1_v2_"))
         var loadError by remember(coverPath) { mutableStateOf(false) }
 
@@ -4286,6 +4299,7 @@ private fun BookCoverThumbnail(
             book.lastModifiedAt,
             coverPath,
             book.hasCustomCover,
+            showRemoteCover,
             widthPx,
             heightPx
         ) {
@@ -4294,13 +4308,30 @@ private fun BookCoverThumbnail(
             }
         }
 
-        LaunchedEffect(loadError, coverPath) {
-            if (loadError && !book.hasCustomCover) {
+        LaunchedEffect(loadError, coverPath, showRemoteCover) {
+            if (loadError && !showRemoteCover && !book.hasCustomCover) {
                 onRequestCover(book, widthPx, heightPx, true)
             }
         }
 
-        if (coverPath != null && !loadError) {
+        if (showRemoteCover && resolvedMetadataCoverUrl != null) {
+            val remoteRequest = remember(context, resolvedMetadataCoverUrl, widthPx, heightPx) {
+                ImageRequest.Builder(context)
+                    .data(resolvedMetadataCoverUrl)
+                    .size(widthPx, heightPx)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = remoteRequest,
+                contentDescription = stringResource(R.string.cd_book_cover),
+                contentScale = ContentScale.Crop,
+                onError = { remoteLoadError = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (coverPath != null && !loadError) {
             val imageRequest = remember(context, coverPath, widthPx, heightPx) {
                 ImageRequest.Builder(context)
                     .data(File(coverPath))

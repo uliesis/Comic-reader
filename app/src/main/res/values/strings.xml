@@ -205,6 +205,8 @@
 
     <string name="prefs_section_appearance">Appearance</string>
     <string name="prefs_theme_mode_title">Theme</string>
+    <string name="prefs_auto_page_bg_title">Automatic page background</string>
+    <string name="prefs_auto_page_bg_subtitle">Match the reader background to the predominant color of the current page</string>
     <string name="prefs_eink_title">E-Ink Mode</string>
     <string name="prefs_eink_subtitle">High-contrast monochrome UI and instant transitions</string>
 

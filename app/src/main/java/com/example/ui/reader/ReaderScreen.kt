@@ -7,6 +7,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -82,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -134,7 +137,9 @@ import com.example.ui.library.PanelSwipeActionDropdownBlock
 import com.example.ui.library.PanelTransitionSelectorBlock
 import com.example.ui.library.ReadingModeSelectorBlock
 import com.example.ui.library.ScanEnhancementSelectorBlock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -162,6 +167,7 @@ fun ReaderScreen(
     onPanelTransitionAnimatedChange: (Boolean) -> Unit,
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
     onScanEnhancementChange: (ScanPreset, Float) -> Unit = { _, _ -> },
     onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
     onRequestHighRes: () -> Unit = {},
@@ -335,11 +341,61 @@ fun ReaderScreen(
 
     val colorScheme = MaterialTheme.colorScheme
     val configuration = LocalConfiguration.current
+    val useAutoPageBg = state.autoPageBackgroundColor && !state.eInkMode
+    val dominantPageColor by produceState<Color?>(
+        initialValue = null,
+        keys = arrayOf(
+            useAutoPageBg,
+            state.documentUri,
+            state.currentPage,
+            state.readingMode,
+            state.bitmap,
+            state.spreadSecondaryBitmap
+        )
+    ) {
+        if (!useAutoPageBg) {
+            value = null
+            return@produceState
+        }
+        val primaryBmp = if (state.readingMode == ReadingMode.VERTICAL_SCROLL) {
+            onGetCachedPageBitmap(state.currentPage)?.takeIf { !it.isRecycled }
+                ?: onEnsurePageBitmapReady?.invoke(state.currentPage)?.takeIf { !it.isRecycled }
+                ?: state.bitmap?.takeIf { !it.isRecycled }
+        } else {
+            state.bitmap?.takeIf { !it.isRecycled }
+        }
+        val secondaryBmp = if (state.readingMode != ReadingMode.VERTICAL_SCROLL && state.isTwoPageSpreadActive) {
+            state.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+        } else {
+            null
+        }
+        if (primaryBmp == null) return@produceState
+        val extracted = withContext(Dispatchers.Default) {
+            PageDominantColorExtractor.extractPredominantColor(
+                primaryBitmap = primaryBmp,
+                secondaryBitmap = secondaryBmp
+            )
+        }
+        if (extracted != null) {
+            value = extracted
+        }
+    }
+    val targetReaderBackground = if (useAutoPageBg && dominantPageColor != null) {
+        dominantPageColor!!
+    } else {
+        colorScheme.background
+    }
+    val readerBackgroundColor by animateColorAsState(
+        targetValue = targetReaderBackground,
+        animationSpec = tween(durationMillis = if (state.eInkMode) 0 else 280),
+        label = "reader_auto_page_background"
+    )
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background)
+            .background(readerBackgroundColor)
+            .testTag("reader_root_container")
             .onKeyEvent { keyEvent ->
                 when (keyEvent.key) {
                     Key.VolumeDown -> {
@@ -444,7 +500,8 @@ fun ReaderScreen(
                     onVisiblePageChanged = onVerticalVisiblePageChanged,
                     onToggleHud = { showHud = !showHud },
                     onUserActivity = latestOnReadingActivity,
-                    verticalScrollHandle = verticalScrollHandle
+                    verticalScrollHandle = verticalScrollHandle,
+                    backgroundColor = readerBackgroundColor
                 )
             }
 
@@ -503,7 +560,8 @@ fun ReaderScreen(
                     onRequestHighRes = onRequestHighRes,
                     onToggleGuidedMode = onToggleGuidedMode,
                     onToggleHud = { showHud = !showHud },
-                    onUserActivity = latestOnReadingActivity
+                    onUserActivity = latestOnReadingActivity,
+                    useAutoPageBackground = useAutoPageBg
                 )
             }
         }
@@ -1202,6 +1260,26 @@ fun ReaderScreen(
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.prefs_auto_page_bg_title), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = stringResource(R.string.prefs_auto_page_bg_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.autoPageBackgroundColor,
+                        onCheckedChange = { onAutoPageBackgroundColorChange(it) },
+                        modifier = Modifier.testTag("setting_auto_page_background")
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

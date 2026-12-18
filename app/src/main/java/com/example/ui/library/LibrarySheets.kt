@@ -1101,6 +1101,7 @@ fun PreferencesBottomSheet(
     onAlwaysShowInPairsChange: (Boolean) -> Unit = {},
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
@@ -1274,6 +1275,14 @@ fun PreferencesBottomSheet(
                 ThemeModeSelectorBlock(
                     selectedTheme = preferences.themeMode,
                     onSelectTheme = onThemeModeChange
+                )
+
+                PreferenceSwitchRow(
+                    title = stringResource(R.string.prefs_auto_page_bg_title),
+                    subtitle = stringResource(R.string.prefs_auto_page_bg_subtitle),
+                    checked = preferences.autoPageBackgroundColor,
+                    onCheckedChange = onAutoPageBackgroundColorChange,
+                    switchTestTag = "prefs_auto_page_background_switch"
                 )
 
                 PreferenceSwitchRow(

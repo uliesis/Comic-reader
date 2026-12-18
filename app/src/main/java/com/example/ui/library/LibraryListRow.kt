@@ -38,6 +38,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -53,11 +59,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.library.SeriesNameParser
 import com.example.data.local.ComicBookEntity
 import com.example.model.LibraryDisplayLayout
 import java.io.File
+
+/**
+ * Provides a lookup from local ComicBookEntity.documentUri to downloaded Comic Vine / MangaUpdates
+ * cover URLs across Library and Reading UI components.
+ */
+internal val LocalLinkedCoverUrls = compositionLocalOf<Map<String, String>> { emptyMap() }
+
+/**
+ * Resolves whether a comic should display a downloaded metadata cover URL (Comic Vine / MangaUpdates)
+ * or defer to the user's custom cover / auto-extracted local cover.
+ * User custom covers (`hasCustomCover == true`) always take priority over downloaded metadata covers.
+ */
+fun resolveLinkedMetadataCoverUrl(
+    book: ComicBookEntity,
+    linkedCoverUrl: String?
+): String? {
+    if (book.hasCustomCover) return null
+    return linkedCoverUrl?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 /**
  * Loose Material 3 IconButtons for Grid/List layout and a single stateful Expand/Collapse all toggle.
@@ -353,10 +380,19 @@ fun ComicBookListRow(
     onLongClick: () -> Unit,
     onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    linkedCoverUrl: String? = null
 ) {
-    LaunchedEffect(book.documentUri, book.coverPath) {
-        if (book.coverPath.isNullOrBlank() || !File(book.coverPath).exists()) {
+    val context = LocalContext.current
+    val resolvedMetadataCoverUrl = resolveLinkedMetadataCoverUrl(
+        book = book,
+        linkedCoverUrl = linkedCoverUrl ?: LocalLinkedCoverUrls.current[book.documentUri]
+    )
+    var remoteLoadError by remember(resolvedMetadataCoverUrl) { mutableStateOf(false) }
+    val showRemoteCover = resolvedMetadataCoverUrl != null && !remoteLoadError
+
+    LaunchedEffect(book.documentUri, book.coverPath, showRemoteCover) {
+        if (!showRemoteCover && (book.coverPath.isNullOrBlank() || !File(book.coverPath).exists())) {
             onRequestCover()
         }
     }
@@ -415,7 +451,23 @@ fun ComicBookListRow(
                 contentAlignment = Alignment.Center
             ) {
                 val coverFile = book.coverPath?.let { File(it) }
-                if (coverFile != null && coverFile.exists()) {
+                if (showRemoteCover && resolvedMetadataCoverUrl != null) {
+                    val remoteRequest = remember(context, resolvedMetadataCoverUrl) {
+                        ImageRequest.Builder(context)
+                            .data(resolvedMetadataCoverUrl)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = remoteRequest,
+                        contentDescription = stringResource(R.string.cd_cover_for, book.title),
+                        contentScale = ContentScale.Crop,
+                        onError = { remoteLoadError = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (coverFile != null && coverFile.exists()) {
                     AsyncImage(
                         model = coverFile,
                         contentDescription = stringResource(R.string.cd_cover_for, book.title),
@@ -544,10 +596,19 @@ fun SeriesFolderListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    linkedCoverUrl: String? = null
 ) {
-    LaunchedEffect(series.coverBook.documentUri, series.coverBook.coverPath) {
-        if (series.coverBook.coverPath.isNullOrBlank() || !File(series.coverBook.coverPath).exists()) {
+    val context = LocalContext.current
+    val resolvedMetadataCoverUrl = resolveLinkedMetadataCoverUrl(
+        book = series.coverBook,
+        linkedCoverUrl = linkedCoverUrl ?: LocalLinkedCoverUrls.current[series.coverBook.documentUri]
+    )
+    var remoteLoadError by remember(resolvedMetadataCoverUrl) { mutableStateOf(false) }
+    val showRemoteCover = resolvedMetadataCoverUrl != null && !remoteLoadError
+
+    LaunchedEffect(series.coverBook.documentUri, series.coverBook.coverPath, showRemoteCover) {
+        if (!showRemoteCover && (series.coverBook.coverPath.isNullOrBlank() || !File(series.coverBook.coverPath).exists())) {
             onRequestCover(series.coverBook)
         }
     }
@@ -599,7 +660,23 @@ fun SeriesFolderListRow(
                 contentAlignment = Alignment.Center
             ) {
                 val coverFile = series.coverBook.coverPath?.let { File(it) }
-                if (coverFile != null && coverFile.exists()) {
+                if (showRemoteCover && resolvedMetadataCoverUrl != null) {
+                    val remoteRequest = remember(context, resolvedMetadataCoverUrl) {
+                        ImageRequest.Builder(context)
+                            .data(resolvedMetadataCoverUrl)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = remoteRequest,
+                        contentDescription = stringResource(R.string.cd_cover_for, series.displayName),
+                        contentScale = ContentScale.Crop,
+                        onError = { remoteLoadError = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (coverFile != null && coverFile.exists()) {
                     AsyncImage(
                         model = coverFile,
                         contentDescription = stringResource(R.string.cd_cover_for, series.displayName),

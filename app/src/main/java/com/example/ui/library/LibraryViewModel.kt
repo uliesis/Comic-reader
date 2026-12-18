@@ -899,6 +899,7 @@ data class LibraryUiState(
     val selectedSeries: LibraryDisplayItem.SeriesFolderItem? = null,
     val availableSeries: List<SeriesSummary> = emptyList(),
     val bookSeriesLookup: Map<String, String?> = emptyMap(),
+    val linkedCoverUrlsByUri: Map<String, String> = emptyMap(),
     val readingBooks: List<ComicBookEntity> = emptyList(),
     val continueReadingBook: ComicBookEntity? = null,
     val preferences: ReaderPreferences = ReaderPreferences(),
@@ -1077,7 +1078,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private data class GuideLinkData(
         val guides: List<ReadingGuideEntity>,
         val steps: List<ReadingGuideStepEntity>,
-        val links: List<ComicLinkEntity>
+        val links: List<ComicLinkEntity>,
+        val comics: List<CollectionComicEntity>
     )
 
     private data class ExtraSelectionData(
@@ -1090,9 +1092,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val guideLinkFlow = combine(
         collectionDao.observeAllGuides(),
         collectionDao.observeAllGuideSteps(),
-        collectionDao.observeAllComicLinks()
-    ) { guides, steps, links ->
-        GuideLinkData(guides, steps, links)
+        collectionDao.observeAllComicLinks(),
+        collectionDao.observeAllComics()
+    ) { guides, steps, links, comics ->
+        GuideLinkData(guides, steps, links, comics)
     }
 
     private val extraSelectionFlow = combine(
@@ -1197,6 +1200,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val validReadingUris = inProgress.mapTo(HashSet()) { it.documentUri }
         val activeReadingSelection = extraSel.selectedReadingBookUris.filterTo(LinkedHashSet()) { it in validReadingUris }
 
+        val linkedCoverUrlsByUri = buildLinkedMetadataCoverUrlMap(
+            comics = guideData.comics,
+            steps = guideData.steps,
+            links = guideData.links
+        )
+
         LibraryUiState(
             folders = folders,
             books = books,
@@ -1208,6 +1217,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             selectedSeries = seriesGrouping.selectedSeries,
             availableSeries = seriesGrouping.availableSeries,
             bookSeriesLookup = seriesGrouping.bookSeriesLookup,
+            linkedCoverUrlsByUri = linkedCoverUrlsByUri,
             readingBooks = inProgress,
             continueReadingBook = continueBook,
             preferences = prefs,
@@ -1776,6 +1786,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
+    }
+
+    fun setAutoPageBackgroundColor(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoPageBackgroundColor(enabled) }
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -2557,3 +2571,50 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun buildUnknownSourcesSettingsIntent() = appUpdater.createUnknownSourcesSettingsIntent()
 }
+
+/**
+ * Builds a lookup from local ComicBookEntity.documentUri to downloaded Comic Vine / MangaUpdates
+ * cover URLs from linked collection comics, reading guide steps, and comic link rows.
+ */
+fun buildLinkedMetadataCoverUrlMap(
+    comics: List<CollectionComicEntity>,
+    steps: List<ReadingGuideStepEntity>,
+    links: List<ComicLinkEntity>
+): Map<String, String> {
+    if (comics.isEmpty() && steps.isEmpty() && links.isEmpty()) return emptyMap()
+    val comicsById = comics.associateBy { it.id }
+    val stepsById = steps.associateBy { it.id }
+    val result = LinkedHashMap<String, String>()
+
+    fun putIfPresent(uri: String?, url: String?) {
+        val cleanUri = uri?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (cleanUri !in result) {
+            result[cleanUri] = cleanUrl
+        }
+    }
+
+    // Priority 1: Direct ComicLinkEntity associations (latest links first if multiple exist)
+    for (link in links.sortedByDescending { it.updatedAt }) {
+        val linkedComicUrl = link.collectionComicId?.let { comicsById[it]?.effectiveCoverUrl }
+        val step = link.guideStepId?.let { stepsById[it] }
+        val stepLinkedComicUrl = step?.linkedComicId?.let { comicsById[it]?.effectiveCoverUrl }
+        val stepCoverUrl = step?.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+        putIfPresent(link.documentUri, linkedComicUrl ?: stepLinkedComicUrl ?: stepCoverUrl)
+    }
+
+    // Priority 2: CollectionComicEntity directly linked to a local documentUri
+    for (comic in comics) {
+        putIfPresent(comic.linkedDocumentUri, comic.effectiveCoverUrl)
+    }
+
+    // Priority 3: ReadingGuideStepEntity directly linked to a local documentUri
+    for (step in steps) {
+        val stepLinkedComicUrl = step.linkedComicId?.let { comicsById[it]?.effectiveCoverUrl }
+        val stepCoverUrl = step.coverUrl?.trim()?.takeIf { it.isNotEmpty() }
+        putIfPresent(step.linkedDocumentUri, stepLinkedComicUrl ?: stepCoverUrl)
+    }
+
+    return result
+}
+

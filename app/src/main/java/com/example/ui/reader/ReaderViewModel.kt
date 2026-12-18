@@ -91,6 +91,7 @@ data class ReaderUiState(
     val preferBubbleZoomGuidedMode: Boolean = false,
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
+    val autoPageBackgroundColor: Boolean = true,
     val isFullPagePeek: Boolean = false,
     val directionToastMessage: String? = null,
     val isEditingPanels: Boolean = false,
@@ -225,6 +226,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         preferBubbleZoomGuidedMode = prefs.preferBubbleZoomGuidedMode,
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
+                        autoPageBackgroundColor = prefs.autoPageBackgroundColor,
                         fullPageFitMode = prefs.fullPageFitMode,
                         twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
                         alwaysShowInPairs = prefs.alwaysShowInPairs,
@@ -835,6 +837,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         preferBubbleZoomGuidedMode = initialPreferBubbleZoom,
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
+                        autoPageBackgroundColor = prefs.autoPageBackgroundColor,
                         hasCustomCover = book?.hasCustomCover ?: false,
                         scanPreset = initialScanPreset,
                         scanContrast = initialScanContrast,
@@ -2153,6 +2156,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setKeepScreenOn(enabled: Boolean) {
         _uiState.update { it.copy(keepScreenOn = enabled) }
         viewModelScope.launch { repository.setKeepScreenOn(enabled) }
+    }
+
+    fun setAutoPageBackgroundColor(enabled: Boolean) {
+        _uiState.update { it.copy(autoPageBackgroundColor = enabled) }
+        viewModelScope.launch { repository.setAutoPageBackgroundColor(enabled) }
     }
 
     fun setFullPageFitMode(mode: FullPageFitMode) {
