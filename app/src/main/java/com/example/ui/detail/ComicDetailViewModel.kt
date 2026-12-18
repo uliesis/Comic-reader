@@ -1,6 +1,7 @@
 package com.example.ui.detail
 
 import android.app.Application
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -158,7 +159,14 @@ class ComicDetailViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLoading = true) }
-            reloadDetailInternal()
+            try {
+                reloadDetailInternal()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("PanelFlowDetail", "Failed to load comic detail", t)
+                _uiState.update { it.copy(isLoading = false) }
+            }
         }
     }
 
@@ -343,11 +351,22 @@ class ComicDetailViewModel(
                         externalIssueId = extIssueId,
                         externalSeriesId = extSeriesId
                     )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e("PanelFlowDetail", "Failed to enrich Comic Vine synopsis for comic ${targetCol.id}", t)
+                    false
                 } finally {
                     _uiState.update { it.copy(isFetchingRemoteSynopsis = false) }
                 }
                 if (updated) {
-                    reloadDetailInternal()
+                    try {
+                        reloadDetailInternal()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        Log.e("PanelFlowDetail", "Failed to reload detail after synopsis enrichment", t)
+                    }
                 }
             }
         }

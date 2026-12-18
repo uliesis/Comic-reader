@@ -3,6 +3,7 @@ package com.example.ui.reader
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +42,7 @@ import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
 import com.example.ui.i18n.AppLocaleManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -170,7 +172,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var lastGuidedPage: Int = -1
     private var lastGuidedStepIndex: Int = 0
 
-    private val statsIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val statsIoExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("PanelFlowStats", "Uncaught error in statsIoScope", throwable)
+    }
+    private val statsIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + statsIoExceptionHandler)
     private val statsJobLock = Any()
     private var lastStatsJob: Job? = null
     private val timeTracker = ReadingSessionTimeTracker()
@@ -319,7 +324,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     prev?.join()
                 } catch (_: Throwable) {
                 }
-                block()
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e("PanelFlowStats", "Stats IO write failed", t)
+                }
             }
             lastStatsJob = next
             return next
@@ -3228,8 +3239,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         observedIdiomsPairKey = pairKey
         userIdiomsObserveJob?.cancel()
         userIdiomsObserveJob = viewModelScope.launch {
-            userIdiomDao.observeByLanguagePair(srcCode, dstCode).collect { list ->
-                _uiState.update { it.copy(userIdiomsForCurrentPair = list) }
+            try {
+                userIdiomDao.observeByLanguagePair(srcCode, dstCode).collect { list ->
+                    _uiState.update { it.copy(userIdiomsForCurrentPair = list) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("PanelFlowReader", "Failed to observe user idioms for pair $pairKey", t)
+                _uiState.update { it.copy(userIdiomsForCurrentPair = emptyList()) }
             }
         }
     }
@@ -3318,6 +3336,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 throw e
+            } catch (t: Throwable) {
+                Log.e("PanelFlowReader", "Page translation failed unexpectedly", t)
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false
+                        )
+                    )
+                }
             }
         }
     }
@@ -3612,6 +3640,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 throw e
+            } catch (t: Throwable) {
+                Log.e("PanelFlowReader", "Auto translation failed for page $safePage", t)
+                _uiState.update { cur ->
+                    cur.copy(
+                        translation = cur.translation.copy(
+                            isTranslating = false,
+                            isDownloadingModel = false
+                        )
+                    )
+                }
             }
         }
     }
