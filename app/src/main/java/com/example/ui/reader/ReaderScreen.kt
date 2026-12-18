@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.automirrored.outlined.NavigateBefore
 import androidx.compose.material.icons.automirrored.outlined.NavigateNext
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.ChatBubble
@@ -210,7 +213,8 @@ fun ReaderScreen(
     onDeleteUserIdiom: (Long) -> Unit = {},
     onConfirmTranslatePage: () -> Unit = {},
     onStopTranslating: () -> Unit = {},
-    onTogglePageTranslationVisibility: () -> Unit = {}
+    onTogglePageTranslationVisibility: () -> Unit = {},
+    onToggleBookmark: (Int) -> Unit = {}
 ) {
     BackHandler {
         when {
@@ -503,7 +507,9 @@ fun ReaderScreen(
                     onUserActivity = latestOnReadingActivity,
                     verticalScrollHandle = verticalScrollHandle,
                     backgroundColor = readerBackgroundColor,
-                    autoMarginCrop = state.autoMarginCrop
+                    autoMarginCrop = state.autoMarginCrop,
+                    bookmarkedPages = state.bookmarkedPages,
+                    onToggleBookmark = onToggleBookmark
                 )
             }
 
@@ -564,7 +570,9 @@ fun ReaderScreen(
                     onToggleHud = { showHud = !showHud },
                     onUserActivity = latestOnReadingActivity,
                     useAutoPageBackground = useAutoPageBg,
-                    autoMarginCrop = state.autoMarginCrop
+                    autoMarginCrop = state.autoMarginCrop,
+                    bookmarkedPages = state.bookmarkedPages,
+                    onToggleBookmark = onToggleBookmark
                 )
             }
         }
@@ -952,6 +960,8 @@ fun ReaderScreen(
                                 documentUri = state.documentUri,
                                 pageIndex = pageIdx,
                                 isSelected = pageIdx == state.currentPage,
+                                isBookmarked = pageIdx in state.bookmarkedPages,
+                                eInkMode = state.eInkMode,
                                 getCachedThumbnail = onGetCachedPageThumbnail,
                                 loadThumbnail = onLoadPageThumbnail,
                                 onClick = { onJumpToPage(pageIdx) }
@@ -1426,51 +1436,83 @@ fun ReaderScreen(
             containerColor = colorScheme.surface
         ) {
             ProvideAppLocale {
-            var jumpInput by remember { mutableStateOf("") }
-            var jumpError by remember { mutableStateOf(false) }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_page_selector_title, state.pageCount),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(onClick = { showThumbnailSelector = false }) {
-                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
+                var jumpInput by remember { mutableStateOf("") }
+                var jumpError by remember { mutableStateOf(false) }
+                val safePageCount = state.pageCount.coerceAtLeast(1)
+                val targetScrollPage = state.currentPage.coerceIn(0, safePageCount - 1)
+                val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = targetScrollPage)
+                LaunchedEffect(showThumbnailSelector, targetScrollPage, state.pageCount) {
+                    if (showThumbnailSelector && state.pageCount > 0) {
+                        gridState.scrollToItem(targetScrollPage)
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = jumpInput,
-                        onValueChange = {
-                            jumpInput = it
-                            jumpError = false
-                        },
-                        label = { Text(stringResource(R.string.reader_jump_label, state.pageCount)) },
-                        isError = jumpError,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_page_selector_title, state.pageCount),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { showThumbnailSelector = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = jumpInput,
+                            onValueChange = {
+                                jumpInput = it
+                                jumpError = false
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.reader_jump_label, state.pageCount),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            isError = jumpError,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    val p = jumpInput.trim().toIntOrNull()
+                                    if (p != null && p in 1..state.pageCount) {
+                                        jumpError = false
+                                        showThumbnailSelector = false
+                                        jumpInput = ""
+                                        onJumpToPage(p - 1)
+                                    } else {
+                                        jumpError = true
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("reader_selector_jump_input")
+                        )
+                        Button(
+                            onClick = {
                                 val p = jumpInput.trim().toIntOrNull()
                                 if (p != null && p in 1..state.pageCount) {
                                     jumpError = false
@@ -1480,105 +1522,199 @@ fun ReaderScreen(
                                 } else {
                                     jumpError = true
                                 }
-                            }
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            val p = jumpInput.trim().toIntOrNull()
-                            if (p != null && p in 1..state.pageCount) {
-                                jumpError = false
-                                showThumbnailSelector = false
-                                jumpInput = ""
-                                onJumpToPage(p - 1)
-                            } else {
-                                jumpError = true
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 56.dp)
-                    ) {
-                        Text(stringResource(R.string.action_go))
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("reader_selector_jump_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_go),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
-                }
-                if (jumpError) {
-                    Text(
-                        text = stringResource(R.string.reader_jump_invalid, state.pageCount),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.error
-                    )
-                }
+                    if (jumpError) {
+                        Text(
+                            text = stringResource(R.string.reader_jump_invalid, state.pageCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.error
+                        )
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(420.dp)
-                ) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(count = state.pageCount, key = { it }) { pageIdx ->
-                            val isCurrent = pageIdx == state.currentPage
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = colorScheme.surfaceVariant,
-                                border = if (isCurrent) {
-                                    BorderStroke(2.dp, colorScheme.primary)
-                                } else {
-                                    BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                },
+                    if (state.bookmarks.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reader_page_selector_bookmarks, state.bookmarks.size),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
-                                    .aspectRatio(0.72f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onJumpToPage(pageIdx)
-                                        showThumbnailSelector = false
-                                    }
+                                    .fillMaxWidth()
+                                    .testTag("reader_selector_bookmarks_row")
                             ) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    var thumbBitmap by remember(state.documentUri, pageIdx) {
-                                        mutableStateOf(onGetCachedPageThumbnail(pageIdx))
-                                    }
-                                    LaunchedEffect(state.documentUri, pageIdx) {
-                                        if (thumbBitmap == null || thumbBitmap?.isRecycled == true) {
-                                            thumbBitmap = onLoadPageThumbnail(pageIdx)
-                                        }
-                                    }
-                                    val bmp = thumbBitmap
-                                    if (bmp != null && !bmp.isRecycled) {
-                                        Image(
-                                            bitmap = remember(bmp) { bmp.asImageBitmap() },
-                                            contentDescription = stringResource(R.string.cd_page_number, pageIdx + 1),
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-
-                                    Box(
+                                items(state.bookmarks.size, key = { idx -> state.bookmarks[idx].pageIndex }) { idx ->
+                                    val bm = state.bookmarks[idx]
+                                    val bmPageIdx = bm.pageIndex
+                                    val isCurrentBm = bmPageIdx == state.currentPage
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
                                         modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth()
-                                            .background(Color.Black.copy(alpha = 0.75f))
-                                            .padding(vertical = 4.dp),
-                                        contentAlignment = Alignment.Center
+                                            .width(52.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                onJumpToPage(bmPageIdx)
+                                                showThumbnailSelector = false
+                                            }
+                                            .testTag("reader_selector_bookmark_$bmPageIdx")
                                     ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = colorScheme.surfaceVariant,
+                                            border = if (isCurrentBm) {
+                                                BorderStroke(2.dp, colorScheme.primary)
+                                            } else {
+                                                BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f))
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.70f)
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                var bmThumb by remember(state.documentUri, bmPageIdx) {
+                                                    mutableStateOf(onGetCachedPageThumbnail(bmPageIdx))
+                                                }
+                                                LaunchedEffect(state.documentUri, bmPageIdx) {
+                                                    if (bmThumb == null || bmThumb?.isRecycled == true) {
+                                                        bmThumb = onLoadPageThumbnail(bmPageIdx)
+                                                    }
+                                                }
+                                                val bmp = bmThumb
+                                                if (bmp != null && !bmp.isRecycled) {
+                                                    Image(
+                                                        bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                                        contentDescription = stringResource(R.string.cd_bookmark_page, bmPageIdx + 1),
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                                    drawCompactCornerBookmarkBadge(
+                                                        cardSize = size,
+                                                        accentColor = colorScheme.primary,
+                                                        cutoutBackgroundColor = colorScheme.surface,
+                                                        eInkMode = state.eInkMode
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
-                                            text = "${pageIdx + 1}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = "${bmPageIdx + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = if (isCurrentBm) colorScheme.primary else colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
                         }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (state.bookmarks.isNotEmpty()) 290.dp else 370.dp)
+                    ) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(4),
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("reader_selector_page_grid")
+                        ) {
+                            items(count = state.pageCount, key = { it }) { pageIdx ->
+                                val isCurrent = pageIdx == state.currentPage
+                                val isBookmarked = pageIdx in state.bookmarkedPages
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = colorScheme.surfaceVariant,
+                                    border = if (isCurrent) {
+                                        BorderStroke(2.dp, colorScheme.primary)
+                                    } else {
+                                        BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    },
+                                    modifier = Modifier
+                                        .aspectRatio(0.72f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onJumpToPage(pageIdx)
+                                            showThumbnailSelector = false
+                                        }
+                                        .testTag("reader_selector_page_$pageIdx")
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        var thumbBitmap by remember(state.documentUri, pageIdx) {
+                                            mutableStateOf(onGetCachedPageThumbnail(pageIdx))
+                                        }
+                                        LaunchedEffect(state.documentUri, pageIdx) {
+                                            if (thumbBitmap == null || thumbBitmap?.isRecycled == true) {
+                                                thumbBitmap = onLoadPageThumbnail(pageIdx)
+                                            }
+                                        }
+                                        val bmp = thumbBitmap
+                                        if (bmp != null && !bmp.isRecycled) {
+                                            Image(
+                                                bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                                contentDescription = stringResource(R.string.cd_page_number, pageIdx + 1),
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+
+                                        if (isBookmarked) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                drawCompactCornerBookmarkBadge(
+                                                    cardSize = size,
+                                                    accentColor = colorScheme.primary,
+                                                    cutoutBackgroundColor = colorScheme.surface,
+                                                    eInkMode = state.eInkMode
+                                                )
+                                            }
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .fillMaxWidth()
+                                                .background(Color.Black.copy(alpha = 0.75f))
+                                                .padding(vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${pageIdx + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isCurrent) colorScheme.primaryContainer else Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            }
             }
         }
     }
@@ -1609,6 +1745,8 @@ private fun PageThumbnailItem(
     documentUri: String,
     pageIndex: Int,
     isSelected: Boolean,
+    isBookmarked: Boolean = false,
+    eInkMode: Boolean = false,
     getCachedThumbnail: (Int) -> Bitmap?,
     loadThumbnail: suspend (Int) -> Bitmap?,
     onClick: () -> Unit
@@ -1650,6 +1788,17 @@ private fun PageThumbnailItem(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            if (isBookmarked) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCompactCornerBookmarkBadge(
+                        cardSize = size,
+                        accentColor = colorScheme.primary,
+                        cutoutBackgroundColor = colorScheme.surface,
+                        eInkMode = eInkMode
+                    )
+                }
             }
 
             Box(

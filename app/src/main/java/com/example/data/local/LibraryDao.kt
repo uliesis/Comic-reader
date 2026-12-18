@@ -226,6 +226,27 @@ interface LibraryDao {
     @Query("DELETE FROM detected_page_panels WHERE documentUri IN (:uris)")
     suspend fun deleteAllDetectedPanelsByUris(uris: List<String>)
 
+    @Query("SELECT * FROM page_bookmarks WHERE documentUri = :documentUri ORDER BY pageIndex ASC")
+    fun observeBookmarksForBook(documentUri: String): Flow<List<PageBookmarkEntity>>
+
+    @Query("SELECT * FROM page_bookmarks WHERE documentUri = :documentUri ORDER BY pageIndex ASC")
+    suspend fun getBookmarksForBookOnce(documentUri: String): List<PageBookmarkEntity>
+
+    @Query("SELECT * FROM page_bookmarks WHERE documentUri = :documentUri AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun getBookmarkOnce(documentUri: String, pageIndex: Int): PageBookmarkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookmark(entity: PageBookmarkEntity)
+
+    @Query("DELETE FROM page_bookmarks WHERE documentUri = :documentUri AND pageIndex = :pageIndex")
+    suspend fun deleteBookmark(documentUri: String, pageIndex: Int)
+
+    @Query("DELETE FROM page_bookmarks WHERE documentUri = :documentUri")
+    suspend fun deleteAllBookmarksForBook(documentUri: String)
+
+    @Query("DELETE FROM page_bookmarks WHERE documentUri IN (:uris)")
+    suspend fun deleteAllBookmarksByUris(uris: List<String>)
+
     @Transaction
     suspend fun deleteBooksAndCachesBatch(uris: List<String>) {
         if (uris.isEmpty()) return
@@ -235,6 +256,7 @@ interface LibraryDao {
             deleteAllCustomBubblesByUris(chunk)
             deleteBookPageIndexesByUris(chunk)
             deleteAllDetectedPanelsByUris(chunk)
+            deleteAllBookmarksByUris(chunk)
         }
     }
 

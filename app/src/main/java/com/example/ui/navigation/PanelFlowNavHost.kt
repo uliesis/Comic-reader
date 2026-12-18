@@ -47,7 +47,7 @@ object Routes {
     const val MONTHLY_RECAP = "monthly_recap"
     const val EXPLORE = "explore"
     const val GUIDES = "guides?focusGuideId={focusGuideId}"
-    const val READER = "reader/{bookUriB64}"
+    const val READER = "reader/{bookUriB64}?page={page}"
     const val COMIC_DETAIL = "comic_detail?docUriB64={docUriB64}&colId={colId}&stepId={stepId}"
     const val OPDS_BROWSER = "opds_browser/{serverId}"
 
@@ -68,8 +68,9 @@ object Routes {
         )
     }
 
-    fun reader(bookUri: String): String {
-        return "reader/${encodeBookUri(bookUri)}"
+    fun reader(bookUri: String, pageIndex: Int? = null): String {
+        val base = "reader/${encodeBookUri(bookUri)}"
+        return if (pageIndex != null && pageIndex >= 0) "$base?page=$pageIndex" else base
     }
 
     fun comicDetail(
@@ -639,7 +640,10 @@ fun PanelFlowNavHost(
                 onSelectComicVineResult = detailViewModel::selectComicVineSearchResult,
                 onConfirmComicVineGuideOption = detailViewModel::confirmComicVineGuideOption,
                 onDismissComicVineGuideChoiceDialog = detailViewModel::dismissComicVineGuideChoiceDialog,
-                onRateComic = detailViewModel::setRating
+                onRateComic = detailViewModel::setRating,
+                onOpenBookmark = { docUri, pageIndex ->
+                    navController.navigate(Routes.reader(docUri, pageIndex))
+                }
             )
 
             if (showDetailPrefsSheet) {
@@ -683,17 +687,24 @@ fun PanelFlowNavHost(
 
         composable(
             route = Routes.READER,
-            arguments = listOf(navArgument("bookUriB64") { type = NavType.StringType })
+            arguments = listOf(
+                navArgument("bookUriB64") { type = NavType.StringType },
+                navArgument("page") {
+                    type = NavType.IntType
+                    defaultValue = -1
+                }
+            )
         ) { backStackEntry ->
             val token = backStackEntry.arguments?.getString("bookUriB64").orEmpty()
             val decodedUri = Routes.decodeBookUri(token)
+            val initialPageOverride = backStackEntry.arguments?.getInt("page")?.takeIf { it >= 0 }
             val readerViewModel: ReaderViewModel = viewModel()
             val readerState by readerViewModel.uiState.collectAsStateWithLifecycle()
             val pageZoomStates by readerViewModel.pageZoomStates.collectAsStateWithLifecycle()
 
-            LaunchedEffect(decodedUri) {
+            LaunchedEffect(decodedUri, initialPageOverride) {
                 if (decodedUri.isNotBlank()) {
-                    readerViewModel.loadBook(decodedUri)
+                    readerViewModel.loadBook(decodedUri, initialPageOverride)
                 }
             }
 
@@ -774,7 +785,8 @@ fun PanelFlowNavHost(
                 onDeleteUserIdiom = readerViewModel::deleteUserIdiom,
                 onConfirmTranslatePage = readerViewModel::confirmTranslatePage,
                 onStopTranslating = readerViewModel::stopTranslating,
-                onTogglePageTranslationVisibility = readerViewModel::togglePageTranslationVisibility
+                onTogglePageTranslationVisibility = readerViewModel::togglePageTranslationVisibility,
+                onToggleBookmark = readerViewModel::togglePageBookmark
             )
         }
     }

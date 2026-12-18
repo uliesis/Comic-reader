@@ -22,6 +22,7 @@ import com.example.data.local.CustomPageBubblesEntity
 import com.example.data.local.CustomPagePanelsEntity
 import com.example.data.local.DetectedPagePanelsEntity
 import com.example.data.local.LinkedFolderEntity
+import com.example.data.local.PageBookmarkEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.ReaderPreferencesStore
 import com.example.data.local.ReadingDailyStatsEntity
@@ -617,9 +618,11 @@ class LibraryRepository(context: Context) {
         deleteCoverFiles(booksToRemove)
         val uris = booksToRemove.map { it.documentUri }
         if (uris.isNotEmpty()) {
+            deleteBookmarkFilesByUris(uris)
             uris.chunked(400).forEach { chunk ->
                 dao.deleteBookPageIndexesByUris(chunk)
                 dao.deleteAllDetectedPanelsByUris(chunk)
+                dao.deleteAllBookmarksByUris(chunk)
             }
         }
         dao.deleteBooksForFolder(treeUri)
@@ -657,6 +660,7 @@ class LibraryRepository(context: Context) {
         }
         if (deletedBooks.isNotEmpty()) {
             deleteCoverFiles(deletedBooks)
+            deleteBookmarkFilesByUris(deletedBooks.map { it.documentUri })
             val now = System.currentTimeMillis()
             for (deleted in deletedBooks) {
                 collectionDao.handleFileDeletion(deleted.documentUri, now)
@@ -689,17 +693,29 @@ class LibraryRepository(context: Context) {
 
     private suspend fun deleteBookAndCaches(book: ComicBookEntity) {
         book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        deleteBookmarkFilesByUris(listOf(book.documentUri))
         collectionDao.handleFileDeletion(book.documentUri, System.currentTimeMillis())
         dao.deleteBook(book.documentUri)
         dao.deleteAllCustomPanelsForBook(book.documentUri)
         dao.deleteAllCustomBubblesForBook(book.documentUri)
         dao.deleteBookPageIndex(book.documentUri)
         dao.deleteAllDetectedPanelsForBook(book.documentUri)
+        dao.deleteAllBookmarksForBook(book.documentUri)
     }
 
     private fun deleteCoverFiles(books: List<ComicBookEntity>) {
         for (book in books) {
             book.coverPath?.let { path -> runCatching { File(path).delete() } }
+        }
+    }
+
+    private suspend fun deleteBookmarkFilesByUris(uris: List<String>) {
+        for (uri in uris) {
+            runCatching {
+                dao.getBookmarksForBookOnce(uri).forEach { bookmark ->
+                    bookmark.thumbnailPath?.let { path -> runCatching { File(path).delete() } }
+                }
+            }
         }
     }
 
@@ -932,6 +948,85 @@ class LibraryRepository(context: Context) {
         if (documentUri.isBlank()) return
         withContext(Dispatchers.IO) {
             dao.deleteCustomPageBubbles(documentUri, pageIndex)
+        }
+    }
+
+    fun observeBookmarks(documentUri: String): Flow<List<PageBookmarkEntity>> =
+        dao.observeBookmarksForBook(documentUri)
+
+    suspend fun getBookmarksOnce(documentUri: String): List<PageBookmarkEntity> =
+        if (documentUri.isBlank()) emptyList()
+        else withContext(Dispatchers.IO) { dao.getBookmarksForBookOnce(documentUri) }
+
+    /**
+     * Toggles a page bookmark for [documentUri] at [pageIndex].
+     * Returns true if the page is now bookmarked, false if the bookmark was removed.
+     */
+    suspend fun togglePageBookmark(
+        documentUri: String,
+        pageIndex: Int,
+        pageBitmap: Bitmap?
+    ): Boolean {
+        if (documentUri.isBlank() || pageIndex < 0) return false
+        val existing = withContext(Dispatchers.IO) { dao.getBookmarkOnce(documentUri, pageIndex) }
+        return if (existing != null) {
+            withContext(Dispatchers.IO) {
+                existing.thumbnailPath?.let { path -> runCatching { File(path).delete() } }
+                dao.deleteBookmark(documentUri, pageIndex)
+            }
+            false
+        } else {
+            val savedThumb = if (pageBitmap != null && !pageBitmap.isRecycled) {
+                archiveReader.saveBitmapAsBookmarkThumbnail(
+                    documentUri = documentUri,
+                    pageIndex = pageIndex,
+                    sourceBitmap = pageBitmap
+                )
+            } else {
+                null
+            }
+            withContext(Dispatchers.IO) {
+                dao.upsertBookmark(
+                    PageBookmarkEntity(
+                        documentUri = documentUri,
+                        pageIndex = pageIndex,
+                        thumbnailPath = savedThumb,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            true
+        }
+    }
+
+    suspend fun ensureBookmarkThumbnails(documentUri: String) = withContext(Dispatchers.IO) {
+        if (documentUri.isBlank()) return@withContext
+        val bookmarks = dao.getBookmarksForBookOnce(documentUri)
+        val missing = bookmarks.filter { bm ->
+            bm.thumbnailPath.isNullOrBlank() || !File(bm.thumbnailPath).exists()
+        }
+        if (missing.isEmpty()) return@withContext
+        var session: OpenedBookSession? = null
+        try {
+            session = openBookSession(documentUri)
+            for (bookmark in missing) {
+                ensureActive()
+                if (bookmark.pageIndex !in 0 until session.pageCount) continue
+                val bmp = archiveReader.decodePageThumbnail(session, bookmark.pageIndex) ?: continue
+                val path = archiveReader.saveBitmapAsBookmarkThumbnail(
+                    documentUri = documentUri,
+                    pageIndex = bookmark.pageIndex,
+                    sourceBitmap = bmp
+                )
+                if (!path.isNullOrBlank()) {
+                    dao.upsertBookmark(bookmark.copy(thumbnailPath = path))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { session?.close() }
         }
     }
 

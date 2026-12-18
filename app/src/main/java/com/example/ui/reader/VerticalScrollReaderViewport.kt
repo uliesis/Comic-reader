@@ -4,10 +4,11 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -46,21 +47,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -122,6 +131,8 @@ fun VerticalScrollReaderViewport(
     verticalScrollHandle: VerticalScrollHandle? = null,
     backgroundColor: Color = MaterialTheme.colorScheme.background,
     autoMarginCrop: Boolean = false,
+    bookmarkedPages: Set<Int> = emptySet(),
+    onToggleBookmark: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(0)
@@ -133,8 +144,10 @@ fun VerticalScrollReaderViewport(
     val latestOnVisiblePageChanged by rememberUpdatedState(onVisiblePageChanged)
     val latestOnUserActivity by rememberUpdatedState(onUserActivity)
     val latestOnToggleHud by rememberUpdatedState(onToggleHud)
+    val latestOnToggleBookmark by rememberUpdatedState(onToggleBookmark)
     val latestGetCachedBitmap by rememberUpdatedState(onGetCachedPageBitmap)
     val latestEnsureBitmapReady by rememberUpdatedState(onEnsurePageBitmapReady)
+    val accentColor = MaterialTheme.colorScheme.primary
 
     var lastReportedPage by remember(comicId) { mutableIntStateOf(initialPage) }
     val pageAspectRatios = remember(comicId) { mutableStateMapOf<Int, Float>() }
@@ -248,7 +261,10 @@ fun VerticalScrollReaderViewport(
                     },
                     onZoomStateChange = persistZoom,
                     onToggleHud = { latestOnToggleHud() },
-                    onUserActivity = { latestOnUserActivity() }
+                    onUserActivity = { latestOnUserActivity() },
+                    isBookmarked = pageIdx in bookmarkedPages,
+                    accentColor = accentColor,
+                    onToggleBookmark = { latestOnToggleBookmark(pageIdx) }
                 )
             }
         }
@@ -272,14 +288,31 @@ private fun VerticalScrollPageItem(
     onAspectRatioResolved: (Float) -> Unit,
     onZoomStateChange: (ZoomState) -> Unit,
     onToggleHud: () -> Unit,
-    onUserActivity: () -> Unit
+    onUserActivity: () -> Unit,
+    isBookmarked: Boolean,
+    accentColor: Color,
+    onToggleBookmark: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val latestOnZoomChange by rememberUpdatedState(onZoomStateChange)
     val latestOnToggleHud by rememberUpdatedState(onToggleHud)
     val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+    val latestOnToggleBookmark by rememberUpdatedState(onToggleBookmark)
     val latestDoubleTapZoomScale by rememberUpdatedState(doubleTapZoomScale)
     val latestEInkMode by rememberUpdatedState(eInkMode)
+    val foldProgress by animateFloatAsState(
+        targetValue = if (isBookmarked) 1f else 0f,
+        animationSpec = if (eInkMode) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 420f)
+        },
+        label = "verticalPageFoldProgress"
+    )
+    val cornerHitSizePx = with(density) { 56.dp.toPx() }
+    val pageContentDesc = stringResource(R.string.cd_page_number, pageIndex + 1)
 
     var bitmap by remember(comicId, pageIndex) {
         mutableStateOf(getCachedBitmap()?.takeIf { !it.isRecycled })
@@ -347,8 +380,25 @@ private fun VerticalScrollPageItem(
             .onSizeChanged { itemSizePx = it }
             .pointerInput(comicId, pageIndex) {
                 detectTapGestures(
-                    onTap = {
+                    onTap = { tapOffset ->
                         latestOnUserActivity()
+                        val w = itemSizePx.width.toFloat()
+                        val h = itemSizePx.height.toFloat()
+                        if (w > 4f && h > 4f) {
+                            val mappedPoint = mapViewportTapToCanvasSpace(
+                                tapOffset = tapOffset,
+                                viewportWidth = w,
+                                viewportHeight = h,
+                                scale = scaleAnim.value,
+                                offset = offsetAnim.value
+                            )
+                            val pageRect = Rect(0f, 0f, w, h)
+                            if (hitTestCornerFold(mappedPoint, pageRect, FoldCorner.TOP_RIGHT, cornerHitSizePx)) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestOnToggleBookmark()
+                                return@detectTapGestures
+                            }
+                        }
                         latestOnToggleHud()
                     },
                     onDoubleTap = { tapOffset ->
@@ -452,24 +502,36 @@ private fun VerticalScrollPageItem(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .semantics { contentDescription = pageContentDesc }
                     .graphicsLayer {
                         scaleX = scaleAnim.value
                         scaleY = scaleAnim.value
                         translationX = offsetAnim.value.x
                         translationY = offsetAnim.value.y
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
                     }
             ) {
                 val isCropped = PageMarginCropDetector.isEffectivelyCropped(effectiveCrop)
-                if (isCropped) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val srcX = (effectiveCrop.left * imageBitmap.width).roundToInt()
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val pageRect = Rect(0f, 0f, size.width, size.height)
+                    val srcX = if (isCropped) {
+                        (effectiveCrop.left * imageBitmap.width).roundToInt()
                             .coerceIn(0, (imageBitmap.width - 1).coerceAtLeast(0))
-                        val srcY = (effectiveCrop.top * imageBitmap.height).roundToInt()
+                    } else 0
+                    val srcY = if (isCropped) {
+                        (effectiveCrop.top * imageBitmap.height).roundToInt()
                             .coerceIn(0, (imageBitmap.height - 1).coerceAtLeast(0))
-                        val srcW = (effectiveCrop.width * imageBitmap.width).roundToInt()
+                    } else 0
+                    val srcW = if (isCropped) {
+                        (effectiveCrop.width * imageBitmap.width).roundToInt()
                             .coerceIn(1, (imageBitmap.width - srcX).coerceAtLeast(1))
-                        val srcH = (effectiveCrop.height * imageBitmap.height).roundToInt()
+                    } else imageBitmap.width
+                    val srcH = if (isCropped) {
+                        (effectiveCrop.height * imageBitmap.height).roundToInt()
                             .coerceIn(1, (imageBitmap.height - srcY).coerceAtLeast(1))
+                    } else imageBitmap.height
+
+                    val drawPageAndOverlay: () -> Unit = {
                         drawImage(
                             image = imageBitmap,
                             srcOffset = IntOffset(srcX, srcY),
@@ -483,48 +545,64 @@ private fun VerticalScrollPageItem(
                             filterQuality = FilterQuality.Medium
                         )
                         if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
-                            val fullW = size.width / effectiveCrop.width.coerceAtLeast(0.01f)
-                            val fullH = size.height / effectiveCrop.height.coerceAtLeast(0.01f)
-                            val fullLeft = -effectiveCrop.left * fullW
-                            val fullTop = -effectiveCrop.top * fullH
-                            clipRect(0f, 0f, size.width, size.height) {
+                            if (isCropped) {
+                                val fullW = size.width / effectiveCrop.width.coerceAtLeast(0.01f)
+                                val fullH = size.height / effectiveCrop.height.coerceAtLeast(0.01f)
+                                val fullLeft = -effectiveCrop.left * fullW
+                                val fullTop = -effectiveCrop.top * fullH
+                                clipRect(0f, 0f, size.width, size.height) {
+                                    drawIntoCanvas { canvas ->
+                                        translatedOverlayPainter.drawOverlay(
+                                            canvas = canvas.nativeCanvas,
+                                            overlay = pageOverlay,
+                                            pageLeft = fullLeft,
+                                            pageTop = fullTop,
+                                            pageWidth = fullW,
+                                            pageHeight = fullH,
+                                            eInkMode = eInkMode
+                                        )
+                                    }
+                                }
+                            } else {
                                 drawIntoCanvas { canvas ->
                                     translatedOverlayPainter.drawOverlay(
                                         canvas = canvas.nativeCanvas,
                                         overlay = pageOverlay,
-                                        pageLeft = fullLeft,
-                                        pageTop = fullTop,
-                                        pageWidth = fullW,
-                                        pageHeight = fullH,
+                                        pageLeft = 0f,
+                                        pageTop = 0f,
+                                        pageWidth = size.width,
+                                        pageHeight = size.height,
                                         eInkMode = eInkMode
                                     )
                                 }
                             }
                         }
                     }
-                } else {
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
-                        contentScale = ContentScale.FillWidth,
-                        colorFilter = colorFilter,
-                        filterQuality = FilterQuality.Medium,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawIntoCanvas { canvas ->
-                                translatedOverlayPainter.drawOverlay(
-                                    canvas = canvas.nativeCanvas,
-                                    overlay = pageOverlay,
-                                    pageLeft = 0f,
-                                    pageTop = 0f,
-                                    pageWidth = size.width,
-                                    pageHeight = size.height,
-                                    eInkMode = eInkMode
-                                )
-                            }
+
+                    if (foldProgress > 0.01f) {
+                        val foldSizePx = computePageFoldSizePx(
+                            pageWidth = size.width,
+                            pageHeight = size.height,
+                            minFoldPx = 20.dp.toPx(),
+                            maxFoldPx = 44.dp.toPx()
+                        ) * foldProgress
+                        val cutoutPath = buildCornerCutoutPath(
+                            pageRect = pageRect,
+                            corner = FoldCorner.TOP_RIGHT,
+                            foldSizePx = foldSizePx
+                        )
+                        clipPath(cutoutPath, clipOp = ClipOp.Difference) {
+                            drawPageAndOverlay()
                         }
+                        drawPageCornerDogEar(
+                            pageRect = pageRect,
+                            corner = FoldCorner.TOP_RIGHT,
+                            foldProgress = foldProgress,
+                            accentColor = accentColor,
+                            eInkMode = eInkMode
+                        )
+                    } else {
+                        drawPageAndOverlay()
                     }
                 }
             }

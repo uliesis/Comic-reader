@@ -13,6 +13,7 @@ import com.example.data.archive.OpenedBookSession
 import com.example.data.library.ReadingSessionTimeTracker
 import com.example.data.library.ReadingStatsCalculator
 import com.example.data.local.DEFAULT_DOUBLE_TAP_ZOOM_SCALE
+import com.example.data.local.PageBookmarkEntity
 import com.example.data.local.ReaderPreferences
 import com.example.data.local.sanitizeDoubleTapZoomScale
 import com.example.data.local.UserIdiomEntity
@@ -125,7 +126,9 @@ data class ReaderUiState(
     val translation: PageTranslationUiState = PageTranslationUiState(),
     val pageTranslations: Map<Int, TranslatedPageOverlay> = emptyMap(),
     val hiddenTranslationPages: Set<Int> = emptySet(),
-    val userIdiomsForCurrentPair: List<UserIdiomEntity> = emptyList()
+    val userIdiomsForCurrentPair: List<UserIdiomEntity> = emptyList(),
+    val bookmarks: List<PageBookmarkEntity> = emptyList(),
+    val bookmarkedPages: Set<Int> = emptySet()
 ) {
     val activePageOverlay: TranslatedPageOverlay?
         get() = pageTranslations[currentPage]
@@ -202,6 +205,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var translationRunJob: Job? = null
     private var translationPreloadJob: Job? = null
     private var userIdiomsObserveJob: Job? = null
+    private var bookmarksObserveJob: Job? = null
     private var observedIdiomsPairKey: String? = null
     private var hasUserPickedTargetLanguage: Boolean = false
 
@@ -258,6 +262,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         translationRunJob?.cancel()
         translationPreloadJob?.cancel()
         userIdiomsObserveJob?.cancel()
+        bookmarksObserveJob?.cancel()
         activeSession?.close()
         activeSession = null
         super.onCleared()
@@ -751,10 +756,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadBook(documentUri: String) {
-        if ((activeSession?.documentUri == documentUri && _uiState.value.bitmap != null) ||
-            (_uiState.value.documentUri == documentUri && pageLoadJob?.isActive == true)
-        ) {
+    fun loadBook(documentUri: String, initialPageOverride: Int? = null) {
+        val validOverride = initialPageOverride?.takeIf { it >= 0 }
+        if (activeSession?.documentUri == documentUri && _uiState.value.bitmap != null) {
+            if (validOverride != null) {
+                jumpToPage(validOverride)
+            }
+            return
+        }
+        if (_uiState.value.documentUri == documentUri && pageLoadJob?.isActive == true) {
             return
         }
         val previousUri = trackedBookUri
@@ -801,8 +811,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 lastGuidedPage = -1
                 lastGuidedStepIndex = 0
                 val initialType = book?.comicTypeEnum() ?: prefs.defaultComicType
-                val initialPage = (book?.currentPage ?: 0).coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
-                val initialStep = (book?.currentPanelIndex ?: 0).coerceAtLeast(0)
+                val requestedStartPage = validOverride ?: (book?.currentPage ?: 0)
+                val initialPage = requestedStartPage.coerceIn(0, (session.pageCount - 1).coerceAtLeast(0))
+                val initialStep = if (validOverride != null) 0 else (book?.currentPanelIndex ?: 0).coerceAtLeast(0)
                 val initialScanPreset = book?.scanPresetEnum() ?: ScanPreset.ORIGINAL
                 val initialScanContrast = ScanEnhancementUtils.sanitizeContrast(
                     book?.scanContrast ?: ScanEnhancementUtils.DEFAULT_CONTRAST
@@ -858,10 +869,25 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             autoTranslateEnabled = prefs.autoTranslateEnabled
                         ),
                         pageTranslations = emptyMap(),
-                        hiddenTranslationPages = emptySet()
+                        hiddenTranslationPages = emptySet(),
+                        bookmarks = emptyList(),
+                        bookmarkedPages = emptySet()
                     )
                 }
                 refreshUserIdiomsObserver()
+                bookmarksObserveJob?.cancel()
+                bookmarksObserveJob = viewModelScope.launch {
+                    repository.observeBookmarks(documentUri).collect { bookmarkList ->
+                        val pageSet = bookmarkList.mapTo(LinkedHashSet()) { it.pageIndex }
+                        _uiState.update { cur ->
+                            if (cur.documentUri == documentUri) {
+                                cur.copy(bookmarks = bookmarkList, bookmarkedPages = pageSet)
+                            } else {
+                                cur
+                            }
+                        }
+                    }
+                }
 
                 repository.ensureCleanStatsResetOnce()
                 awaitStatsWritesForTest()
@@ -2254,6 +2280,38 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun loadPageThumbnail(pageIndex: Int): Bitmap? {
         val session = activeSession ?: return null
         return repository.decodePageThumbnail(session, pageIndex)
+    }
+
+    fun togglePageBookmark(pageIndex: Int) {
+        val state = _uiState.value
+        val uri = state.documentUri
+        if (uri.isBlank() || state.pageCount <= 0 || pageIndex !in 0 until state.pageCount) return
+        if (state.readingMode == ReadingMode.PANEL_BY_PANEL || state.readingMode == ReadingMode.BUBBLE_ZOOM) {
+            return
+        }
+        noteReadingActivity()
+        viewModelScope.launch {
+            val resolvedBitmap = when {
+                pageIndex == state.currentPage -> state.bitmap?.takeIf { !it.isRecycled }
+                state.isTwoPageSpreadActive && state.activeSpread?.secondaryPageIndex == pageIndex ->
+                    state.spreadSecondaryBitmap?.takeIf { !it.isRecycled }
+                else -> null
+            } ?: getCachedPageBitmap(pageIndex) ?: loadPageThumbnail(pageIndex)
+            val isNowBookmarked = repository.togglePageBookmark(
+                documentUri = uri,
+                pageIndex = pageIndex,
+                pageBitmap = resolvedBitmap
+            )
+            _uiState.update { cur ->
+                cur.copy(
+                    directionToastMessage = str(
+                        if (isNowBookmarked) R.string.reader_toast_bookmark_added
+                        else R.string.reader_toast_bookmark_removed,
+                        pageIndex + 1
+                    )
+                )
+            }
+        }
     }
 
     fun clearDirectionToast() {

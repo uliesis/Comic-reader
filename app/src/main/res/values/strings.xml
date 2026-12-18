@@ -1426,4 +1426,9 @@
     <string name="cd_edit_idiom">Edit idiom</string>
     <string name="cd_delete_idiom">Delete idiom</string>
     <string name="reader_analyzing_loading">Loading…</string>
+    <string name="reader_toast_bookmark_added">Page %1$d bookmarked</string>
+    <string name="reader_toast_bookmark_removed">Bookmark removed from Page %1$d</string>
+    <string name="reader_page_selector_bookmarks">Bookmarks (%1$d)</string>
+    <string name="detail_section_bookmarks">Bookmarks</string>
+    <string name="cd_bookmark_page">Bookmarked page %1$d</string>
 </resources>

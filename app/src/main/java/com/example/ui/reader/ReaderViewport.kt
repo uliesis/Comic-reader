@@ -214,6 +214,8 @@ fun ReaderViewport(
     onUserActivity: () -> Unit = {},
     useAutoPageBackground: Boolean = false,
     autoMarginCrop: Boolean = false,
+    bookmarkedPages: Set<Int> = emptySet(),
+    onToggleBookmark: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeBitmap = if (!eInkMode &&
@@ -683,6 +685,117 @@ fun ReaderViewport(
             else -> NormalizedRect(0f, 0f, 1f, 1f)
         }
 
+        // Compute exact rendered sheet bounds for normal Full Page mode so tap hit-testing and Canvas dog-ear drawing stay 1:1 aligned
+        val clipSingleMarginsInFullPage = !isDualBitmapSpread &&
+            PageMarginCropDetector.isEffectivelyCropped(effectiveSingleCrop) &&
+            (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview)
+
+        val singleSheetRect: Rect? = if (!isDualBitmapSpread) {
+            val sLeft = baseLeft + fitScrollTx
+            val sTop = baseTop + fitScrollTy
+            if (clipSingleMarginsInFullPage) {
+                val cLeft = sLeft + effectiveSingleCrop.left * fittedW
+                val cTop = sTop + effectiveSingleCrop.top * fittedH
+                val cW = effectiveSingleCrop.width * fittedW
+                val cH = effectiveSingleCrop.height * fittedH
+                Rect(cLeft, cTop, cLeft + cW, cTop + cH)
+            } else {
+                Rect(sLeft, sTop, sLeft + fittedW, sTop + fittedH)
+            }
+        } else {
+            null
+        }
+
+        val applySpreadCropInFullPage = isDualBitmapSpread &&
+            autoMarginCrop &&
+            (!useSpreadPanelSteps || activeStepIsOverview)
+
+        val leftSheetRect: Rect? = if (isDualBitmapSpread && leftSpreadImage != null) {
+            val sLeft = baseLeft + fitScrollTx
+            val sTop = baseTop + fitScrollTy
+            val halfW = fittedW * 0.5f
+            val spineX = sLeft + halfW
+            val lCrop = if (applySpreadCropInFullPage) leftSpreadCropRect else PageMarginCropDetector.FULL_PAGE_BOUNDS
+            val lSrcX = (lCrop.left * leftSpreadImage.width).roundToInt().coerceIn(0, (leftSpreadImage.width - 1).coerceAtLeast(0))
+            val lSrcY = (lCrop.top * leftSpreadImage.height).roundToInt().coerceIn(0, (leftSpreadImage.height - 1).coerceAtLeast(0))
+            val lSrcW = (lCrop.width * leftSpreadImage.width).roundToInt().coerceIn(1, (leftSpreadImage.width - lSrcX).coerceAtLeast(1))
+            val lSrcH = (lCrop.height * leftSpreadImage.height).roundToInt().coerceIn(1, (leftSpreadImage.height - lSrcY).coerceAtLeast(1))
+            val scaleL = min(halfW / lSrcW.toFloat().coerceAtLeast(1f), fittedH / lSrcH.toFloat().coerceAtLeast(1f))
+            val drawW = lSrcW * scaleL
+            val drawH = lSrcH * scaleL
+            val drawLeft = spineX - drawW
+            val drawTop = sTop + (fittedH - drawH) * 0.5f
+            Rect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+        } else {
+            null
+        }
+
+        val rightSheetRect: Rect? = if (isDualBitmapSpread && rightSpreadImage != null) {
+            val sLeft = baseLeft + fitScrollTx
+            val sTop = baseTop + fitScrollTy
+            val halfW = fittedW * 0.5f
+            val spineX = sLeft + halfW
+            val rCrop = if (applySpreadCropInFullPage) rightSpreadCropRect else PageMarginCropDetector.FULL_PAGE_BOUNDS
+            val rSrcX = (rCrop.left * rightSpreadImage.width).roundToInt().coerceIn(0, (rightSpreadImage.width - 1).coerceAtLeast(0))
+            val rSrcY = (rCrop.top * rightSpreadImage.height).roundToInt().coerceIn(0, (rightSpreadImage.height - 1).coerceAtLeast(0))
+            val rSrcW = (rCrop.width * rightSpreadImage.width).roundToInt().coerceIn(1, (rightSpreadImage.width - rSrcX).coerceAtLeast(1))
+            val rSrcH = (rCrop.height * rightSpreadImage.height).roundToInt().coerceIn(1, (rightSpreadImage.height - rSrcY).coerceAtLeast(1))
+            val scaleR = min(halfW / rSrcW.toFloat().coerceAtLeast(1f), fittedH / rSrcH.toFloat().coerceAtLeast(1f))
+            val drawW = rSrcW * scaleR
+            val drawH = rSrcH * scaleR
+            val drawLeft = spineX
+            val drawTop = sTop + (fittedH - drawH) * 0.5f
+            Rect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+        } else {
+            null
+        }
+
+        val latestSingleSheetRect by rememberUpdatedState(singleSheetRect)
+        val latestLeftSheetRect by rememberUpdatedState(leftSheetRect)
+        val latestRightSheetRect by rememberUpdatedState(rightSheetRect)
+
+        val isSingleBookmarkedTarget = !isDualBitmapSpread && isNormalFullPageMode && (currentPage in bookmarkedPages)
+        val leftSpreadPageIdx = spreadSlot?.leftPageIndex
+        val rightSpreadPageIdx = spreadSlot?.rightPageIndex
+        val isLeftSpreadBookmarkedTarget = isDualBitmapSpread && isNormalFullPageMode && (leftSpreadPageIdx != null && leftSpreadPageIdx in bookmarkedPages)
+        val isRightSpreadBookmarkedTarget = isDualBitmapSpread && isNormalFullPageMode && (rightSpreadPageIdx != null && rightSpreadPageIdx in bookmarkedPages)
+
+        val singleFoldAnim = remember(currentPage, isDualBitmapSpread) {
+            Animatable(if (isSingleBookmarkedTarget) 1f else 0f)
+        }
+        LaunchedEffect(currentPage, isDualBitmapSpread, isSingleBookmarkedTarget, eInkMode) {
+            val target = if (isSingleBookmarkedTarget) 1f else 0f
+            if (eInkMode) {
+                singleFoldAnim.snapTo(target)
+            } else {
+                singleFoldAnim.animateTo(target, spring(dampingRatio = 0.78f, stiffness = 420f))
+            }
+        }
+
+        val leftSpreadFoldAnim = remember(leftSpreadPageIdx, isDualBitmapSpread) {
+            Animatable(if (isLeftSpreadBookmarkedTarget) 1f else 0f)
+        }
+        LaunchedEffect(leftSpreadPageIdx, isDualBitmapSpread, isLeftSpreadBookmarkedTarget, eInkMode) {
+            val target = if (isLeftSpreadBookmarkedTarget) 1f else 0f
+            if (eInkMode) {
+                leftSpreadFoldAnim.snapTo(target)
+            } else {
+                leftSpreadFoldAnim.animateTo(target, spring(dampingRatio = 0.78f, stiffness = 420f))
+            }
+        }
+
+        val rightSpreadFoldAnim = remember(rightSpreadPageIdx, isDualBitmapSpread) {
+            Animatable(if (isRightSpreadBookmarkedTarget) 1f else 0f)
+        }
+        LaunchedEffect(rightSpreadPageIdx, isDualBitmapSpread, isRightSpreadBookmarkedTarget, eInkMode) {
+            val target = if (isRightSpreadBookmarkedTarget) 1f else 0f
+            if (eInkMode) {
+                rightSpreadFoldAnim.snapTo(target)
+            } else {
+                rightSpreadFoldAnim.animateTo(target, spring(dampingRatio = 0.78f, stiffness = 420f))
+            }
+        }
+
         fun clampOffset(
             tx: Float,
             ty: Float,
@@ -873,6 +986,8 @@ fun ReaderViewport(
         val latestOnToggleGuidedMode by rememberUpdatedState(onToggleGuidedMode)
         val latestOnToggleHud by rememberUpdatedState(onToggleHud)
         val latestOnUserActivity by rememberUpdatedState(onUserActivity)
+        val latestOnToggleBookmark by rememberUpdatedState(onToggleBookmark)
+        val latestIsDualBitmapSpread by rememberUpdatedState(isDualBitmapSpread)
 
         fun resolveCachedPageBitmap(pageIdx: Int): Bitmap? {
             pageBitmapCache[pageCacheKey(latestComicId, pageIdx)]?.takeIf { !it.isRecycled }?.let { return it }
@@ -1214,11 +1329,57 @@ fun ReaderViewport(
             }
         }
 
-        val onFullPageSingleTap: (Offset) -> Unit = { offset ->
+        val onFullPageSingleTap: (Offset) -> Unit = onTap@{ offset ->
             val curScale = if (latestEInkMode) {
                 latestCurrentPageZoomState.scale
             } else {
                 latestFullPageZoomScaleAnim.value
+            }
+            val curOffset = if (latestEInkMode) {
+                latestCurrentPageZoomState.offset
+            } else {
+                latestFullPageZoomOffsetAnim.value
+            }
+            // Corner dog-ear bookmarking is active strictly in Full Page mode (disabled in Panel-by-Panel & Bubble Zoom)
+            if (latestReadingMode == ReadingMode.FULL_PAGE) {
+                val mappedPoint = mapViewportTapToCanvasSpace(
+                    tapOffset = offset,
+                    viewportWidth = latestBoxW,
+                    viewportHeight = latestBoxH,
+                    scale = curScale,
+                    offset = curOffset
+                )
+                val cornerHitSizePx = with(density) { 56.dp.toPx() }
+                if (latestIsDualBitmapSpread) {
+                    val leftIdx = latestActiveSpread?.leftPageIndex
+                    val rightIdx = latestActiveSpread?.rightPageIndex
+                    val lRect = latestLeftSheetRect
+                    val rRect = latestRightSheetRect
+                    if (leftIdx != null && lRect != null &&
+                        hitTestCornerFold(mappedPoint, lRect, FoldCorner.TOP_LEFT, cornerHitSizePx)
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnUserActivity()
+                        latestOnToggleBookmark(leftIdx)
+                        return@onTap
+                    }
+                    if (rightIdx != null && rRect != null &&
+                        hitTestCornerFold(mappedPoint, rRect, FoldCorner.TOP_RIGHT, cornerHitSizePx)
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnUserActivity()
+                        latestOnToggleBookmark(rightIdx)
+                        return@onTap
+                    }
+                } else {
+                    val sRect = latestSingleSheetRect
+                    if (sRect != null && hitTestCornerFold(mappedPoint, sRect, FoldCorner.TOP_RIGHT, cornerHitSizePx)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnUserActivity()
+                        latestOnToggleBookmark(latestCurrentPage)
+                        return@onTap
+                    }
+                }
             }
             if (curScale > 1.01f) {
                 latestOnToggleHud()
@@ -1836,35 +1997,59 @@ fun ReaderViewport(
                             val drawH = lSrcH * scaleL
                             val drawLeft = spineX - drawW
                             val drawTop = dstTop + (dstH - drawH) * 0.5f
-                            drawImage(
-                                image = leftImg,
-                                srcOffset = IntOffset(lSrcX, lSrcY),
-                                srcSize = IntSize(lSrcW, lSrcH),
-                                dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
-                                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.High,
-                                colorFilter = activeColorFilter
-                            )
                             val leftPageIdx = activeSpread?.leftPageIndex
                             val leftOverlay = leftPageIdx?.let { visiblePageTranslations[it] }
-                            if (leftOverlay != null) {
-                                val fullW = leftImg.width * scaleL
-                                val fullH = leftImg.height * scaleL
-                                val fullLeft = drawLeft - lCrop.left * fullW
-                                val fullTop = drawTop - lCrop.top * fullH
-                                clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
-                                    drawIntoCanvas { canvas ->
-                                        translatedOverlayPainter.drawOverlay(
-                                            canvas = canvas.nativeCanvas,
-                                            overlay = leftOverlay,
-                                            pageLeft = fullLeft,
-                                            pageTop = fullTop,
-                                            pageWidth = fullW,
-                                            pageHeight = fullH,
-                                            eInkMode = eInkMode
-                                        )
+                            val drawLeftSheet: () -> Unit = {
+                                drawImage(
+                                    image = leftImg,
+                                    srcOffset = IntOffset(lSrcX, lSrcY),
+                                    srcSize = IntSize(lSrcW, lSrcH),
+                                    dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                                    dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                                    filterQuality = FilterQuality.High,
+                                    colorFilter = activeColorFilter
+                                )
+                                if (leftOverlay != null) {
+                                    val fullW = leftImg.width * scaleL
+                                    val fullH = leftImg.height * scaleL
+                                    val fullLeft = drawLeft - lCrop.left * fullW
+                                    val fullTop = drawTop - lCrop.top * fullH
+                                    clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
+                                        drawIntoCanvas { canvas ->
+                                            translatedOverlayPainter.drawOverlay(
+                                                canvas = canvas.nativeCanvas,
+                                                overlay = leftOverlay,
+                                                pageLeft = fullLeft,
+                                                pageTop = fullTop,
+                                                pageWidth = fullW,
+                                                pageHeight = fullH,
+                                                eInkMode = eInkMode
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            val lFold = if (isNormalFullPageMode) leftSpreadFoldAnim.value else 0f
+                            val lPageRect = Rect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+                            if (lFold > 0.01f) {
+                                val foldSizePx = computePageFoldSizePx(
+                                    pageWidth = drawW,
+                                    pageHeight = drawH,
+                                    minFoldPx = 20.dp.toPx(),
+                                    maxFoldPx = 44.dp.toPx()
+                                ) * lFold
+                                clipPath(buildCornerCutoutPath(lPageRect, FoldCorner.TOP_LEFT, foldSizePx), ClipOp.Difference) {
+                                    drawLeftSheet()
+                                }
+                                drawPageCornerDogEar(
+                                    pageRect = lPageRect,
+                                    corner = FoldCorner.TOP_LEFT,
+                                    foldProgress = lFold,
+                                    accentColor = accentColor,
+                                    eInkMode = eInkMode
+                                )
+                            } else {
+                                drawLeftSheet()
                             }
                         } else if (showFillerOnLeft) {
                             drawIntoCanvas { canvas ->
@@ -1895,35 +2080,59 @@ fun ReaderViewport(
                             val drawH = rSrcH * scaleR
                             val drawLeft = spineX
                             val drawTop = dstTop + (dstH - drawH) * 0.5f
-                            drawImage(
-                                image = rightImg,
-                                srcOffset = IntOffset(rSrcX, rSrcY),
-                                srcSize = IntSize(rSrcW, rSrcH),
-                                dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
-                                dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.High,
-                                colorFilter = activeColorFilter
-                            )
                             val rightPageIdx = activeSpread?.rightPageIndex
                             val rightOverlay = rightPageIdx?.let { visiblePageTranslations[it] }
-                            if (rightOverlay != null) {
-                                val fullW = rightImg.width * scaleR
-                                val fullH = rightImg.height * scaleR
-                                val fullLeft = drawLeft - rCrop.left * fullW
-                                val fullTop = drawTop - rCrop.top * fullH
-                                clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
-                                    drawIntoCanvas { canvas ->
-                                        translatedOverlayPainter.drawOverlay(
-                                            canvas = canvas.nativeCanvas,
-                                            overlay = rightOverlay,
-                                            pageLeft = fullLeft,
-                                            pageTop = fullTop,
-                                            pageWidth = fullW,
-                                            pageHeight = fullH,
-                                            eInkMode = eInkMode
-                                        )
+                            val drawRightSheet: () -> Unit = {
+                                drawImage(
+                                    image = rightImg,
+                                    srcOffset = IntOffset(rSrcX, rSrcY),
+                                    srcSize = IntSize(rSrcW, rSrcH),
+                                    dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                                    dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                                    filterQuality = FilterQuality.High,
+                                    colorFilter = activeColorFilter
+                                )
+                                if (rightOverlay != null) {
+                                    val fullW = rightImg.width * scaleR
+                                    val fullH = rightImg.height * scaleR
+                                    val fullLeft = drawLeft - rCrop.left * fullW
+                                    val fullTop = drawTop - rCrop.top * fullH
+                                    clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
+                                        drawIntoCanvas { canvas ->
+                                            translatedOverlayPainter.drawOverlay(
+                                                canvas = canvas.nativeCanvas,
+                                                overlay = rightOverlay,
+                                                pageLeft = fullLeft,
+                                                pageTop = fullTop,
+                                                pageWidth = fullW,
+                                                pageHeight = fullH,
+                                                eInkMode = eInkMode
+                                            )
+                                        }
                                     }
                                 }
+                            }
+                            val rFold = if (isNormalFullPageMode) rightSpreadFoldAnim.value else 0f
+                            val rPageRect = Rect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+                            if (rFold > 0.01f) {
+                                val foldSizePx = computePageFoldSizePx(
+                                    pageWidth = drawW,
+                                    pageHeight = drawH,
+                                    minFoldPx = 20.dp.toPx(),
+                                    maxFoldPx = 44.dp.toPx()
+                                ) * rFold
+                                clipPath(buildCornerCutoutPath(rPageRect, FoldCorner.TOP_RIGHT, foldSizePx), ClipOp.Difference) {
+                                    drawRightSheet()
+                                }
+                                drawPageCornerDogEar(
+                                    pageRect = rPageRect,
+                                    corner = FoldCorner.TOP_RIGHT,
+                                    foldProgress = rFold,
+                                    accentColor = accentColor,
+                                    eInkMode = eInkMode
+                                )
+                            } else {
+                                drawRightSheet()
                             }
                         } else if (showFillerOnRight) {
                             drawIntoCanvas { canvas ->
@@ -1962,6 +2171,8 @@ fun ReaderViewport(
                         // in Full Page, Panel overview, and Bubble Zoom we draw only the non-destructive cropped content rect.
                         val clipSingleMargins = PageMarginCropDetector.isEffectivelyCropped(effectiveSingleCrop) &&
                             (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview)
+                        val sPageRect: Rect
+                        val drawSingleSheet: () -> Unit
                         if (clipSingleMargins) {
                             val cSrcX = (effectiveSingleCrop.left * imageBitmap.width).roundToInt()
                                 .coerceIn(0, (imageBitmap.width - 1).coerceAtLeast(0))
@@ -1975,18 +2186,48 @@ fun ReaderViewport(
                             val cDstTop = dstTop + effectiveSingleCrop.top * dstH
                             val cDstW = effectiveSingleCrop.width * dstW
                             val cDstH = effectiveSingleCrop.height * dstH
-                            drawImage(
-                                image = imageBitmap,
-                                srcOffset = IntOffset(cSrcX, cSrcY),
-                                srcSize = IntSize(cSrcW, cSrcH),
-                                dstOffset = IntOffset(cDstLeft.roundToInt(), cDstTop.roundToInt()),
-                                dstSize = IntSize(cDstW.roundToInt().coerceAtLeast(1), cDstH.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.High,
-                                colorFilter = activeColorFilter
-                            )
-                            val pageOverlay = visiblePageTranslations[currentPage]
-                            if (pageOverlay != null) {
-                                clipRect(cDstLeft, cDstTop, cDstLeft + cDstW, cDstTop + cDstH) {
+                            sPageRect = Rect(cDstLeft, cDstTop, cDstLeft + cDstW, cDstTop + cDstH)
+                            drawSingleSheet = {
+                                drawImage(
+                                    image = imageBitmap,
+                                    srcOffset = IntOffset(cSrcX, cSrcY),
+                                    srcSize = IntSize(cSrcW, cSrcH),
+                                    dstOffset = IntOffset(cDstLeft.roundToInt(), cDstTop.roundToInt()),
+                                    dstSize = IntSize(cDstW.roundToInt().coerceAtLeast(1), cDstH.roundToInt().coerceAtLeast(1)),
+                                    filterQuality = FilterQuality.High,
+                                    colorFilter = activeColorFilter
+                                )
+                                val pageOverlay = visiblePageTranslations[currentPage]
+                                if (pageOverlay != null) {
+                                    clipRect(cDstLeft, cDstTop, cDstLeft + cDstW, cDstTop + cDstH) {
+                                        drawIntoCanvas { canvas ->
+                                            translatedOverlayPainter.drawOverlay(
+                                                canvas = canvas.nativeCanvas,
+                                                overlay = pageOverlay,
+                                                pageLeft = dstLeft,
+                                                pageTop = dstTop,
+                                                pageWidth = dstW,
+                                                pageHeight = dstH,
+                                                eInkMode = eInkMode
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            sPageRect = Rect(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
+                            drawSingleSheet = {
+                                drawImage(
+                                    image = imageBitmap,
+                                    srcOffset = IntOffset.Zero,
+                                    srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                                    dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                                    dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                                    filterQuality = FilterQuality.High,
+                                    colorFilter = activeColorFilter
+                                )
+                                val pageOverlay = visiblePageTranslations[currentPage]
+                                if (pageOverlay != null) {
                                     drawIntoCanvas { canvas ->
                                         translatedOverlayPainter.drawOverlay(
                                             canvas = canvas.nativeCanvas,
@@ -2000,30 +2241,27 @@ fun ReaderViewport(
                                     }
                                 }
                             }
-                        } else {
-                            drawImage(
-                                image = imageBitmap,
-                                srcOffset = IntOffset.Zero,
-                                srcSize = IntSize(imageBitmap.width, imageBitmap.height),
-                                dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
-                                dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                                filterQuality = FilterQuality.High,
-                                colorFilter = activeColorFilter
-                            )
-                            val pageOverlay = visiblePageTranslations[currentPage]
-                            if (pageOverlay != null) {
-                                drawIntoCanvas { canvas ->
-                                    translatedOverlayPainter.drawOverlay(
-                                        canvas = canvas.nativeCanvas,
-                                        overlay = pageOverlay,
-                                        pageLeft = dstLeft,
-                                        pageTop = dstTop,
-                                        pageWidth = dstW,
-                                        pageHeight = dstH,
-                                        eInkMode = eInkMode
-                                    )
-                                }
+                        }
+                        val sFold = if (isNormalFullPageMode) singleFoldAnim.value else 0f
+                        if (sFold > 0.01f) {
+                            val foldSizePx = computePageFoldSizePx(
+                                pageWidth = sPageRect.width,
+                                pageHeight = sPageRect.height,
+                                minFoldPx = 20.dp.toPx(),
+                                maxFoldPx = 44.dp.toPx()
+                            ) * sFold
+                            clipPath(buildCornerCutoutPath(sPageRect, FoldCorner.TOP_RIGHT, foldSizePx), ClipOp.Difference) {
+                                drawSingleSheet()
                             }
+                            drawPageCornerDogEar(
+                                pageRect = sPageRect,
+                                corner = FoldCorner.TOP_RIGHT,
+                                foldProgress = sFold,
+                                accentColor = accentColor,
+                                eInkMode = eInkMode
+                            )
+                        } else {
+                            drawSingleSheet()
                         }
                     }
 

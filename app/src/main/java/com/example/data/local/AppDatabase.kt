@@ -22,9 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReadingGuideStepEntity::class,
         ComicLinkEntity::class,
         UserIdiomEntity::class,
-        CustomPageBubblesEntity::class
+        CustomPageBubblesEntity::class,
+        PageBookmarkEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -331,6 +332,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `page_bookmarks` (
+                        `documentUri` TEXT NOT NULL,
+                        `pageIndex` INTEGER NOT NULL,
+                        `thumbnailPath` TEXT DEFAULT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`documentUri`, `pageIndex`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -351,7 +368,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build()
                     .also { instance = it }

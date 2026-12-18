@@ -93,6 +93,7 @@ class ComicArchiveReader(private val context: Context) {
 
     private val archiveCacheDir = File(context.cacheDir, "archive_cache").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
+    private val bookmarkThumbsDir = File(context.filesDir, "bookmark_thumbs").apply { mkdirs() }
     private val openMutex = Mutex()
     private val pageDecodeMutex = Mutex()
     private val thumbnailSemaphore = Semaphore(2)
@@ -505,6 +506,39 @@ class ComicArchiveReader(private val context: Context) {
             runCatching { File(oldCoverPath).delete() }
         }
         savedPath
+    }
+
+    /**
+     * Saves a lightweight JPEG thumbnail for a bookmarked comic page in internal storage
+     * without recycling [sourceBitmap].
+     */
+    suspend fun saveBitmapAsBookmarkThumbnail(
+        documentUri: String,
+        pageIndex: Int,
+        sourceBitmap: Bitmap,
+        maxWidthPx: Int = 220,
+        maxHeightPx: Int = 320
+    ): String? = withContext(Dispatchers.IO) {
+        if (sourceBitmap.isRecycled || sourceBitmap.width <= 0 || sourceBitmap.height <= 0) {
+            return@withContext null
+        }
+        val scale = minOf(
+            maxWidthPx.toFloat() / sourceBitmap.width.toFloat(),
+            maxHeightPx.toFloat() / sourceBitmap.height.toFloat(),
+            1f
+        )
+        val dstW = (sourceBitmap.width * scale).toInt().coerceAtLeast(1)
+        val dstH = (sourceBitmap.height * scale).toInt().coerceAtLeast(1)
+        val thumb = withContext(Dispatchers.Default) {
+            if (dstW == sourceBitmap.width && dstH == sourceBitmap.height) {
+                sourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(sourceBitmap, dstW, dstH, true)
+            }
+        }
+        val hash = sha256(documentUri)
+        val destFile = File(bookmarkThumbsDir, "bookmark_${hash}_${pageIndex}.jpg")
+        saveThumbnailBitmap(thumb, destFile)
     }
 
     private suspend fun extractCbzCoverOnly(

@@ -9,6 +9,7 @@ import com.example.data.library.SeriesNameParser
 import com.example.data.local.AppDatabase
 import com.example.data.local.ComicBookEntity
 import com.example.data.local.ComicLinkEntity
+import com.example.data.local.PageBookmarkEntity
 import com.example.data.local.ReadingGuideEntity
 import com.example.data.local.ReadingGuideStepEntity
 import com.example.data.remote.ComicVineIssueSearchResult
@@ -57,6 +58,7 @@ data class ComicDetailUiState(
     val isFetchingRemoteSynopsis: Boolean = false,
     val eInkMode: Boolean = false,
     val statusMessage: String? = null,
+    val bookmarks: List<PageBookmarkEntity> = emptyList(),
     // Linking dialog state
     val showLinkDialog: Boolean = false,
     val availableGuides: List<ReadingGuideEntity> = emptyList(),
@@ -107,6 +109,7 @@ class ComicDetailViewModel(
     private var initialStepId: Long? = null
     private val attemptedEnrichComicIds = mutableSetOf<Long>()
     private var comicVineSearchJob: Job? = null
+    private var bookmarksObserveJob: Job? = null
     private val ratingMutex = Mutex()
 
     init {
@@ -256,8 +259,26 @@ class ComicDetailViewModel(
                 collectionComicId = resolvedColId,
                 guideId = stepEntity?.guideId ?: comicLink?.guideId,
                 rating = stepEntity?.rating?.coerceIn(0, 5) ?: 0,
-                linkSource = resolvedSource
+                linkSource = resolvedSource,
+                bookmarks = if (resolvedDocUri.isNullOrBlank()) emptyList() else it.bookmarks
             )
+        }
+
+        bookmarksObserveJob?.cancel()
+        if (!resolvedDocUri.isNullOrBlank()) {
+            bookmarksObserveJob = viewModelScope.launch {
+                var backfilledMissing = false
+                libraryRepository.observeBookmarks(resolvedDocUri).collect { list ->
+                    _uiState.update { it.copy(bookmarks = list) }
+                    if (!backfilledMissing && list.any { bm ->
+                            bm.thumbnailPath.isNullOrBlank() || !File(bm.thumbnailPath).exists()
+                        }
+                    ) {
+                        backfilledMissing = true
+                        libraryRepository.ensureBookmarkThumbnails(resolvedDocUri)
+                    }
+                }
+            }
         }
 
         // If this comic is already explicitly linked to Comic Vine and has no cached synopsis yet

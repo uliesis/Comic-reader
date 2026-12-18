@@ -1426,4 +1426,9 @@
     <string name="cd_edit_idiom">Editar modismo</string>
     <string name="cd_delete_idiom">Eliminar modismo</string>
     <string name="reader_analyzing_loading">Cargando…</string>
+    <string name="reader_toast_bookmark_added">Página %1$d marcada</string>
+    <string name="reader_toast_bookmark_removed">Marcador quitado de la página %1$d</string>
+    <string name="reader_page_selector_bookmarks">Marcadores (%1$d)</string>
+    <string name="detail_section_bookmarks">Marcadores</string>
+    <string name="cd_bookmark_page">Página marcada %1$d</string>
 </resources>

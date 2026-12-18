@@ -200,3 +200,15 @@ data class CustomPageBubblesEntity(
     fun toNormalizedRects(): List<NormalizedRect> =
         CustomPagePanelsEntity.decodeCustomPanelsJson(bubblesJson)
 }
+
+@Immutable
+@Entity(
+    tableName = "page_bookmarks",
+    primaryKeys = ["documentUri", "pageIndex"]
+)
+data class PageBookmarkEntity(
+    val documentUri: String,
+    val pageIndex: Int,
+    val thumbnailPath: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)

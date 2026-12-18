@@ -1,7 +1,9 @@
 package com.example.ui.detail
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +78,7 @@ import com.example.data.remote.ComicVineIssueSearchResult
 import com.example.ui.dialogs.RelinkMissingFileDialog
 import com.example.ui.dialogs.SingleComicLinkDialog
 import com.example.ui.explore.GuideImportOption
+import com.example.ui.reader.drawCompactCornerBookmarkBadge
 import java.io.File
 
 @Composable
@@ -101,7 +106,8 @@ fun ComicDetailScreen(
     onSelectComicVineResult: (ComicVineIssueSearchResult) -> Unit = {},
     onConfirmComicVineGuideOption: (GuideImportOption) -> Unit = {},
     onDismissComicVineGuideChoiceDialog: () -> Unit = {},
-    onRateComic: (Int) -> Unit = {}
+    onRateComic: (Int) -> Unit = {},
+    onOpenBookmark: (documentUri: String, pageIndex: Int) -> Unit = { _, _ -> }
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val colorScheme = MaterialTheme.colorScheme
@@ -418,6 +424,113 @@ fun ComicDetailScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.detail_link_local_file))
+                        }
+                    }
+
+                    if (state.bookmarks.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("comic_detail_bookmarks_section"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.detail_section_bookmarks),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (eInk) eInkInk else colorScheme.onBackground
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("comic_detail_bookmarks_row")
+                            ) {
+                                items(state.bookmarks, key = { it.pageIndex }) { bookmark ->
+                                    val canOpenBookmark = state.canRead && !state.documentUri.isNullOrBlank()
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .width(72.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = canOpenBookmark) {
+                                                val uri = state.documentUri
+                                                if (!uri.isNullOrBlank() && state.canRead) {
+                                                    onOpenBookmark(uri, bookmark.pageIndex)
+                                                }
+                                            }
+                                            .testTag("comic_detail_bookmark_item_${bookmark.pageIndex}")
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (eInk) eInkPaper else colorScheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (eInk) eInkInk else colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.68f)
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                val thumbFile = bookmark.thumbnailPath
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let { File(it) }
+                                                    ?.takeIf { it.exists() }
+                                                if (thumbFile != null) {
+                                                    AsyncImage(
+                                                        model = ImageRequest.Builder(context)
+                                                            .data(thumbFile)
+                                                            .crossfade(true)
+                                                            .build(),
+                                                        contentDescription = stringResource(
+                                                            R.string.cd_bookmark_page,
+                                                            bookmark.pageIndex + 1
+                                                        ),
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Box(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                                                            contentDescription = stringResource(
+                                                                R.string.cd_bookmark_page,
+                                                                bookmark.pageIndex + 1
+                                                            ),
+                                                            tint = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(24.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                                    drawCompactCornerBookmarkBadge(
+                                                        cardSize = size,
+                                                        accentColor = colorScheme.primary,
+                                                        cutoutBackgroundColor = if (eInk) eInkPaper else colorScheme.background,
+                                                        eInkMode = eInk
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "${bookmark.pageIndex + 1}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (eInk) eInkInk else colorScheme.onBackground,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("comic_detail_bookmark_page_${bookmark.pageIndex}")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
