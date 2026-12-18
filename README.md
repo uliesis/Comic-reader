@@ -29,7 +29,7 @@ Library is your comics on this device, grouped by Publisher - Reading Guide, in 
 - Automatic virtual series: comics are grouped by series from the file name, without moving or renaming files. Each series shows its cover, count and progress, and you can fix the grouping by hand. In Settings, Library & Series, Reset Series Grouping clears manual assignments, renames and exclusions and returns to automatic detection.
 - Fast import and opening, even for large comics of around 500 pages.
 - Long press a virtual series to select several series at once. Comics with no series are disabled in this mode and cannot be selected. With several series selected you can assign their type (Comic, Manga or Webtoon), which applies to all the comics in those series, or delete them. When you delete a series, the app asks if you want to delete only the virtual series, which leaves the comics loose, or the series and the comics inside it, which deletes the files from the device and cannot be undone.
-- Long press a comic that is not in a series to select several comics at once. In this mode the series are disabled and cannot be selected. With several comics selected you can assign them to a series in one go (with search), link them to a reading guide (existing or new), search info on Comic Vine, assign their type (Comic, Manga or Webtoon), or delete them.
+- Long press a comic that is not in a series to select several comics at once. In this mode the series are disabled and cannot be selected. With several comics selected you can assign them to a series in one go (with search), link them to a reading guide (existing or new), search info on Comic Vine or MangaUpdates, assign their type (Comic, Manga or Webtoon), or delete them.
 - Long press a comic inside a series to select several comics in that series, as before.
 - Home screen widget (4x2): “Reading in progress” widget that shows your current comic and up to two recent ongoing reads, with cover, progress percentage and current page.
 - The bottom menu is Library, Reading, Tracking, Statistics and Settings.
@@ -52,12 +52,15 @@ Reading shows the comics you are reading, in “You are reading”. Tap one to c
 - Bubble Zoom: automatically detects speech bubbles on-device and pops each bubble out enlarged over the stationary page, following your panel reading order. Double-tap a bubble from the full page to zoom straight into it, and double-tap anywhere on the screen to close it.
 - Quick guided toggle in the reader top bar: turn on the bubble button so switching from Full Page alternates with Bubble Zoom, or leave it off to alternate with Panel by Panel.
 - Panel by panel mode (Guided View) with automatic panel detection and a manual panel editor saved per comic.
+- Bubble editor: edit detected speech bubbles manually using the same pencil icon, depending on the active reading mode.
+- Loading indicators: shows real-time loading status during bubble/panel analysis and page transitions.
+- Page bookmarks / Dog-earing: tap the top-right corner of a page (or top-left on the left page in 2-page landscape view, or independently in vertical scroll) to fold the corner and bookmark the page. Tap again to unfold and remove the bookmark.
+- Page selector: opens with the current page focused in the foreground for fast navigation. Displays all pages as thumbnails including bookmark indicators; tapping any bookmark jumps straight to that page.
 - Vertical Scroll mode and Webtoon book type for continuous vertical reading.
 - Page turn animations: Book Page (default, curls like a real book leaf with a translucent back), Curved Page (flexible arched slide and curved flip), or None.
 - 2-page view in landscape: automatically shows side-by-side spreads when holding your device horizontally, with an option to always show pages in pairs.
 - Full page fit modes: Fit page, Fit width (with vertical scrolling) and Fit height (with horizontal scrolling).
 - End-of-comic card: when you finish a comic, a card shows the next issue from your reading guide or series (if it is in your library) so you can jump right into it.
-- Page selector: see all pages as thumbnails and jump to any of them, or type the page number you want. In panel by panel, jumping to a page starts at its first panel, with no zoom.
 - Set the current page as cover from Settings.
 - Comic order LTR, manga order RTL, and Webtoon, set per comic and per series in Library.
 - Volume buttons to change page, panel or bubble, double tap and pinch to zoom, and keep screen on by default. In panel by panel with zoom, the first tap on the sides or the first volume press shows the whole panel, the next one changes panel.
@@ -78,11 +81,11 @@ Reading shows the comics you are reading, in “You are reading”. Tap one to c
 
 Translate comic pages directly inside the reader, 100% offline using on-device ML Kit OCR and translation models.
 
-- Supports Spanish, English, Japanese, Korean, Chinese, French, Portuguese, Italian, German and Russian.
+- Supports Spanish, English, Japanese, Korean, Chinese, French, Portuguese, italiano, German and Russian.
 - Auto-detects the source language or lets you choose it manually. Downloads a ~30 MB offline pack once per language pair; after that, no internet is needed.
 - Draws the translated text right over the speech bubbles, with a quick button to switch between Original and Translation, and a Stop translating button to turn translation off.
 - Auto-translate on page turn: translates each new page automatically as you read.
-- Custom idioms: save your own phrases and translations per language pair to improve recurring expressions or names.
+- Custom idioms & preloaded glossaries: includes ~100 preloaded comic idioms, plus options to save your own phrases and translations per language pair.
 
 ### Comic detail
 
@@ -90,7 +93,8 @@ Tap a comic in Library or Reading to open its detail screen.
 
 - The cover is at the top in the middle, and below it a Read button, which opens the comic to read.
 - Rate any comic from 1 to 5 stars directly from its detail screen.
-- If the comic is linked to Comic Vine or MangaUpdates, the detail screen shows its information: synopsis, title, number, series, publisher, year and date. If it is not linked, you can tap Search info on Comic Vine right from the detail screen to link its metadata (and optionally add it to a new or existing reading guide).
+- Unified catalog identification & search: link or re-identify metadata and covers from Comic Vine or MangaUpdates with source badges and re-identify buttons.
+- Bookmarks section: lists all page bookmarks as small thumbnails with centered page numbers below (hidden if no bookmarks exist).
 - From the comic options you can change its Reading Mode and Book Type & Panel Order, set its current page as cover, and change its scan improvement.
 
 ### Default Reader Preferences
@@ -118,8 +122,10 @@ Default Reader Preferences is in Settings. It sets how a comic reads by default,
 Tracking, formerly Collection, is where you follow what you want to read and what you are reading, with Comic Vine and MangaUpdates.
 
 - Overall progress summary cards in Tracking and Reading Guides showing percentage read and completed issues/steps.
-- Explore in Comic Vine, with your own API key in Settings, and in MangaUpdates, with no key. To add your Comic Vine key, go to Settings, Comic Vine API key, write it, and tap Save. You can delete it with Delete.
-- Import a complete series or issue by issue, with checkboxes and a preview of only the issues you don't have yet. You can mark or unmark all of them, and only the marked ones are imported.
+- Explore in Comic Vine (with your own API key) and MangaUpdates (no key required).
+- Unified catalog search & smart MangaUpdates import: apply series & cover directly to local files without phantom chapter rows, or pick from chapter lists (`1..N`).
+- Streamlined Explore Import Wizard: auto-detected local series matches, inline local series filter, 1-tap skip, and Back navigation between steps with filterable preview dialogs.
+- Import a complete series or issue by issue, with checkboxes and a preview of only the issues you don't have yet.
 - When importing, choose whether to create a new reading guide, add the issues to an existing reading guide, or import comic info only.
 - Rename reading guides and publishers directly, and expand or collapse all groups at once.
 - Tracking is the main screen for this, grouped as Publisher → Guide → Issue, collapsed by default, with a filter dropdown: Hide read, Show read, Show all, and Only reading.
@@ -133,16 +139,17 @@ Tracking, formerly Collection, is where you follow what you want to read and wha
 ### Linking library and guides
 
 - Link a series or a single issue from your library to a guide, by Comic Vine or MangaUpdates ID, by name and number, or by number only inside the series and guide you chose, with a preview of matched, unmatched and ambiguous issues to fix by hand.
-- To link from Library, select a series or multiple comics to add them to an existing guide or create a new one, or select a single issue to choose which guide and which number it links to.
+- To link from Library, select a series or multiple comics to add them to an existing guide or create a new one, or select a single issue to choose which guide and which number it links to (with multi-select catalog identification support).
 - To link when you import, the app asks if you want to link it to a series in your library, and tries to match by name and number, and if it does not match by name, by number only.
 - Reading is registered automatically only for linked comics: when you start it, when you finish it, and your progress in the comic tracking. If you delete or rename the file, the guide is not deleted, the step stays with “File not found” and an option to link it again.
 - A volume with several issues links to the first step, the rest are linked by hand, the app does not guess ranges.
 
 ### Reading statistics
 
-Statistics is in the bottom menu.
+Statistics is in the bottom menu, featuring a top settings button for quick access.
 
 - Four views: Day (today + last 7 days chart), Week (Mon–Sun + last 4 weeks chart and comparison against last week), Month (totals, streak, top series and 6-month charts), and Ratings (your average rating, last rated comics, and average by publisher).
+- Reading History: displays the last 5 read comics with quick access.
 - My Goals: set daily pages, daily minutes and finished comics per month goals and track your progress.
 - Achievements: unlock reading achievements such as First comic, 7-day streak, 100 pages, Marathon (50 pages in one day), Night reader (after 22:00) and Explorer (3 series).
 - Monthly and Yearly Recaps (“Your month in PanelFlow” and “Your year in PanelFlow”): swipeable recap cards with your finished comics, pages, minutes, most read series, best month/day, longest streak and achievements, with a Share button.
@@ -156,7 +163,7 @@ Sync your progress and settings to another device without a Google account and w
 - In Settings > Backup, tap Send to another device or Receive from another device. Both phones must be close, with the app open, with Bluetooth and WiFi on. Pick the other device and confirm the 4-digit code on both.
 - Send to another device sends all your info only, no comic files: reading progress, settings, edited panels, series, guides, links and reading statistics. It does not send CBZ, CBR or PDF files, covers, or your Comic Vine API key.
 - In Library or Reading, select a comic and tap Send to another device to send a single comic, with its synopsis, series info, reading progress and Comic Vine info. The comic file is sent only if it is not already on the other device. If it is already there, only the updates are sent: synopsis, state and reading percentages.
-- When you receive a backup, it is merged keeping the most recent progress for each comic. Before importing, the app makes a local backup in case the file is corrupt. After that, link the folders again on that phone, and the backup is matched to the files by name and size, not by path, because the path changes from phone to phone.
+- When you receive a backup, it is merged keeping the most recent progress for each comic. Before importing, the app makes a local backup in case the file is corrupt. Afterward, link the folders again on that phone, and the backup is matched to the files by name and size, not by path, because the path changes from phone to phone.
 - If the connection is lost in the middle, the app tells you and lets you try again, without importing anything half done.
 
 ### Language
@@ -206,7 +213,7 @@ Library son tus cómics en este dispositivo, agrupados por Editorial - Guía de 
 - Series virtuales automáticas: los cómics se agrupan por serie desde el nombre del archivo, sin mover ni renombrar nada. Cada serie muestra su portada, cuántos tiene y su progreso, y puedes corregir la agrupación a mano. En Ajustes, Library & Series, Reset Series Grouping limpia las asignaciones manuales, los renombres y las exclusiones y vuelve a la detección automática.
 - Importación y apertura rápidas, incluso en cómics grandes de unas 500 páginas.
 - Deja presionada una serie virtual para seleccionar varias series a la vez. Los cómics sin serie están deshabilitados en este modo y no se pueden seleccionar. Con varias series seleccionadas puedes asignarles tipo (Cómic, Manga o Webtoon), lo cual se aplica a todos los cómics de esas series, o eliminarlas. Al eliminar una serie, la app pregunta si quieres eliminar solo la serie virtual, lo cual deja los cómics sueltos, o la serie y los cómics dentro de esta, lo cual borra los archivos del teléfono y no se puede deshacer.
-- Deja presionado un cómic que no está dentro de una serie para seleccionar varios cómics a la vez. En este modo las series están deshabilitadas y no se pueden seleccionar. Con varios cómics seleccionados puedes asignarlos a una serie de un jalón (con búsqueda), linkearlos a una guía de lectura (existente o nueva), buscar su información en Comic Vine, asignarles tipo (Cómic, Manga o Webtoon) o borrarlos.
+- Deja presionado un cómic que no está dentro de una serie para seleccionar varios cómics a la vez. En este modo las series están deshabilitadas y no se pueden seleccionar. Con varios cómics seleccionados puedes asignarlos a una serie de un jalón (con búsqueda), linkearlos a una guía de lectura (existente o nueva), buscar su información en Comic Vine o MangaUpdates, asignarles tipo (Cómic, Manga o Webtoon) o borrarlos.
 - Deja presionado un cómic dentro de una serie para seleccionar varios cómics en esa serie, como antes.
 - Widget de pantalla de inicio (4x2): “Lecturas en curso”, que muestra el cómic que estás leyendo y hasta dos lecturas recientes, con portada, porcentaje y página actual.
 - El menú de abajo es Library, Reading, Tracking, Statistics y Settings.
@@ -229,12 +236,15 @@ Reading muestra los cómics que estás leyendo, en “Estás leyendo”. Toca un
 - Bubble Zoom: detecta automáticamente los globos de diálogo en el dispositivo y los amplía sobre la página fija siguiendo el orden de tus paneles. Puedes dar doble toque directo sobre una burbuja desde la página completa para ampliarla, y doble toque en cualquier parte de la pantalla para cerrarla.
 - Botón rápido en la barra superior del lector: activa el icono de burbuja para que al alternar desde página completa pase a Bubble Zoom, o déjalo desactivado para alternar con Panel por panel.
 - Modo panel a panel (Guided View) con detección automática de paneles y editor manual de paneles guardado por cómic.
+- Editor de burbujas: edita las burbujas de diálogo detectadas manualmente usando el mismo icono de lápiz, dependiendo del modo de lectura activo.
+- Indicadores de carga: muestra el estado de carga en tiempo real durante el análisis de burbujas/paneles y los cambios de página.
+- Marcadores de página / Doblez de esquina: pulsa la esquina superior derecha de una página (o superior izquierda en la hoja izquierda de vista a doble página en horizontal, o de forma independiente en scroll vertical) para doblar la esquina y marcar la página. Vuelve a pulsar para desdoblar y eliminar el marcador.
+- Selector de páginas: se abre mostrando la página actual en primer plano para una navegación rápida. Muestra todas las miniatura incluyendo indicadores de marcadores; al pulsar un marcador se va directo a esa página.
 - Modo Scroll vertical y tipo de libro Webtoon para lectura vertical continua.
 - Animaciones de paso de página: Hoja de libro (por defecto, se curva como una hoja real con reverso translúcido), Página curva (deslizamiento arqueado y volteo curvo) o Ninguna.
 - Vista de 2 páginas en horizontal: muestra automáticamente páginas dobles lado a lado al girar el dispositivo, con opción de mostrar siempre en pares.
 - Ajuste en página completa: Ajustar página, Ajustar al ancho (con desplazamiento vertical) y Ajustar al alto (con desplazamiento horizontal).
 - Tarjeta al terminar un cómic: al llegar al final, muestra el siguiente número de tu guía de lectura o serie (si lo tienes en tu biblioteca) para seguir leyendo enseguida.
-- Selector de páginas: se ven todas en miniatura para ir a la que quieras, o puedes escribir el número de página. En panel a panel, al saltar a una página se empieza en su primer panel, sin zoom.
 - Poner la página actual como portada desde Ajustes.
 - Orden cómic LTR, manga RTL y Webtoon, por cómic y también por serie en Library.
 - Botones de volumen para cambiar de página, panel o burbuja, doble toque y pellizco para zoom, y pantalla siempre encendida por defecto. En panel a panel con zoom, el primer toque en los laterales o la primera pulsación de volumen muestra el panel completo, el siguiente cambia de panel.
@@ -259,7 +269,7 @@ Traduce páginas de cómics directamente dentro del lector, 100% sin conexión u
 - Detecta automáticamente el idioma original o te deja elegirlo a mano. Descarga un paquete offline de ~30 MB una sola vez por par de idiomas y después funciona sin internet.
 - Muestra el texto traducido encima de los globos de diálogo, con botón rápido para alternar entre Original y Traducción y botón de “Dejar de traducir” para desactivarla.
 - Auto-traducción al pasar de página: traduce cada página nueva automáticamente mientras lees.
-- Modismos personalizados: guarda tus propias frases y traducciones por par de idiomas para corregir expresiones o nombres recurrentes.
+- Modismos personalizados y glosarios precargados: incluye ~100 modismos de cómics precargados, además de opciones para guardar tus propias frases y traducciones por par de idiomas.
 
 ### Detalle del cómic
 
@@ -267,7 +277,8 @@ Toca un cómic en Library o Reading para abrir su pantalla de detalle.
 
 - La portada está hasta arriba y en medio, y abajo de ella un botón Leer, que abre el cómic para leer.
 - Califica cualquier cómic de 1 a 5 estrellas desde su pantalla de detalle.
-- Si el cómic está linkeado a Comic Vine o MangaUpdates, la pantalla de detalle muestra su información: sinopsis, título, número, serie, editorial, año y fecha. Si no está linkeado, puedes tocar “Buscar info en Comic Vine” desde ahí mismo para descargar sus datos (y opcionalmente agregarlo a una guía nueva o existente).
+- Búsqueda e identificación de catálogo unificada: vincula o reidentifica metadatos y portadas de Comic Vine o MangaUpdates con insignias de fuente y botones de reidentificación.
+- Sección de marcadores: lista todos los marcadores de página en forma de miniaturas pequeñas con el número de página centrado abajo (se oculta si no hay marcadores).
 - Desde las opciones del cómic puedes cambiar su Reading Mode y su Book Type & Panel Order, poner su página actual como portada, y cambiar su mejora de escaneos.
 
 ### Preferencias por defecto del lector
@@ -295,8 +306,10 @@ Preferencias por defecto del lector está en Ajustes. Pone cómo se lee un cómi
 Tracking, antes Colección, es donde sigues lo que quieres leer y lo que estás leyendo, con Comic Vine y MangaUpdates.
 
 - Tarjetas de progreso general en Tracking y Guías de lectura con el porcentaje leído y los números/pasos completados.
-- Explora en Comic Vine, con tu propia API key en Ajustes, y en MangaUpdates, sin clave. Para poner tu clave de Comic Vine, ve a Ajustes, Comic Vine API key, escríbela, y toca Guardar. La puedes borrar con Borrar.
-- Importa una serie completa o número por número, con casillas y una vista previa solo de los números que aún no tienes. Puedes marcar o desmarcar todos, y solo se importan los marcados.
+- Explora en Comic Vine (con tu propia API key) y en MangaUpdates (sin clave).
+- Búsqueda de catálogo unificada e importación inteligente en MangaUpdates: aplica serie y portada directamente a archivos locales sin filas de capítulos fantasma, o selecciona de la lista de capítulos (`1..N`).
+- Asistente de importación en Explorar optimizado: sugerencias de series locales autodetectadas, filtro en línea, omisión en 1 toque y navegación hacia atrás con diálogos de vista previa filtrables.
+- Importa una serie completa o número por número, con casillas y una vista previa solo de los números que aún no tienes.
 - Al importar, elige si quieres crear una guía nueva, agregar los números a una guía existente o importar solo la información de los cómics.
 - Renombra guías de lectura y editoriales directamente, y expande o colapsa todo de una vez.
 - Tracking es la pantalla principal para esto, agrupada como Editorial → Guía → Número, colapsada por defecto, con filtro desplegable: Ocultar leídos, Ver los leídos, Ver todos y Solo leyendo.
@@ -310,16 +323,17 @@ Tracking, antes Colección, es donde sigues lo que quieres leer y lo que estás 
 ### Linkeo de biblioteca y guías
 
 - Linkea una serie o un solo número de tu biblioteca con una guía, por ID de Comic Vine o MangaUpdates, por nombre y número, o solo por número dentro de la serie y la guía que elegiste, con vista previa de los que matchearon, los que no y los ambiguos para corregir a mano.
-- Para linkear desde Library, selecciona una serie o varios cómics para agregarlos a una guía existente o crear una nueva, o selecciona un solo número para elegir con qué guía y con qué número se linkeará.
+- Para linkear desde Library, selecciona una serie o varios cómics para agregarlos a una guía existente o crear una nueva, o selecciona un solo número para elegir con qué guía y con qué número se linkeará (con soporte de identificación de catálogo para selección múltiple).
 - Para linkear al importar, la app pregunta si quieres linkearlo a una serie de tu biblioteca, y trata de matchear por nombre y número, y si no matchea por nombre, solo por el número.
 - El registro de lectura es automático solo para los cómics linkeados: cuando lo empiezas, cuando lo terminas, y tu progreso dentro del seguimiento de cómics. Si borras o renombras el archivo, la guía no se borra, el paso queda con “Archivo no encontrado” y opción de volver a linkearlo.
 - Un tomo con varios números se linkea al primer paso, el resto se linkea a mano, la app no adivina rangos.
 
 ### Estadísticas de lectura
 
-Statistics está en el menú de abajo.
+Statistics está en el menú de abajo, e incluye un botón de ajustes superior para acceso rápido.
 
 - Cuatro vistas: Día (hoy + gráfica de los últimos 7 días), Semana (lun–dom + gráfica de las últimas 4 semanas y comparativa con la semana pasada), Mes (totales, racha, serie más leída y gráficas de 6 meses) y Calificaciones (tu promedio, últimos cómics calificados y promedio por editorial).
+- Historial de lectura: muestra los últimos 5 cómics leídos con acceso rápido.
 - Mis metas: fija objetivos de páginas al día, minutos al día y cómics terminados al mes con seguimiento de avance.
 - Logros: desbloquea logros de lectura como Primer cómic, Racha de 7 días, 100 páginas, Maratón (50 páginas en un día), Lector nocturno (después de las 22:00) y Explorador (3 series).
 - Resúmenes mensual y anual (“Tu mes en PanelFlow” y “Tu año en PanelFlow”): tarjetas deslizables con tus cómics terminados, páginas, minutos, serie más leída, mejor mes/día, racha más larga y logros, con botón para compartir.
@@ -344,8 +358,8 @@ Sincroniza tu progreso y tus ajustes a otro dispositivo sin cuenta de Google y s
 ### Actualizaciones
 
 - Auto-actualización para la versión release: la app revisa en GitHub si hay una versión nueva una vez al día al abrirla, solo con WiFi si prendes Solo con WiFi, te avisa, y te deja descargarla e instalarla desde la app.
-- En Ajustes, Actualizaciones, puedes ver la versión real instalada, prender o apagar Buscar actualizaciones automáticamente, prender o apagar Solo con WiFi, y tocar Buscar actualizaciones para revisar a mano. La versión instalada siempre sale de la app misma, y la última versión disponible sale de GitHub.
+- En Ajustes, Actualizaciones, puedes ver la versión real instalada, prender o agapar Buscar actualizaciones automáticamente, prender o apagar Solo con WiFi, y tocar Buscar actualizaciones para revisar a mano. La versión instalada siempre sale de la app misma, y la última versión disponible sale de GitHub.
 
 ## Apoyo
 
-Si te gusta PanelFlow, [invítame un café](https://buymeacoffee.com/uliesis).
+Sy te gusta PanelFlow, [invítame un café](https://buymeacoffee.com/uliesis).
