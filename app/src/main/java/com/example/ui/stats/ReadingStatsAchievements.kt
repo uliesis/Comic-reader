@@ -15,12 +15,25 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Weekend
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -93,6 +106,78 @@ private fun achievementMeta(id: ReadingAchievementId): AchievementVisualMeta {
             descRes = R.string.stats_ach_explorer_3_desc,
             accentColor = Color(0xFF00838F)
         )
+        ReadingAchievementId.COMICS_10 -> AchievementVisualMeta(
+            icon = Icons.Filled.CollectionsBookmark,
+            titleRes = R.string.stats_ach_comics_10_title,
+            descRes = R.string.stats_ach_comics_10_desc,
+            accentColor = Color(0xFF00796B)
+        )
+        ReadingAchievementId.COMICS_50 -> AchievementVisualMeta(
+            icon = Icons.Filled.EmojiEvents,
+            titleRes = R.string.stats_ach_comics_50_title,
+            descRes = R.string.stats_ach_comics_50_desc,
+            accentColor = Color(0xFFC62828)
+        )
+        ReadingAchievementId.PAGES_500 -> AchievementVisualMeta(
+            icon = Icons.Filled.MenuBook,
+            titleRes = R.string.stats_ach_pages_500_title,
+            descRes = R.string.stats_ach_pages_500_desc,
+            accentColor = Color(0xFF1565C0)
+        )
+        ReadingAchievementId.PAGES_1000 -> AchievementVisualMeta(
+            icon = Icons.Filled.LibraryBooks,
+            titleRes = R.string.stats_ach_pages_1000_title,
+            descRes = R.string.stats_ach_pages_1000_desc,
+            accentColor = Color(0xFF283593)
+        )
+        ReadingAchievementId.STREAK_30_DAYS -> AchievementVisualMeta(
+            icon = Icons.Filled.Whatshot,
+            titleRes = R.string.stats_ach_streak_30_title,
+            descRes = R.string.stats_ach_streak_30_desc,
+            accentColor = Color(0xFFD84315)
+        )
+        ReadingAchievementId.EARLY_BIRD -> AchievementVisualMeta(
+            icon = Icons.Filled.WbSunny,
+            titleRes = R.string.stats_ach_early_bird_title,
+            descRes = R.string.stats_ach_early_bird_desc,
+            accentColor = Color(0xFFF57F17)
+        )
+        ReadingAchievementId.WEEKEND_READER -> AchievementVisualMeta(
+            icon = Icons.Filled.Weekend,
+            titleRes = R.string.stats_ach_weekend_reader_title,
+            descRes = R.string.stats_ach_weekend_reader_desc,
+            accentColor = Color(0xFF6A1B9A)
+        )
+        ReadingAchievementId.SUPER_MARATHON_100 -> AchievementVisualMeta(
+            icon = Icons.Filled.FlashOn,
+            titleRes = R.string.stats_ach_super_marathon_100_title,
+            descRes = R.string.stats_ach_super_marathon_100_desc,
+            accentColor = Color(0xFFE65100)
+        )
+        ReadingAchievementId.MULTIVERSE_10_SERIES -> AchievementVisualMeta(
+            icon = Icons.Filled.Public,
+            titleRes = R.string.stats_ach_multiverse_10_title,
+            descRes = R.string.stats_ach_multiverse_10_desc,
+            accentColor = Color(0xFF00695C)
+        )
+        ReadingAchievementId.GUIDE_COMPLETED -> AchievementVisualMeta(
+            icon = Icons.Filled.TaskAlt,
+            titleRes = R.string.stats_ach_guide_completed_title,
+            descRes = R.string.stats_ach_guide_completed_desc,
+            accentColor = Color(0xFF2E7D32)
+        )
+        ReadingAchievementId.CRITIC_10_RATINGS -> AchievementVisualMeta(
+            icon = Icons.Filled.Star,
+            titleRes = R.string.stats_ach_critic_10_title,
+            descRes = R.string.stats_ach_critic_10_desc,
+            accentColor = Color(0xFFF9A825)
+        )
+        ReadingAchievementId.DUAL_FORMAT -> AchievementVisualMeta(
+            icon = Icons.Filled.AutoStories,
+            titleRes = R.string.stats_ach_dual_format_title,
+            descRes = R.string.stats_ach_dual_format_desc,
+            accentColor = Color(0xFFAD1457)
+        )
     }
 }
 
@@ -122,6 +207,50 @@ private fun achievementRemainingText(item: AchievementProgress): String {
         } else {
             stringResource(R.string.stats_ach_explorer_3_rem_many, rem)
         }
+        ReadingAchievementId.COMICS_10 -> if (rem == 1) {
+            stringResource(R.string.stats_ach_comics_10_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_comics_10_rem_many, rem)
+        }
+        ReadingAchievementId.COMICS_50 -> if (rem == 1) {
+            stringResource(R.string.stats_ach_comics_50_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_comics_50_rem_many, rem)
+        }
+        ReadingAchievementId.PAGES_500 -> if (rem == 1) {
+            stringResource(R.string.stats_ach_pages_500_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_pages_500_rem_many, rem)
+        }
+        ReadingAchievementId.PAGES_1000 -> if (rem == 1) {
+            stringResource(R.string.stats_ach_pages_1000_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_pages_1000_rem_many, rem)
+        }
+        ReadingAchievementId.STREAK_30_DAYS -> if (rem == 1) {
+            stringResource(R.string.stats_ach_streak_30_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_streak_30_rem_many, rem)
+        }
+        ReadingAchievementId.EARLY_BIRD -> stringResource(R.string.stats_ach_early_bird_rem)
+        ReadingAchievementId.WEEKEND_READER -> stringResource(R.string.stats_ach_weekend_reader_rem)
+        ReadingAchievementId.SUPER_MARATHON_100 -> if (rem == 1) {
+            stringResource(R.string.stats_ach_super_marathon_100_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_super_marathon_100_rem_many, rem)
+        }
+        ReadingAchievementId.MULTIVERSE_10_SERIES -> if (rem == 1) {
+            stringResource(R.string.stats_ach_multiverse_10_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_multiverse_10_rem_many, rem)
+        }
+        ReadingAchievementId.GUIDE_COMPLETED -> stringResource(R.string.stats_ach_guide_completed_rem)
+        ReadingAchievementId.CRITIC_10_RATINGS -> if (rem == 1) {
+            stringResource(R.string.stats_ach_critic_10_rem_one)
+        } else {
+            stringResource(R.string.stats_ach_critic_10_rem_many, rem)
+        }
+        ReadingAchievementId.DUAL_FORMAT -> stringResource(R.string.stats_ach_dual_format_rem)
     }
 }
 

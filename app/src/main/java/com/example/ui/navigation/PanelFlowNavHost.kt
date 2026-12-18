@@ -190,6 +190,7 @@ fun PanelFlowNavHost(
                 onEInkModeChange = libraryViewModel::setEInkMode,
                 onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
                 onAutoPageBackgroundColorChange = libraryViewModel::setAutoPageBackgroundColor,
+                onAutoMarginCropChange = libraryViewModel::setAutoMarginCrop,
                 onAppLanguageChange = libraryViewModel::setAppLanguage,
                 onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
                 onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
@@ -298,12 +299,13 @@ fun PanelFlowNavHost(
                         onClearStatus = collectionViewModel::clearStatusMessage
                     )
                 },
-                statsContent = {
+                statsContent = { onOpenSettings ->
                     val statsViewModel: ReadingStatsViewModel = viewModel()
                     val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
                     ReadingStatsScreen(
                         state = statsState,
                         onBack = null,
+                        onOpenSettings = onOpenSettings,
                         bottomContentPadding = 112.dp,
                         onSelectPeriod = statsViewModel::selectPeriod,
                         onSaveGoals = statsViewModel::saveGoals,
@@ -359,10 +361,12 @@ fun PanelFlowNavHost(
         composable(Routes.STATS) {
             val statsViewModel: ReadingStatsViewModel = viewModel()
             val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+            var showStatsPrefsSheet by remember { mutableStateOf(false) }
 
             ReadingStatsScreen(
                 state = statsState,
                 onBack = { navController.popBackStack() },
+                onOpenSettings = { showStatsPrefsSheet = true },
                 onSelectPeriod = statsViewModel::selectPeriod,
                 onSaveGoals = statsViewModel::saveGoals,
                 onOpenYearlyRecap = { navController.navigate(Routes.YEARLY_RECAP) },
@@ -371,6 +375,44 @@ fun PanelFlowNavHost(
                 onOpenGuide = { guideId -> navController.navigate(Routes.guides(guideId)) },
                 onClearStats = statsViewModel::clearAllStatistics
             )
+
+            if (showStatsPrefsSheet) {
+                PreferencesBottomSheet(
+                    preferences = libraryState.preferences,
+                    updateState = updateState,
+                    onDismiss = { showStatsPrefsSheet = false },
+                    onDefaultModeChange = libraryViewModel::setDefaultReadingMode,
+                    onDefaultTypeChange = libraryViewModel::setDefaultComicType,
+                    onShowGuidesChange = libraryViewModel::setShowPanelGuides,
+                    onDimOutsideChange = libraryViewModel::setDimOutsidePanel,
+                    onAutoRotateWidePanelsChange = libraryViewModel::setAutoRotateWidePanels,
+                    onPanelSwipeActionChange = libraryViewModel::setPanelSwipeAction,
+                    onThemeModeChange = libraryViewModel::setThemeMode,
+                    onDoubleTapZoomChange = libraryViewModel::setDoubleTapZoomScale,
+                    onPageTurnAnimationChange = libraryViewModel::setPageTurnAnimation,
+                    onPanelTransitionAnimatedChange = libraryViewModel::setPanelTransitionAnimated,
+                    onAlwaysShowInPairsChange = libraryViewModel::setAlwaysShowInPairs,
+                    onEInkModeChange = libraryViewModel::setEInkMode,
+                    onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
+                    onAutoPageBackgroundColorChange = libraryViewModel::setAutoPageBackgroundColor,
+                    onAutoMarginCropChange = libraryViewModel::setAutoMarginCrop,
+                    onAppLanguageChange = libraryViewModel::setAppLanguage,
+                    onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
+                    onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
+                    onCheckForUpdatesNow = libraryViewModel::checkForUpdatesManually,
+                    onInstallReadyUpdate = {
+                        showStatsPrefsSheet = false
+                        libraryViewModel.installDownloadedUpdateIfReady()
+                    },
+                    onResetSeriesGrouping = libraryViewModel::resetAllSeriesGrouping,
+                    hasComicVineApiKey = libraryState.hasComicVineApiKey,
+                    maskedComicVineApiKeyHint = libraryState.maskedComicVineApiKeyHint,
+                    onSaveComicVineApiKey = libraryViewModel::saveComicVineApiKey,
+                    onClearComicVineApiKey = libraryViewModel::clearComicVineApiKey,
+                    onSendBackupToOtherDevice = nearbySyncViewModel::startSendFullBackup,
+                    onReceiveBackupFromOtherDevice = nearbySyncViewModel::startReceive
+                )
+            }
         }
 
         composable(Routes.YEARLY_RECAP) {
@@ -452,6 +494,7 @@ fun PanelFlowNavHost(
                     onEInkModeChange = libraryViewModel::setEInkMode,
                     onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
                     onAutoPageBackgroundColorChange = libraryViewModel::setAutoPageBackgroundColor,
+                    onAutoMarginCropChange = libraryViewModel::setAutoMarginCrop,
                     onAppLanguageChange = libraryViewModel::setAppLanguage,
                     onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
                     onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
@@ -618,6 +661,7 @@ fun PanelFlowNavHost(
                     onEInkModeChange = libraryViewModel::setEInkMode,
                     onKeepScreenOnChange = libraryViewModel::setKeepScreenOn,
                     onAutoPageBackgroundColorChange = libraryViewModel::setAutoPageBackgroundColor,
+                    onAutoMarginCropChange = libraryViewModel::setAutoMarginCrop,
                     onAppLanguageChange = libraryViewModel::setAppLanguage,
                     onAutoUpdateEnabledChange = libraryViewModel::setAutoUpdateEnabled,
                     onAutoUpdateWifiOnlyChange = libraryViewModel::setAutoUpdateWifiOnly,
@@ -677,6 +721,7 @@ fun PanelFlowNavHost(
                 onEInkModeChange = readerViewModel::setEInkMode,
                 onKeepScreenOnChange = readerViewModel::setKeepScreenOn,
                 onAutoPageBackgroundColorChange = readerViewModel::setAutoPageBackgroundColor,
+                onAutoMarginCropChange = readerViewModel::setAutoMarginCrop,
                 onScanEnhancementChange = readerViewModel::setScanEnhancement,
                 onViewportSizeChanged = readerViewModel::updateViewportSize,
                 onRequestHighRes = { readerViewModel.requestHighResForZoom(readerState.currentPage) },

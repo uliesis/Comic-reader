@@ -49,7 +49,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -198,7 +201,10 @@ fun ComicDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     // Cover at the top, large and centered
-                    val hasCover = !state.localCoverPath.isNullOrBlank() || !state.remoteCoverUrl.isNullOrBlank()
+                    val prefersRemoteCover = !state.hasCustomCover && !state.remoteCoverUrl.isNullOrBlank()
+                    var remoteCoverLoadError by remember(state.remoteCoverUrl) { mutableStateOf(false) }
+                    val showRemoteCover = prefersRemoteCover && !remoteCoverLoadError
+                    val hasCover = showRemoteCover || !state.localCoverPath.isNullOrBlank() || (!state.remoteCoverUrl.isNullOrBlank() && !remoteCoverLoadError)
                     val coverModifier = Modifier
                         .widthIn(max = 260.dp)
                         .fillMaxWidth(0.65f)
@@ -207,9 +213,11 @@ fun ComicDetailScreen(
                         .shadow(elevation = if (eInk) 0.dp else 4.dp, shape = RoundedCornerShape(12.dp))
 
                     if (hasCover) {
-                        val imageModel = when {
+                        val imageModel: Any? = when {
+                            showRemoteCover -> state.remoteCoverUrl
                             !state.localCoverPath.isNullOrBlank() -> File(state.localCoverPath)
-                            else -> state.remoteCoverUrl
+                            !remoteCoverLoadError -> state.remoteCoverUrl
+                            else -> null
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -223,6 +231,11 @@ fun ComicDetailScreen(
                                     .build(),
                                 contentDescription = state.title ?: state.fileName ?: stringResource(R.string.detail_cover_fallback_cd),
                                 contentScale = ContentScale.Crop,
+                                onError = {
+                                    if (imageModel is String) {
+                                        remoteCoverLoadError = true
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

@@ -1792,6 +1792,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setAutoPageBackgroundColor(enabled) }
     }
 
+    fun setAutoMarginCrop(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoMarginCrop(enabled) }
+    }
+
     fun setAutoUpdateEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setAutoUpdateEnabled(enabled) }
     }

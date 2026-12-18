@@ -241,6 +241,7 @@ fun LibraryScreen(
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
+    onAutoMarginCropChange: (Boolean) -> Unit = {},
     onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
     onCheckForUpdatesNow: () -> Unit = {},
@@ -316,7 +317,7 @@ fun LibraryScreen(
     onConfirmLibraryComicVineGuideOption: (com.example.ui.explore.GuideImportOption) -> Unit = {},
     onDismissLibraryComicVineDialogs: () -> Unit = {},
     collectionContent: @Composable (onOpenSettings: () -> Unit, onShowMessage: (String) -> Unit) -> Unit = { _, _ -> },
-    statsContent: @Composable () -> Unit = {},
+    statsContent: @Composable (onOpenSettings: () -> Unit) -> Unit = {},
     opdsServers: List<OpdsServer> = emptyList(),
     onTestOpdsConnection: suspend (url: String, username: String, password: String) -> OpdsConnectionTestResult = { _, _, _ ->
         OpdsConnectionTestResult(success = false)
@@ -673,7 +674,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTab.STATS -> {
-                        statsContent()
+                        statsContent { showPrefsSheet = true }
                     }
                 }
             }
@@ -980,6 +981,7 @@ fun LibraryScreen(
             onEInkModeChange = onEInkModeChange,
             onKeepScreenOnChange = onKeepScreenOnChange,
             onAutoPageBackgroundColorChange = onAutoPageBackgroundColorChange,
+            onAutoMarginCropChange = onAutoMarginCropChange,
             onAutoUpdateEnabledChange = onAutoUpdateEnabledChange,
             onAutoUpdateWifiOnlyChange = onAutoUpdateWifiOnlyChange,
             onCheckForUpdatesNow = onCheckForUpdatesNow,

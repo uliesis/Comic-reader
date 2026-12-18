@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
@@ -92,8 +94,10 @@ import com.example.model.ReadingDirection
 import com.example.model.ReadingMode
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -209,6 +213,7 @@ fun ReaderViewport(
     onToggleHud: () -> Unit,
     onUserActivity: () -> Unit = {},
     useAutoPageBackground: Boolean = false,
+    autoMarginCrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val activeBitmap = if (!eInkMode &&
@@ -508,8 +513,80 @@ fun ReaderViewport(
             null
         }
 
+        val pageCropRect by produceState(
+            initialValue = PageMarginCropDetector.FULL_PAGE_BOUNDS,
+            key1 = autoMarginCrop,
+            key2 = activeBitmap
+        ) {
+            value = if (!autoMarginCrop) {
+                PageMarginCropDetector.FULL_PAGE_BOUNDS
+            } else {
+                withContext(Dispatchers.Default) {
+                    PageMarginCropDetector.detectContentBounds(activeBitmap)
+                }
+            }
+        }
+        val leftSpreadBitmap = if (isDualBitmapSpread && spreadSlot != null) {
+            when {
+                spreadSlot.leftPageIndex == currentPage -> activeBitmap
+                spreadSlot.leftPageIndex != null -> validSecondaryBitmap
+                else -> null
+            }
+        } else {
+            null
+        }
+        val rightSpreadBitmap = if (isDualBitmapSpread && spreadSlot != null) {
+            when {
+                spreadSlot.rightPageIndex == currentPage -> activeBitmap
+                spreadSlot.rightPageIndex != null -> validSecondaryBitmap
+                else -> null
+            }
+        } else {
+            null
+        }
+        val leftSpreadCropRect by produceState(
+            initialValue = PageMarginCropDetector.FULL_PAGE_BOUNDS,
+            key1 = autoMarginCrop,
+            key2 = leftSpreadBitmap
+        ) {
+            value = if (!autoMarginCrop || leftSpreadBitmap == null) {
+                PageMarginCropDetector.FULL_PAGE_BOUNDS
+            } else {
+                withContext(Dispatchers.Default) {
+                    PageMarginCropDetector.detectContentBounds(
+                        bitmap = leftSpreadBitmap,
+                        preserveRightEdge = true
+                    )
+                }
+            }
+        }
+        val rightSpreadCropRect by produceState(
+            initialValue = PageMarginCropDetector.FULL_PAGE_BOUNDS,
+            key1 = autoMarginCrop,
+            key2 = rightSpreadBitmap
+        ) {
+            value = if (!autoMarginCrop || rightSpreadBitmap == null) {
+                PageMarginCropDetector.FULL_PAGE_BOUNDS
+            } else {
+                withContext(Dispatchers.Default) {
+                    PageMarginCropDetector.detectContentBounds(
+                        bitmap = rightSpreadBitmap,
+                        preserveLeftEdge = true
+                    )
+                }
+            }
+        }
+
+        val effectiveSingleCrop = if (!isDualBitmapSpread && autoMarginCrop) {
+            pageCropRect
+        } else {
+            PageMarginCropDetector.FULL_PAGE_BOUNDS
+        }
+
         val contentW: Float
         val contentH: Float
+        val framingW: Float
+        val framingH: Float
         if (isDualBitmapSpread) {
             val slotPageW = max(leftSpreadImage?.width ?: 0, rightSpreadImage?.width ?: 0)
                 .toFloat()
@@ -519,42 +596,56 @@ fun ReaderViewport(
                 .coerceAtLeast(bmpH)
             contentW = slotPageW * 2f
             contentH = slotPageH
+            framingW = contentW
+            framingH = contentH
         } else {
             contentW = bmpW
             contentH = bmpH
+            framingW = (bmpW * effectiveSingleCrop.width).coerceAtLeast(1f)
+            framingH = (bmpH * effectiveSingleCrop.height).coerceAtLeast(1f)
         }
 
         val baseScale = if (isWideSpread || isCenteredSoloPreDouble) {
             // Double-page spreads and solo pre-double pages (when alwaysShowInPairs=false) always center with ContentScale.Fit
-            min(boxW / contentW, boxH / contentH)
+            min(boxW / framingW, boxH / framingH)
         } else if (isNormalFullPageMode) {
             when (fullPageFitMode) {
-                FullPageFitMode.FIT_PAGE -> min(boxW / contentW, boxH / contentH)
-                FullPageFitMode.FIT_WIDTH -> boxW / contentW
-                FullPageFitMode.FIT_HEIGHT -> boxH / contentH
+                FullPageFitMode.FIT_PAGE -> min(boxW / framingW, boxH / framingH)
+                FullPageFitMode.FIT_WIDTH -> boxW / framingW
+                FullPageFitMode.FIT_HEIGHT -> boxH / framingH
             }
         } else {
-            min(boxW / contentW, boxH / contentH)
+            min(boxW / framingW, boxH / framingH)
         }
         val fittedW = contentW * baseScale
         val fittedH = contentH * baseScale
-        val baseLeft = (boxW - fittedW) * 0.5f
-        val baseTop = (boxH - fittedH) * 0.5f
+        val visibleFittedW = framingW * baseScale
+        val visibleFittedH = framingH * baseScale
+        val baseLeft = if (!isDualBitmapSpread && PageMarginCropDetector.isEffectivelyCropped(effectiveSingleCrop)) {
+            boxW * 0.5f - effectiveSingleCrop.centerX * fittedW
+        } else {
+            (boxW - fittedW) * 0.5f
+        }
+        val baseTop = if (!isDualBitmapSpread && PageMarginCropDetector.isEffectivelyCropped(effectiveSingleCrop)) {
+            boxH * 0.5f - effectiveSingleCrop.centerY * fittedH
+        } else {
+            (boxH - fittedH) * 0.5f
+        }
 
-        val defaultManualTx = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_HEIGHT && fittedW > boxW) {
-            val maxX = (fittedW - boxW) * 0.5f
+        val defaultManualTx = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_HEIGHT && visibleFittedW > boxW) {
+            val maxX = (visibleFittedW - boxW) * 0.5f
             if (comicType == ComicType.MANGA) -maxX else maxX
         } else {
             0f
         }
-        val defaultManualTy = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_WIDTH && fittedH > boxH) {
-            (fittedH - boxH) * 0.5f
+        val defaultManualTy = if (isNormalFullPageMode && fullPageFitMode == FullPageFitMode.FIT_WIDTH && visibleFittedH > boxH) {
+            (visibleFittedH - boxH) * 0.5f
         } else {
             0f
         }
 
         // Reset Fit-Width / Fit-Height baseline scroll only when page or fit mode changes (never resets double-tap zoom!)
-        LaunchedEffect(currentPage, fullPageFitMode, comicType, isTwoPageSpreadActive, alwaysShowInPairs) {
+        LaunchedEffect(currentPage, fullPageFitMode, comicType, isTwoPageSpreadActive, alwaysShowInPairs, autoMarginCrop) {
             fitScrollTx = defaultManualTx
             fitScrollTy = defaultManualTy
         }
@@ -738,6 +829,8 @@ fun ReaderViewport(
         val latestBoxH by rememberUpdatedState(boxH)
         val latestFittedW by rememberUpdatedState(fittedW)
         val latestFittedH by rememberUpdatedState(fittedH)
+        val latestVisibleFittedW by rememberUpdatedState(visibleFittedW)
+        val latestVisibleFittedH by rememberUpdatedState(visibleFittedH)
         val latestBaseLeft by rememberUpdatedState(baseLeft)
         val latestBaseTop by rememberUpdatedState(baseTop)
         val latestCurrentPageZoomState by rememberUpdatedState(currentPageZoomState)
@@ -1332,8 +1425,8 @@ fun ReaderViewport(
                                 if (pastSlop) {
                                     val curBoxW = latestBoxW
                                     val curBoxH = latestBoxH
-                                    val curFittedW = latestFittedW
-                                    val curFittedH = latestFittedH
+                                    val curFittedW = latestVisibleFittedW
+                                    val curFittedH = latestVisibleFittedH
                                     val maxScrollXAt1 = ((curFittedW - curBoxW) * 0.5f).coerceAtLeast(0f)
                                     val maxScrollYAt1 = ((curFittedH - curBoxH) * 0.5f).coerceAtLeast(0f)
 
@@ -1729,17 +1822,24 @@ fun ReaderViewport(
                         val refDrawH = refImg.height * refScale
                         val refDrawTop = dstTop + (dstH - refDrawH) * 0.5f
 
+                        val applySpreadCrop = autoMarginCrop && (!useSpreadPanelSteps || activeStepIsOverview)
+
                         if (leftSpreadImage != null) {
                             val leftImg = leftSpreadImage
-                            val scaleL = min(halfW / leftImg.width.toFloat().coerceAtLeast(1f), dstH / leftImg.height.toFloat().coerceAtLeast(1f))
-                            val drawW = leftImg.width * scaleL
-                            val drawH = leftImg.height * scaleL
+                            val lCrop = if (applySpreadCrop) leftSpreadCropRect else PageMarginCropDetector.FULL_PAGE_BOUNDS
+                            val lSrcX = (lCrop.left * leftImg.width).roundToInt().coerceIn(0, (leftImg.width - 1).coerceAtLeast(0))
+                            val lSrcY = (lCrop.top * leftImg.height).roundToInt().coerceIn(0, (leftImg.height - 1).coerceAtLeast(0))
+                            val lSrcW = (lCrop.width * leftImg.width).roundToInt().coerceIn(1, (leftImg.width - lSrcX).coerceAtLeast(1))
+                            val lSrcH = (lCrop.height * leftImg.height).roundToInt().coerceIn(1, (leftImg.height - lSrcY).coerceAtLeast(1))
+                            val scaleL = min(halfW / lSrcW.toFloat().coerceAtLeast(1f), dstH / lSrcH.toFloat().coerceAtLeast(1f))
+                            val drawW = lSrcW * scaleL
+                            val drawH = lSrcH * scaleL
                             val drawLeft = spineX - drawW
                             val drawTop = dstTop + (dstH - drawH) * 0.5f
                             drawImage(
                                 image = leftImg,
-                                srcOffset = IntOffset.Zero,
-                                srcSize = IntSize(leftImg.width, leftImg.height),
+                                srcOffset = IntOffset(lSrcX, lSrcY),
+                                srcSize = IntSize(lSrcW, lSrcH),
                                 dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
                                 dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
                                 filterQuality = FilterQuality.High,
@@ -1748,16 +1848,22 @@ fun ReaderViewport(
                             val leftPageIdx = activeSpread?.leftPageIndex
                             val leftOverlay = leftPageIdx?.let { visiblePageTranslations[it] }
                             if (leftOverlay != null) {
-                                drawIntoCanvas { canvas ->
-                                    translatedOverlayPainter.drawOverlay(
-                                        canvas = canvas.nativeCanvas,
-                                        overlay = leftOverlay,
-                                        pageLeft = drawLeft,
-                                        pageTop = drawTop,
-                                        pageWidth = drawW,
-                                        pageHeight = drawH,
-                                        eInkMode = eInkMode
-                                    )
+                                val fullW = leftImg.width * scaleL
+                                val fullH = leftImg.height * scaleL
+                                val fullLeft = drawLeft - lCrop.left * fullW
+                                val fullTop = drawTop - lCrop.top * fullH
+                                clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
+                                    drawIntoCanvas { canvas ->
+                                        translatedOverlayPainter.drawOverlay(
+                                            canvas = canvas.nativeCanvas,
+                                            overlay = leftOverlay,
+                                            pageLeft = fullLeft,
+                                            pageTop = fullTop,
+                                            pageWidth = fullW,
+                                            pageHeight = fullH,
+                                            eInkMode = eInkMode
+                                        )
+                                    }
                                 }
                             }
                         } else if (showFillerOnLeft) {
@@ -1779,15 +1885,20 @@ fun ReaderViewport(
 
                         if (rightSpreadImage != null) {
                             val rightImg = rightSpreadImage
-                            val scaleR = min(halfW / rightImg.width.toFloat().coerceAtLeast(1f), dstH / rightImg.height.toFloat().coerceAtLeast(1f))
-                            val drawW = rightImg.width * scaleR
-                            val drawH = rightImg.height * scaleR
+                            val rCrop = if (applySpreadCrop) rightSpreadCropRect else PageMarginCropDetector.FULL_PAGE_BOUNDS
+                            val rSrcX = (rCrop.left * rightImg.width).roundToInt().coerceIn(0, (rightImg.width - 1).coerceAtLeast(0))
+                            val rSrcY = (rCrop.top * rightImg.height).roundToInt().coerceIn(0, (rightImg.height - 1).coerceAtLeast(0))
+                            val rSrcW = (rCrop.width * rightImg.width).roundToInt().coerceIn(1, (rightImg.width - rSrcX).coerceAtLeast(1))
+                            val rSrcH = (rCrop.height * rightImg.height).roundToInt().coerceIn(1, (rightImg.height - rSrcY).coerceAtLeast(1))
+                            val scaleR = min(halfW / rSrcW.toFloat().coerceAtLeast(1f), dstH / rSrcH.toFloat().coerceAtLeast(1f))
+                            val drawW = rSrcW * scaleR
+                            val drawH = rSrcH * scaleR
                             val drawLeft = spineX
                             val drawTop = dstTop + (dstH - drawH) * 0.5f
                             drawImage(
                                 image = rightImg,
-                                srcOffset = IntOffset.Zero,
-                                srcSize = IntSize(rightImg.width, rightImg.height),
+                                srcOffset = IntOffset(rSrcX, rSrcY),
+                                srcSize = IntSize(rSrcW, rSrcH),
                                 dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
                                 dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
                                 filterQuality = FilterQuality.High,
@@ -1796,16 +1907,22 @@ fun ReaderViewport(
                             val rightPageIdx = activeSpread?.rightPageIndex
                             val rightOverlay = rightPageIdx?.let { visiblePageTranslations[it] }
                             if (rightOverlay != null) {
-                                drawIntoCanvas { canvas ->
-                                    translatedOverlayPainter.drawOverlay(
-                                        canvas = canvas.nativeCanvas,
-                                        overlay = rightOverlay,
-                                        pageLeft = drawLeft,
-                                        pageTop = drawTop,
-                                        pageWidth = drawW,
-                                        pageHeight = drawH,
-                                        eInkMode = eInkMode
-                                    )
+                                val fullW = rightImg.width * scaleR
+                                val fullH = rightImg.height * scaleR
+                                val fullLeft = drawLeft - rCrop.left * fullW
+                                val fullTop = drawTop - rCrop.top * fullH
+                                clipRect(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH) {
+                                    drawIntoCanvas { canvas ->
+                                        translatedOverlayPainter.drawOverlay(
+                                            canvas = canvas.nativeCanvas,
+                                            overlay = rightOverlay,
+                                            pageLeft = fullLeft,
+                                            pageTop = fullTop,
+                                            pageWidth = fullW,
+                                            pageHeight = fullH,
+                                            eInkMode = eInkMode
+                                        )
+                                    }
                                 }
                             }
                         } else if (showFillerOnRight) {
@@ -1841,27 +1958,71 @@ fun ReaderViewport(
                         }
                     } else {
                         // Single page, centered pre-double solo page, OR wide double-page (rendered complete and centered without splitting)
-                        drawImage(
-                            image = imageBitmap,
-                            srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(imageBitmap.width, imageBitmap.height),
-                            dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
-                            dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                            filterQuality = FilterQuality.High,
-                            colorFilter = activeColorFilter
-                        )
-                        val pageOverlay = visiblePageTranslations[currentPage]
-                        if (pageOverlay != null) {
-                            drawIntoCanvas { canvas ->
-                                translatedOverlayPainter.drawOverlay(
-                                    canvas = canvas.nativeCanvas,
-                                    overlay = pageOverlay,
-                                    pageLeft = dstLeft,
-                                    pageTop = dstTop,
-                                    pageWidth = dstW,
-                                    pageHeight = dstH,
-                                    eInkMode = eInkMode
-                                )
+                        // In Panel-by-Panel zoomed steps we draw the full bitmap so panels near margins are never clipped;
+                        // in Full Page, Panel overview, and Bubble Zoom we draw only the non-destructive cropped content rect.
+                        val clipSingleMargins = PageMarginCropDetector.isEffectivelyCropped(effectiveSingleCrop) &&
+                            (readingMode != ReadingMode.PANEL_BY_PANEL || activeStepIsOverview)
+                        if (clipSingleMargins) {
+                            val cSrcX = (effectiveSingleCrop.left * imageBitmap.width).roundToInt()
+                                .coerceIn(0, (imageBitmap.width - 1).coerceAtLeast(0))
+                            val cSrcY = (effectiveSingleCrop.top * imageBitmap.height).roundToInt()
+                                .coerceIn(0, (imageBitmap.height - 1).coerceAtLeast(0))
+                            val cSrcW = (effectiveSingleCrop.width * imageBitmap.width).roundToInt()
+                                .coerceIn(1, (imageBitmap.width - cSrcX).coerceAtLeast(1))
+                            val cSrcH = (effectiveSingleCrop.height * imageBitmap.height).roundToInt()
+                                .coerceIn(1, (imageBitmap.height - cSrcY).coerceAtLeast(1))
+                            val cDstLeft = dstLeft + effectiveSingleCrop.left * dstW
+                            val cDstTop = dstTop + effectiveSingleCrop.top * dstH
+                            val cDstW = effectiveSingleCrop.width * dstW
+                            val cDstH = effectiveSingleCrop.height * dstH
+                            drawImage(
+                                image = imageBitmap,
+                                srcOffset = IntOffset(cSrcX, cSrcY),
+                                srcSize = IntSize(cSrcW, cSrcH),
+                                dstOffset = IntOffset(cDstLeft.roundToInt(), cDstTop.roundToInt()),
+                                dstSize = IntSize(cDstW.roundToInt().coerceAtLeast(1), cDstH.roundToInt().coerceAtLeast(1)),
+                                filterQuality = FilterQuality.High,
+                                colorFilter = activeColorFilter
+                            )
+                            val pageOverlay = visiblePageTranslations[currentPage]
+                            if (pageOverlay != null) {
+                                clipRect(cDstLeft, cDstTop, cDstLeft + cDstW, cDstTop + cDstH) {
+                                    drawIntoCanvas { canvas ->
+                                        translatedOverlayPainter.drawOverlay(
+                                            canvas = canvas.nativeCanvas,
+                                            overlay = pageOverlay,
+                                            pageLeft = dstLeft,
+                                            pageTop = dstTop,
+                                            pageWidth = dstW,
+                                            pageHeight = dstH,
+                                            eInkMode = eInkMode
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            drawImage(
+                                image = imageBitmap,
+                                srcOffset = IntOffset.Zero,
+                                srcSize = IntSize(imageBitmap.width, imageBitmap.height),
+                                dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                                dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                                filterQuality = FilterQuality.High,
+                                colorFilter = activeColorFilter
+                            )
+                            val pageOverlay = visiblePageTranslations[currentPage]
+                            if (pageOverlay != null) {
+                                drawIntoCanvas { canvas ->
+                                    translatedOverlayPainter.drawOverlay(
+                                        canvas = canvas.nativeCanvas,
+                                        overlay = pageOverlay,
+                                        pageLeft = dstLeft,
+                                        pageTop = dstTop,
+                                        pageWidth = dstW,
+                                        pageHeight = dstH,
+                                        eInkMode = eInkMode
+                                    )
+                                }
                             }
                         }
                     }

@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -59,19 +61,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.translation.TranslatedPageOverlay
 import com.example.model.ScanEnhancementUtils
 import com.example.model.ScanPreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private const val VERTICAL_ZOOM_ANIM_MS = 250
 private const val DEFAULT_COMIC_ASPECT_RATIO = 0.67f
@@ -115,6 +121,7 @@ fun VerticalScrollReaderViewport(
     onUserActivity: () -> Unit = {},
     verticalScrollHandle: VerticalScrollHandle? = null,
     backgroundColor: Color = MaterialTheme.colorScheme.background,
+    autoMarginCrop: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val safePageCount = pageCount.coerceAtLeast(0)
@@ -230,6 +237,7 @@ fun VerticalScrollReaderViewport(
                     zoomState = savedZoom,
                     doubleTapZoomScale = doubleTapZoomScale,
                     eInkMode = eInkMode,
+                    autoMarginCrop = autoMarginCrop,
                     colorFilter = activeColorFilter,
                     pageOverlay = visiblePageTranslations[pageIdx],
                     translatedOverlayPainter = translatedOverlayPainter,
@@ -255,6 +263,7 @@ private fun VerticalScrollPageItem(
     zoomState: ZoomState,
     doubleTapZoomScale: Float,
     eInkMode: Boolean,
+    autoMarginCrop: Boolean,
     colorFilter: ColorFilter?,
     pageOverlay: TranslatedPageOverlay?,
     translatedOverlayPainter: TranslatedOverlayPainter,
@@ -292,8 +301,24 @@ private fun VerticalScrollPageItem(
     }
 
     val validBitmap = bitmap?.takeIf { !it.isRecycled }
+    val cropRect by produceState(
+        initialValue = PageMarginCropDetector.FULL_PAGE_BOUNDS,
+        key1 = autoMarginCrop,
+        key2 = validBitmap
+    ) {
+        value = if (!autoMarginCrop || validBitmap == null) {
+            PageMarginCropDetector.FULL_PAGE_BOUNDS
+        } else {
+            withContext(Dispatchers.Default) {
+                PageMarginCropDetector.detectContentBounds(validBitmap)
+            }
+        }
+    }
+    val effectiveCrop = if (autoMarginCrop) cropRect else PageMarginCropDetector.FULL_PAGE_BOUNDS
     val pageAspectRatio = if (validBitmap != null && validBitmap.height > 0) {
-        (validBitmap.width.toFloat() / validBitmap.height.toFloat()).coerceIn(0.25f, 3.0f)
+        val croppedW = (validBitmap.width * effectiveCrop.width).coerceAtLeast(1f)
+        val croppedH = (validBitmap.height * effectiveCrop.height).coerceAtLeast(1f)
+        (croppedW / croppedH).coerceIn(0.25f, 3.0f)
     } else {
         fallbackAspectRatio
     }
@@ -434,26 +459,71 @@ private fun VerticalScrollPageItem(
                         translationY = offsetAnim.value.y
                     }
             ) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
-                    contentScale = ContentScale.FillWidth,
-                    colorFilter = colorFilter,
-                    filterQuality = FilterQuality.Medium,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
+                val isCropped = PageMarginCropDetector.isEffectivelyCropped(effectiveCrop)
+                if (isCropped) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawIntoCanvas { canvas ->
-                            translatedOverlayPainter.drawOverlay(
-                                canvas = canvas.nativeCanvas,
-                                overlay = pageOverlay,
-                                pageLeft = 0f,
-                                pageTop = 0f,
-                                pageWidth = size.width,
-                                pageHeight = size.height,
-                                eInkMode = eInkMode
-                            )
+                        val srcX = (effectiveCrop.left * imageBitmap.width).roundToInt()
+                            .coerceIn(0, (imageBitmap.width - 1).coerceAtLeast(0))
+                        val srcY = (effectiveCrop.top * imageBitmap.height).roundToInt()
+                            .coerceIn(0, (imageBitmap.height - 1).coerceAtLeast(0))
+                        val srcW = (effectiveCrop.width * imageBitmap.width).roundToInt()
+                            .coerceIn(1, (imageBitmap.width - srcX).coerceAtLeast(1))
+                        val srcH = (effectiveCrop.height * imageBitmap.height).roundToInt()
+                            .coerceIn(1, (imageBitmap.height - srcY).coerceAtLeast(1))
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset(srcX, srcY),
+                            srcSize = IntSize(srcW, srcH),
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            ),
+                            colorFilter = colorFilter,
+                            filterQuality = FilterQuality.Medium
+                        )
+                        if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
+                            val fullW = size.width / effectiveCrop.width.coerceAtLeast(0.01f)
+                            val fullH = size.height / effectiveCrop.height.coerceAtLeast(0.01f)
+                            val fullLeft = -effectiveCrop.left * fullW
+                            val fullTop = -effectiveCrop.top * fullH
+                            clipRect(0f, 0f, size.width, size.height) {
+                                drawIntoCanvas { canvas ->
+                                    translatedOverlayPainter.drawOverlay(
+                                        canvas = canvas.nativeCanvas,
+                                        overlay = pageOverlay,
+                                        pageLeft = fullLeft,
+                                        pageTop = fullTop,
+                                        pageWidth = fullW,
+                                        pageHeight = fullH,
+                                        eInkMode = eInkMode
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = stringResource(R.string.cd_page_number, pageIndex + 1),
+                        contentScale = ContentScale.FillWidth,
+                        colorFilter = colorFilter,
+                        filterQuality = FilterQuality.Medium,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (pageOverlay != null && pageOverlay.blocks.isNotEmpty()) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawIntoCanvas { canvas ->
+                                translatedOverlayPainter.drawOverlay(
+                                    canvas = canvas.nativeCanvas,
+                                    overlay = pageOverlay,
+                                    pageLeft = 0f,
+                                    pageTop = 0f,
+                                    pageWidth = size.width,
+                                    pageHeight = size.height,
+                                    eInkMode = eInkMode
+                                )
+                            }
                         }
                     }
                 }

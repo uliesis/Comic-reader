@@ -118,7 +118,17 @@ data class ReadingStatsSummary(
     val lastFourWeeks: List<WeeklyReadingPoint> = emptyList(),
     val maxDailyPages: Int = 0,
     val hasNightReadingEvent: Boolean = false,
+    val hasEarlyBirdReadingEvent: Boolean = false,
+    val hasWeekendReadingCombo: Boolean = false,
     val distinctFinishedSeriesCount: Int = 0
+)
+
+@Immutable
+data class AchievementExtraContext(
+    val completedGuidesCount: Int = 0,
+    val ratedComicsCount: Int = 0,
+    val hasReadComic: Boolean = false,
+    val hasReadManga: Boolean = false
 )
 
 object ReadingStatsCalculator {
@@ -243,6 +253,34 @@ object ReadingStatsCalculator {
         return hour >= 22 || hour < 4
     }
 
+    fun isEarlyBirdTimestamp(timestampMs: Long?): Boolean {
+        if (timestampMs == null || timestampMs <= 0L) return false
+        val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return hour in 4..7
+    }
+
+    fun hasSaturdaySundayCombo(activeDays: Set<String>): Boolean {
+        if (activeDays.size < 2) return false
+        val cal = Calendar.getInstance()
+        for (dayKey in activeDays) {
+            val parts = dayKey.split('-')
+            if (parts.size != 3) continue
+            val year = parts[0].toIntOrNull() ?: continue
+            val month = parts[1].toIntOrNull() ?: continue
+            val day = parts[2].toIntOrNull() ?: continue
+            cal.clear()
+            cal.set(year, month - 1, day, 12, 0, 0)
+            if (cal.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY) {
+                cal.add(Calendar.DAY_OF_MONTH, 1)
+                if (formatDayKey(cal.timeInMillis) in activeDays) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun computeSummary(
         history: List<ReadingHistoryEntity>,
         dailyStats: List<ReadingDailyStatsEntity>,
@@ -337,6 +375,7 @@ object ReadingStatsCalculator {
         var todayFinished = 0
         var weekFinished = 0
         var hasNightReadingEvent = false
+        var hasEarlyBirdReadingEvent = false
         val finishedByYearMonth = HashMap<String, Int>()
         val finishedSeriesKeys = HashSet<String>()
 
@@ -345,6 +384,9 @@ object ReadingStatsCalculator {
                 activeDays.add(formatDayKey(item.lastReadAt))
                 if (!hasNightReadingEvent && isNightReadingTimestamp(item.lastReadAt)) {
                     hasNightReadingEvent = true
+                }
+                if (!hasEarlyBirdReadingEvent && isEarlyBirdTimestamp(item.lastReadAt)) {
+                    hasEarlyBirdReadingEvent = true
                 }
             }
             if (!item.isFinished) continue
@@ -355,6 +397,9 @@ object ReadingStatsCalculator {
             val finTs = item.finishedAt ?: continue
             if (!hasNightReadingEvent && isNightReadingTimestamp(finTs)) {
                 hasNightReadingEvent = true
+            }
+            if (!hasEarlyBirdReadingEvent && isEarlyBirdTimestamp(finTs)) {
+                hasEarlyBirdReadingEvent = true
             }
             val finYm = formatYearMonth(finTs)
             val finDay = formatDayKey(finTs)
@@ -429,6 +474,8 @@ object ReadingStatsCalculator {
             lastFourWeeks = fourWeeks,
             maxDailyPages = maxDailyPages,
             hasNightReadingEvent = hasNightReadingEvent,
+            hasEarlyBirdReadingEvent = hasEarlyBirdReadingEvent,
+            hasWeekendReadingCombo = hasSaturdaySundayCombo(activeDays),
             distinctFinishedSeriesCount = finishedSeriesKeys.size
         )
     }
@@ -527,8 +574,10 @@ object ReadingStatsCalculator {
 
     fun evaluateAchievements(
         summary: ReadingStatsSummary,
-        persistedRecords: Map<ReadingAchievementId, AchievementRecord>
+        persistedRecords: Map<ReadingAchievementId, AchievementRecord>,
+        extraContext: AchievementExtraContext = AchievementExtraContext()
     ): List<AchievementProgress> {
+        val dualFormatCount = (if (extraContext.hasReadComic) 1 else 0) + (if (extraContext.hasReadManga) 1 else 0)
         return ReadingAchievementId.entries.map { id ->
             val record = persistedRecords[id] ?: AchievementRecord()
             val conditionMet = when (id) {
@@ -538,6 +587,18 @@ object ReadingStatsCalculator {
                 ReadingAchievementId.MARATHON_50 -> summary.maxDailyPages >= 50
                 ReadingAchievementId.NIGHT_READER -> summary.hasNightReadingEvent
                 ReadingAchievementId.EXPLORER_3_SERIES -> summary.distinctFinishedSeriesCount >= 3
+                ReadingAchievementId.COMICS_10 -> summary.totalFinishedComics >= 10
+                ReadingAchievementId.COMICS_50 -> summary.totalFinishedComics >= 50
+                ReadingAchievementId.PAGES_500 -> summary.totalPagesRead >= 500
+                ReadingAchievementId.PAGES_1000 -> summary.totalPagesRead >= 1000
+                ReadingAchievementId.STREAK_30_DAYS -> summary.currentStreakDays >= 30
+                ReadingAchievementId.EARLY_BIRD -> summary.hasEarlyBirdReadingEvent
+                ReadingAchievementId.WEEKEND_READER -> summary.hasWeekendReadingCombo
+                ReadingAchievementId.SUPER_MARATHON_100 -> summary.maxDailyPages >= 100
+                ReadingAchievementId.MULTIVERSE_10_SERIES -> summary.distinctFinishedSeriesCount >= 10
+                ReadingAchievementId.GUIDE_COMPLETED -> extraContext.completedGuidesCount >= 1
+                ReadingAchievementId.CRITIC_10_RATINGS -> extraContext.ratedComicsCount >= 10
+                ReadingAchievementId.DUAL_FORMAT -> extraContext.hasReadComic && extraContext.hasReadManga
             }
             val isUnlocked = record.isUnlocked || conditionMet
             val remaining = if (isUnlocked) {
@@ -550,6 +611,18 @@ object ReadingStatsCalculator {
                     ReadingAchievementId.MARATHON_50 -> (50 - summary.today.pagesRead).coerceAtLeast(1)
                     ReadingAchievementId.NIGHT_READER -> 1
                     ReadingAchievementId.EXPLORER_3_SERIES -> (3 - summary.distinctFinishedSeriesCount).coerceAtLeast(1)
+                    ReadingAchievementId.COMICS_10 -> (10 - summary.totalFinishedComics).coerceAtLeast(1)
+                    ReadingAchievementId.COMICS_50 -> (50 - summary.totalFinishedComics).coerceAtLeast(1)
+                    ReadingAchievementId.PAGES_500 -> (500 - summary.totalPagesRead).coerceAtLeast(1)
+                    ReadingAchievementId.PAGES_1000 -> (1000 - summary.totalPagesRead).coerceAtLeast(1)
+                    ReadingAchievementId.STREAK_30_DAYS -> (30 - summary.currentStreakDays).coerceAtLeast(1)
+                    ReadingAchievementId.EARLY_BIRD -> 1
+                    ReadingAchievementId.WEEKEND_READER -> 1
+                    ReadingAchievementId.SUPER_MARATHON_100 -> (100 - summary.today.pagesRead).coerceAtLeast(1)
+                    ReadingAchievementId.MULTIVERSE_10_SERIES -> (10 - summary.distinctFinishedSeriesCount).coerceAtLeast(1)
+                    ReadingAchievementId.GUIDE_COMPLETED -> 1
+                    ReadingAchievementId.CRITIC_10_RATINGS -> (10 - extraContext.ratedComicsCount).coerceAtLeast(1)
+                    ReadingAchievementId.DUAL_FORMAT -> (2 - dualFormatCount).coerceAtLeast(1)
                 }
             }
             AchievementProgress(

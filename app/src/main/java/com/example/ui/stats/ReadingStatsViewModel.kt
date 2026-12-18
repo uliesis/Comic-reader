@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.library.AchievementExtraContext
 import com.example.data.library.AchievementProgress
 import com.example.data.library.AchievementRecord
 import com.example.data.library.MonthlyRecapData
@@ -19,6 +20,7 @@ import com.example.data.library.YearlyRecapCalculator
 import com.example.data.library.YearlyRecapData
 import com.example.data.repository.CollectionRepository
 import com.example.data.repository.LibraryRepository
+import com.example.model.ComicType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,15 +66,45 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private val ratingsSummaryFlow = combine(
+    private data class RatingsAndCollectionStats(
+        val ratingsSummary: RatingsStatsSummary,
+        val completedGuidesCount: Int,
+        val hasReadGuideComic: Boolean,
+        val hasReadGuideManga: Boolean
+    )
+
+    private val ratingsAndCollectionFlow = combine(
         collectionRepository.allGuideSteps,
         collectionRepository.allGuides,
         repository.books
     ) { steps, guides, books ->
-        ReadingStatsCalculator.computeRatingsSummary(
+        val ratingsSummary = ReadingStatsCalculator.computeRatingsSummary(
             steps = steps,
             guides = guides,
             books = books
+        )
+        val stepsByGuideId = steps.groupBy { it.guideId }
+        val completedGuidesCount = guides.count { guide ->
+            val guideSteps = stepsByGuideId[guide.id].orEmpty()
+            guideSteps.isNotEmpty() && guideSteps.all { it.isRead }
+        }
+        val guideById = guides.associateBy { it.id }
+        var hasGuideComic = false
+        var hasGuideManga = false
+        for (step in steps) {
+            if (!step.isRead && !step.isReading) continue
+            val rawType = step.comicType ?: guideById[step.guideId]?.comicType
+            when (rawType?.let { runCatching { ComicType.valueOf(it) }.getOrNull() }) {
+                ComicType.COMIC -> hasGuideComic = true
+                ComicType.MANGA -> hasGuideManga = true
+                else -> Unit
+            }
+        }
+        RatingsAndCollectionStats(
+            ratingsSummary = ratingsSummary,
+            completedGuidesCount = completedGuidesCount,
+            hasReadGuideComic = hasGuideComic,
+            hasReadGuideManga = hasGuideManga
         )
     }
 
@@ -86,7 +118,7 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         goalsStore.goalsFlow,
         selectedRecapYearFlow,
         selectedRecapYearMonthFlow,
-        ratingsSummaryFlow
+        ratingsAndCollectionFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val history = values[0] as List<com.example.data.local.ReadingHistoryEntity>
@@ -101,7 +133,8 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
         val goals = values[6] as ReadingGoals
         val requestedRecapYear = values[7] as Int?
         val requestedRecapMonth = values[8] as String?
-        val ratingsSummary = values[9] as RatingsStatsSummary
+        val collectionStats = values[9] as RatingsAndCollectionStats
+        val ratingsSummary = collectionStats.ratingsSummary
 
         val nowMs = currentTimeMsProvider()
         val summary = ReadingStatsCalculator.computeSummary(
@@ -109,9 +142,31 @@ class ReadingStatsViewModel(application: Application) : AndroidViewModel(applica
             dailyStats = dailyStats,
             nowMs = nowMs
         )
+        val historyReadUris = history.asSequence()
+            .filter { it.isFinished || it.pagesRead > 0 || it.readingTimeMs > 0L || it.lastReadAt > 0L }
+            .map { it.documentUri }
+            .toHashSet()
+        var hasReadComic = collectionStats.hasReadGuideComic
+        var hasReadManga = collectionStats.hasReadGuideManga
+        for (book in books) {
+            val wasRead = book.lastReadAt > 0L || book.currentPage > 0 || book.documentUri in historyReadUris
+            if (!wasRead) continue
+            when (book.comicTypeEnum()) {
+                ComicType.COMIC -> hasReadComic = true
+                ComicType.MANGA -> hasReadManga = true
+                else -> Unit
+            }
+        }
+        val extraContext = AchievementExtraContext(
+            completedGuidesCount = collectionStats.completedGuidesCount,
+            ratedComicsCount = ratingsSummary.ratedCount,
+            hasReadComic = hasReadComic,
+            hasReadManga = hasReadManga
+        )
         val achievements = ReadingStatsCalculator.evaluateAchievements(
             summary = summary,
-            persistedRecords = persistedAchievements
+            persistedRecords = persistedAchievements,
+            extraContext = extraContext
         )
 
         val newlyUnlocked = achievements.filter { it.isUnlocked && it.unlockedAtMs == null }

@@ -256,7 +256,16 @@ class StatsPeriodsAndAchievementsTest {
 
         val fullSummary = ReadingStatsCalculator.computeSummary(fullHistory, fullDaily, nowMs = nightMs)
         val fullAchievements = ReadingStatsCalculator.evaluateAchievements(fullSummary, emptyMap())
-        assertTrue(fullAchievements.all { it.isUnlocked })
+            .associateBy { it.id }
+        val coreSix = listOf(
+            ReadingAchievementId.FIRST_COMIC,
+            ReadingAchievementId.STREAK_7_DAYS,
+            ReadingAchievementId.PAGES_100,
+            ReadingAchievementId.MARATHON_50,
+            ReadingAchievementId.NIGHT_READER,
+            ReadingAchievementId.EXPLORER_3_SERIES
+        )
+        assertTrue(coreSix.all { fullAchievements[it]?.isUnlocked == true })
     }
 
     @Test

@@ -707,6 +707,18 @@ private fun achievementDisplayName(id: ReadingAchievementId): String {
         ReadingAchievementId.MARATHON_50 -> stringResource(R.string.stats_ach_marathon_50_title)
         ReadingAchievementId.NIGHT_READER -> stringResource(R.string.stats_ach_night_reader_title)
         ReadingAchievementId.EXPLORER_3_SERIES -> stringResource(R.string.stats_ach_explorer_3_title)
+        ReadingAchievementId.COMICS_10 -> stringResource(R.string.stats_ach_comics_10_title)
+        ReadingAchievementId.COMICS_50 -> stringResource(R.string.stats_ach_comics_50_title)
+        ReadingAchievementId.PAGES_500 -> stringResource(R.string.stats_ach_pages_500_title)
+        ReadingAchievementId.PAGES_1000 -> stringResource(R.string.stats_ach_pages_1000_title)
+        ReadingAchievementId.STREAK_30_DAYS -> stringResource(R.string.stats_ach_streak_30_title)
+        ReadingAchievementId.EARLY_BIRD -> stringResource(R.string.stats_ach_early_bird_title)
+        ReadingAchievementId.WEEKEND_READER -> stringResource(R.string.stats_ach_weekend_reader_title)
+        ReadingAchievementId.SUPER_MARATHON_100 -> stringResource(R.string.stats_ach_super_marathon_100_title)
+        ReadingAchievementId.MULTIVERSE_10_SERIES -> stringResource(R.string.stats_ach_multiverse_10_title)
+        ReadingAchievementId.GUIDE_COMPLETED -> stringResource(R.string.stats_ach_guide_completed_title)
+        ReadingAchievementId.CRITIC_10_RATINGS -> stringResource(R.string.stats_ach_critic_10_title)
+        ReadingAchievementId.DUAL_FORMAT -> stringResource(R.string.stats_ach_dual_format_title)
     }
 }
 

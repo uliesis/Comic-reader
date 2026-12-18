@@ -92,6 +92,7 @@ data class ReaderUiState(
     val eInkMode: Boolean = false,
     val keepScreenOn: Boolean = true,
     val autoPageBackgroundColor: Boolean = true,
+    val autoMarginCrop: Boolean = false,
     val isFullPagePeek: Boolean = false,
     val directionToastMessage: String? = null,
     val isEditingPanels: Boolean = false,
@@ -227,6 +228,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
                         autoPageBackgroundColor = prefs.autoPageBackgroundColor,
+                        autoMarginCrop = prefs.autoMarginCrop,
                         fullPageFitMode = prefs.fullPageFitMode,
                         twoPageLandscapeEnabled = prefs.twoPageLandscapeEnabled,
                         alwaysShowInPairs = prefs.alwaysShowInPairs,
@@ -838,6 +840,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         eInkMode = prefs.eInkMode,
                         keepScreenOn = prefs.keepScreenOn,
                         autoPageBackgroundColor = prefs.autoPageBackgroundColor,
+                        autoMarginCrop = prefs.autoMarginCrop,
                         hasCustomCover = book?.hasCustomCover ?: false,
                         scanPreset = initialScanPreset,
                         scanContrast = initialScanContrast,
@@ -2161,6 +2164,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     fun setAutoPageBackgroundColor(enabled: Boolean) {
         _uiState.update { it.copy(autoPageBackgroundColor = enabled) }
         viewModelScope.launch { repository.setAutoPageBackgroundColor(enabled) }
+    }
+
+    fun setAutoMarginCrop(enabled: Boolean) {
+        _uiState.update { it.copy(autoMarginCrop = enabled) }
+        viewModelScope.launch { repository.setAutoMarginCrop(enabled) }
     }
 
     fun setFullPageFitMode(mode: FullPageFitMode) {

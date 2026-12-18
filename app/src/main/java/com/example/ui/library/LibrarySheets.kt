@@ -1102,6 +1102,7 @@ fun PreferencesBottomSheet(
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
+    onAutoMarginCropChange: (Boolean) -> Unit = {},
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAutoUpdateEnabledChange: (Boolean) -> Unit = {},
     onAutoUpdateWifiOnlyChange: (Boolean) -> Unit = {},
@@ -1283,6 +1284,14 @@ fun PreferencesBottomSheet(
                     checked = preferences.autoPageBackgroundColor,
                     onCheckedChange = onAutoPageBackgroundColorChange,
                     switchTestTag = "prefs_auto_page_background_switch"
+                )
+
+                PreferenceSwitchRow(
+                    title = stringResource(R.string.prefs_auto_margin_crop_title),
+                    subtitle = stringResource(R.string.prefs_auto_margin_crop_subtitle),
+                    checked = preferences.autoMarginCrop,
+                    onCheckedChange = onAutoMarginCropChange,
+                    switchTestTag = "prefs_auto_margin_crop_switch"
                 )
 
                 PreferenceSwitchRow(

@@ -21,7 +21,19 @@ enum class ReadingAchievementId(val storageKey: String) {
     PAGES_100("pages_100"),
     MARATHON_50("marathon_50"),
     NIGHT_READER("night_reader"),
-    EXPLORER_3_SERIES("explorer_3_series")
+    EXPLORER_3_SERIES("explorer_3_series"),
+    COMICS_10("comics_10"),
+    COMICS_50("comics_50"),
+    PAGES_500("pages_500"),
+    PAGES_1000("pages_1000"),
+    STREAK_30_DAYS("streak_30_days"),
+    EARLY_BIRD("early_bird"),
+    WEEKEND_READER("weekend_reader"),
+    SUPER_MARATHON_100("super_marathon_100"),
+    MULTIVERSE_10_SERIES("multiverse_10_series"),
+    GUIDE_COMPLETED("guide_completed"),
+    CRITIC_10_RATINGS("critic_10_ratings"),
+    DUAL_FORMAT("dual_format")
 }
 
 @Immutable

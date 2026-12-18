@@ -62,7 +62,8 @@ data class ReaderPreferences(
     val appLanguage: AppLanguage = AppLanguage.ENGLISH,
     val autoTranslateEnabled: Boolean = false,
     val preferBubbleZoomGuidedMode: Boolean = false,
-    val autoPageBackgroundColor: Boolean = true
+    val autoPageBackgroundColor: Boolean = true,
+    val autoMarginCrop: Boolean = false
 ) {
     val panelDragToPan: Boolean
         get() = panelSwipeAction == PanelSwipeAction.DRAG_TO_PAN
@@ -100,6 +101,7 @@ class ReaderPreferencesStore(private val context: Context) {
         val AUTO_TRANSLATE_ENABLED = booleanPreferencesKey("auto_translate_enabled")
         val PREFER_BUBBLE_ZOOM_GUIDED_MODE = booleanPreferencesKey("prefer_bubble_zoom_guided_mode")
         val AUTO_PAGE_BACKGROUND_COLOR = booleanPreferencesKey("auto_page_background_color")
+        val AUTO_MARGIN_CROP = booleanPreferencesKey("auto_margin_crop")
     }
 
     val preferences: Flow<ReaderPreferences> = context.dataStore.data.map { prefs ->
@@ -161,7 +163,8 @@ class ReaderPreferencesStore(private val context: Context) {
                 ?: AppLanguage.ENGLISH,
             autoTranslateEnabled = prefs[Keys.AUTO_TRANSLATE_ENABLED] ?: false,
             preferBubbleZoomGuidedMode = prefs[Keys.PREFER_BUBBLE_ZOOM_GUIDED_MODE] ?: false,
-            autoPageBackgroundColor = prefs[Keys.AUTO_PAGE_BACKGROUND_COLOR] ?: true
+            autoPageBackgroundColor = prefs[Keys.AUTO_PAGE_BACKGROUND_COLOR] ?: true,
+            autoMarginCrop = prefs[Keys.AUTO_MARGIN_CROP] ?: false
         )
     }
 
@@ -279,5 +282,9 @@ class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun setAutoPageBackgroundColor(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_PAGE_BACKGROUND_COLOR] = enabled }
+    }
+
+    suspend fun setAutoMarginCrop(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_MARGIN_CROP] = enabled }
     }
 }

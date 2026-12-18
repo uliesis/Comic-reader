@@ -168,6 +168,7 @@ fun ReaderScreen(
     onEInkModeChange: (Boolean) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onAutoPageBackgroundColorChange: (Boolean) -> Unit = {},
+    onAutoMarginCropChange: (Boolean) -> Unit = {},
     onScanEnhancementChange: (ScanPreset, Float) -> Unit = { _, _ -> },
     onViewportSizeChanged: (Int, Int) -> Unit = { _, _ -> },
     onRequestHighRes: () -> Unit = {},
@@ -501,7 +502,8 @@ fun ReaderScreen(
                     onToggleHud = { showHud = !showHud },
                     onUserActivity = latestOnReadingActivity,
                     verticalScrollHandle = verticalScrollHandle,
-                    backgroundColor = readerBackgroundColor
+                    backgroundColor = readerBackgroundColor,
+                    autoMarginCrop = state.autoMarginCrop
                 )
             }
 
@@ -561,7 +563,8 @@ fun ReaderScreen(
                     onToggleGuidedMode = onToggleGuidedMode,
                     onToggleHud = { showHud = !showHud },
                     onUserActivity = latestOnReadingActivity,
-                    useAutoPageBackground = useAutoPageBg
+                    useAutoPageBackground = useAutoPageBg,
+                    autoMarginCrop = state.autoMarginCrop
                 )
             }
         }
@@ -1278,6 +1281,26 @@ fun ReaderScreen(
                         checked = state.autoPageBackgroundColor,
                         onCheckedChange = { onAutoPageBackgroundColorChange(it) },
                         modifier = Modifier.testTag("setting_auto_page_background")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.prefs_auto_margin_crop_title), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = stringResource(R.string.prefs_auto_margin_crop_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.autoMarginCrop,
+                        onCheckedChange = { onAutoMarginCropChange(it) },
+                        modifier = Modifier.testTag("setting_auto_margin_crop")
                     )
                 }
 

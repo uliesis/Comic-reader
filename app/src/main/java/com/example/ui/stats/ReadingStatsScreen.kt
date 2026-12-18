@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import com.example.ui.i18n.LocalizedAlertDialog as AlertDialog
 import androidx.compose.material3.Button
@@ -97,6 +98,7 @@ fun ReadingStatsScreen(
     onOpenMonthlyRecap: () -> Unit = {},
     onDismissAchievementDialog: (ReadingAchievementId) -> Unit = {},
     onOpenGuide: (Long) -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
     onClearStats: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -137,6 +139,20 @@ fun ReadingStatsScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (onOpenSettings != null) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("stats_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = stringResource(R.string.cd_settings),
+                                tint = if (eInk) eInkInk else colorScheme.onBackground
                             )
                         }
                     }
@@ -425,7 +441,8 @@ fun ReadingStatsScreen(
                         }
                     }
 
-                    if (summary.historyItems.isNotEmpty()) {
+                    val recentHistory = summary.historyItems.take(5)
+                    if (recentHistory.isNotEmpty()) {
                         item(key = "history_header") {
                             Row(
                                 modifier = Modifier
@@ -438,18 +455,20 @@ fun ReadingStatsScreen(
                                     text = stringResource(R.string.stats_section_history),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (eInk) eInkInk else colorScheme.onBackground
+                                    color = if (eInk) eInkInk else colorScheme.onBackground,
+                                    modifier = Modifier.testTag("stats_history_section_title")
                                 )
                                 Text(
-                                    text = "${summary.historyItems.size}",
+                                    text = "${recentHistory.size}/5",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant
+                                    color = if (eInk) eInkInk else colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("stats_history_section_count")
                                 )
                             }
                         }
 
                         items(
-                            items = summary.historyItems,
+                            items = recentHistory,
                             key = { "hist:${it.documentUri}" }
                         ) { entry ->
                             HistoryEntryCard(

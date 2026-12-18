@@ -1018,6 +1018,7 @@ class LibraryRepository(context: Context) {
     suspend fun setAutoTranslateEnabled(enabled: Boolean) = prefsStore.setAutoTranslateEnabled(enabled)
     suspend fun setPreferBubbleZoomGuidedMode(enabled: Boolean) = prefsStore.setPreferBubbleZoomGuidedMode(enabled)
     suspend fun setAutoPageBackgroundColor(enabled: Boolean) = prefsStore.setAutoPageBackgroundColor(enabled)
+    suspend fun setAutoMarginCrop(enabled: Boolean) = prefsStore.setAutoMarginCrop(enabled)
 
     suspend fun moveBookToSeries(documentUri: String, targetSeriesName: String) {
         val trimmed = targetSeriesName.trim()
